@@ -1,0 +1,511 @@
+/**
+ * Module 5.4: Core Tool Handlers & Plug-and-Play Tool Registry
+ * Path: src/modules/tool_registry/core_tool_handlers.js
+ *
+ * Responsibilities:
+ * 1. Implement the 4 mandatory blueprint tool handlers (`search_study_materials`,
+ *    `create_flashcards`, `generate_practice_quiz`, `manage_focus_session`) plus the
+ *    3 brainstorm tool handlers (`export_dot_map`, `generate_study_roadmap`, `start_study_minigame`).
+ * 2. Expose `createToolRegistry({ storagePort, aiClientPort, knowledgeGraphEngine, studyGamificationEngine, timeoutMs })`
+ *    which provides the exact `{ getPublicToolSchemas, registerTool, executeToolSafely, getAuditLogs }`
+ *    interface consumed by Module 4 (`agent_runner_loop.js`).
+ */
+
+import {
+  CORE_TOOL_NAMES,
+  DEFAULT_PUBLIC_TOOL_SCHEMAS,
+  sanitizePublicToolSchema,
+  validateAndSanitizeToolArgs,
+} from './schema_catalog.js';
+import {
+  DEFAULT_TOOL_TIMEOUT_MS,
+  executeInSandbox,
+} from './sandbox_executor.js';
+import { createToolAuditLogger } from './tool_audit_logger.js';
+
+/**
+ * Creates the default handler functions for the 4 core blueprint tools + 3 extended brainstorm tools.
+ * Each handler receives `(sanitizedArgs, internalContext)` where `internalContext.userId` is guaranteed
+ * to come from the verified server JWT session.
+ *
+ * @param {Object} deps
+ * @param {Object} deps.storagePort - Database adapter
+ * @param {Object} [deps.aiClientPort=null] - Optional AI adapter (for query embeddings in RAG search)
+ * @param {Object} [deps.knowledgeGraphEngine=null] - Optional Module 6 engine for dot-map & roadmaps
+ * @param {Object} [deps.studyGamificationEngine=null] - Optional Module 7 engine for SRS, quizzes, minigames & Pomodoro
+ * @returns {Object<string, Function>} Map of `toolName -> async (args, context) => result`
+ */
+export function createCoreToolHandlers({
+  storagePort,
+  aiClientPort = null,
+  knowledgeGraphEngine = null,
+  studyGamificationEngine = null,
+} = {}) {
+  return {
+    /**
+     * Tool 1: `search_study_materials`
+     * Input: `{ course_tag: str, query: str, top_k: int }`
+     * Action: Generates optional query embedding and searches `document_chunks` via `storagePort`.
+     */
+    async [CORE_TOOL_NAMES.SEARCH_STUDY_MATERIALS](args, context) {
+      if (!storagePort || typeof storagePort.searchDocumentChunks !== 'function') {
+        throw new Error('Database adapter missing searchDocumentChunks() implementation.');
+      }
+
+      const courseTag = args.course_tag || context.courseTag || 'GENERAL';
+      const topK = Math.min(10, Math.max(1, Number(args.top_k ?? 4)));
+
+      let queryEmbedding = null;
+      if (aiClientPort && typeof aiClientPort.generateEmbeddings === 'function') {
+        const embeddings = await aiClientPort.generateEmbeddings([args.query]);
+        if (Array.isArray(embeddings) && embeddings.length > 0) {
+          queryEmbedding = embeddings[0];
+        }
+      }
+
+      const rawChunks = await storagePort.searchDocumentChunks({
+        userId: context.userId,
+        courseTag,
+        queryText: args.query,
+        queryEmbedding,
+        topK,
+      });
+
+      const normalizedChunks = (Array.isArray(rawChunks) ? rawChunks : []).map((c) => ({
+        chunk_id: c.chunk_id || c.id || null,
+        file: c.file || c.file_name || 'LectureNotes.pdf',
+        page: Number(c.page ?? c.page_number ?? 1),
+        excerpt: c.excerpt ?? c.content_text ?? '',
+      }));
+
+      return {
+        course_tag: courseTag,
+        query: args.query,
+        chunks: normalizedChunks,
+      };
+    },
+
+    /**
+     * Tool 2: `create_flashcards`
+     * Input: `{ course_tag: str, topic: str, cards: [{ front, back, difficulty }] }`
+     * Action: Schedules initial review timestamps (via Module 7 if attached) and inserts into `flashcards` table.
+     */
+    async [CORE_TOOL_NAMES.CREATE_FLASHCARDS](args, context) {
+      const courseTag = args.course_tag || context.courseTag || 'GENERAL';
+      const rawCards = Array.isArray(args.cards) ? args.cards : [];
+
+      let preparedCards = rawCards.map((card, idx) => ({
+        id: card.id || `fc_${Date.now()}_${idx + 1}`,
+        front: String(card.front || '').trim(),
+        back: String(card.back || '').trim(),
+        difficulty: card.difficulty || 'medium',
+        next_review_at: card.next_review_at || new Date().toISOString(),
+      }));
+
+      // Delegate initial SRS scheduling to Module 7 if connected
+      if (
+        studyGamificationEngine &&
+        typeof studyGamificationEngine.prepareFlashcardDeck === 'function'
+      ) {
+        preparedCards = await studyGamificationEngine.prepareFlashcardDeck({
+          userId: context.userId,
+          courseTag,
+          topic: args.topic,
+          cards: preparedCards,
+        });
+      }
+
+      if (storagePort && typeof storagePort.saveFlashcards === 'function') {
+        const saved = await storagePort.saveFlashcards({
+          userId: context.userId,
+          courseTag,
+          topic: args.topic,
+          cards: preparedCards,
+        });
+        if (Array.isArray(saved) && saved.length > 0) {
+          preparedCards = saved.map((c, idx) => ({
+            id: c.id || c.card_id || preparedCards[idx]?.id || `fc_${idx + 1}`,
+            front: c.front || c.front_text || preparedCards[idx]?.front,
+            back: c.back || c.back_text || preparedCards[idx]?.back,
+            difficulty: c.difficulty || preparedCards[idx]?.difficulty || 'medium',
+          }));
+        }
+      }
+
+      return {
+        course_tag: courseTag,
+        topic: args.topic,
+        cards: preparedCards,
+        ui_widget: {
+          widget_type: 'flashcard_deck',
+          topic: args.topic,
+          course_tag: courseTag,
+          cards: preparedCards,
+        },
+      };
+    },
+
+    /**
+     * Tool 3: `generate_practice_quiz`
+     * Input: `{ topic: str, questions: [{ question, options[], answer_index, explanation }] }`
+     * Action: Saves quiz payload to DB and returns interactive `practice_quiz` widget event.
+     */
+    async [CORE_TOOL_NAMES.GENERATE_PRACTICE_QUIZ](args, context) {
+      const quizId = `quiz_${Date.now()}`;
+      const normalizedQuestions = (Array.isArray(args.questions) ? args.questions : []).map(
+        (q, idx) => ({
+          id: q.id || `q_${idx + 1}`,
+          question: q.question,
+          options: Array.isArray(q.options) ? q.options : [],
+          answer_index: Number(q.answer_index ?? 0),
+          explanation: q.explanation || '',
+        })
+      );
+
+      let quizPayload = {
+        quiz_id: quizId,
+        topic: args.topic,
+        questions: normalizedQuestions,
+      };
+
+      if (storagePort && typeof storagePort.saveQuiz === 'function') {
+        const savedQuiz = await storagePort.saveQuiz({
+          userId: context.userId,
+          sessionId: context.sessionId,
+          quiz: quizPayload,
+        });
+        if (savedQuiz && typeof savedQuiz === 'object') {
+          quizPayload = { ...quizPayload, ...savedQuiz };
+        }
+      }
+
+      return {
+        ...quizPayload,
+        ui_widget: {
+          widget_type: 'practice_quiz',
+          quiz_id: quizPayload.quiz_id,
+          topic: quizPayload.topic,
+          questions: quizPayload.questions,
+        },
+      };
+    },
+
+    /**
+     * Tool 4: `manage_focus_session`
+     * Input: `{ action: "start"|"stop", duration_mins: int, task_label: str }`
+     * Action: Logs session in `focus_sessions` table and emits Top-Bar Pomodoro `client_command`.
+     */
+    async [CORE_TOOL_NAMES.MANAGE_FOCUS_SESSION](args, context) {
+      const action = args.action === 'stop' ? 'stop' : 'start';
+      const durationMinutes = Math.max(1, Math.min(180, Number(args.duration_mins ?? 25)));
+      const taskLabel = String(args.task_label || 'Focus Study Session').trim();
+
+      if (
+        studyGamificationEngine &&
+        typeof studyGamificationEngine.manageFocusSession === 'function'
+      ) {
+        return await studyGamificationEngine.manageFocusSession({
+          userId: context.userId,
+          action,
+          durationMinutes,
+          taskLabel,
+        });
+      }
+
+      const timerId = `timer_${Date.now()}`;
+      const status = action === 'stop' ? 'completed' : 'active';
+      const sessionRecord = {
+        id: timerId,
+        user_id: context.userId,
+        task_label: taskLabel,
+        planned_minutes: durationMinutes,
+        completed_minutes: action === 'stop' ? durationMinutes : 0,
+        status,
+        started_at: new Date().toISOString(),
+        ended_at: action === 'stop' ? new Date().toISOString() : null,
+      };
+
+      if (storagePort && typeof storagePort.upsertFocusSession === 'function') {
+        const persisted = await storagePort.upsertFocusSession(sessionRecord);
+        if (persisted && persisted.id) {
+          sessionRecord.id = persisted.id;
+        }
+      }
+
+      const commandName = action === 'stop' ? 'stop_pomodoro' : 'start_pomodoro';
+      return {
+        action,
+        session_timer_id: sessionRecord.id,
+        duration_minutes: durationMinutes,
+        task_label: taskLabel,
+        status,
+        client_command: {
+          command: commandName,
+          session_timer_id: sessionRecord.id,
+          duration_minutes: durationMinutes,
+          task_label: taskLabel,
+        },
+      };
+    },
+
+    /**
+     * Extended Tool 5: `export_dot_map` (Obsidian JSON Canvas Knowledge Graph)
+     */
+    async [CORE_TOOL_NAMES.EXPORT_DOT_MAP](args, context) {
+      const courseTag = args.course_tag || context.courseTag || 'GENERAL';
+
+      if (knowledgeGraphEngine && typeof knowledgeGraphEngine.exportDotMap === 'function') {
+        return await knowledgeGraphEngine.exportDotMap({
+          userId: context.userId,
+          courseTag,
+          includeExternalResources: Boolean(args.include_external_resources ?? true),
+        });
+      }
+
+      const subgraph =
+        storagePort && typeof storagePort.getKnowledgeSubgraph === 'function'
+          ? await storagePort.getKnowledgeSubgraph(context.userId, courseTag)
+          : { nodes: [], edges: [] };
+
+      return {
+        course_tag: courseTag,
+        nodes: subgraph?.nodes || [],
+        edges: subgraph?.edges || [],
+        ui_widget: {
+          widget_type: 'dot_map_canvas',
+          course_tag: courseTag,
+          nodes: subgraph?.nodes || [],
+          edges: subgraph?.edges || [],
+        },
+      };
+    },
+
+    /**
+     * Extended Tool 6: `generate_study_roadmap` (Priority-Ranked Knowledge DAG)
+     */
+    async [CORE_TOOL_NAMES.GENERATE_STUDY_ROADMAP](args, context) {
+      if (knowledgeGraphEngine && typeof knowledgeGraphEngine.buildStudyRoadmap === 'function') {
+        return await knowledgeGraphEngine.buildStudyRoadmap({
+          userId: context.userId,
+          courseTag: args.course_tag,
+          topic: args.topic,
+          nodes: args.nodes,
+        });
+      }
+
+      const sortedNodes = [...(args.nodes || [])].sort(
+        (a, b) => Number(a.priority_rank ?? 99) - Number(b.priority_rank ?? 99)
+      );
+      const edges = [];
+      for (const node of sortedNodes) {
+        for (const prereqId of node.prerequisite_ids || []) {
+          edges.push({
+            id: `edge_${prereqId}_${node.id}`,
+            fromNode: prereqId,
+            toNode: node.id,
+            relation: 'prerequisite',
+          });
+        }
+      }
+
+      return {
+        course_tag: args.course_tag,
+        topic: args.topic,
+        nodes: sortedNodes,
+        edges,
+        ui_widget: {
+          widget_type: 'study_roadmap',
+          course_tag: args.course_tag,
+          topic: args.topic,
+          nodes: sortedNodes,
+          edges,
+        },
+      };
+    },
+
+    /**
+     * Extended Tool 7: `start_study_minigame` (Gamified Quick-Study Challenge)
+     */
+    async [CORE_TOOL_NAMES.START_STUDY_MINIGAME](args, context) {
+      if (
+        studyGamificationEngine &&
+        typeof studyGamificationEngine.startStudyMinigame === 'function'
+      ) {
+        return await studyGamificationEngine.startStudyMinigame({
+          userId: context.userId,
+          courseTag: args.course_tag,
+          topic: args.topic,
+          gameType: args.game_type || 'speed_match',
+        });
+      }
+
+      const gameState = {
+        game_id: `game_${Date.now()}`,
+        course_tag: args.course_tag,
+        topic: args.topic,
+        game_type: args.game_type || 'speed_match',
+        streak_multiplier: 1,
+        time_limit_seconds: 60,
+      };
+
+      return {
+        ...gameState,
+        ui_widget: {
+          widget_type: 'minigame_card',
+          game_type: gameState.game_type,
+          state: gameState,
+        },
+      };
+    },
+  };
+}
+
+/**
+ * Factory that creates the complete Module 5 Tool Registry instance.
+ * Plugs directly into Module 4's `runAgentChatTurn({ ..., toolRegistry })`.
+ *
+ * @param {Object} options
+ * @param {Object} options.storagePort - Database adapter
+ * @param {Object} [options.aiClientPort=null] - AI adapter for query embeddings
+ * @param {Object} [options.knowledgeGraphEngine=null] - Module 6 adapter
+ * @param {Object} [options.studyGamificationEngine=null] - Module 7 adapter
+ * @param {number} [options.timeoutMs=DEFAULT_TOOL_TIMEOUT_MS] - Per-tool timeout (default 5000ms)
+ * @returns {Object} ToolRegistry instance
+ */
+export function createToolRegistry({
+  storagePort,
+  aiClientPort = null,
+  knowledgeGraphEngine = null,
+  studyGamificationEngine = null,
+  timeoutMs = DEFAULT_TOOL_TIMEOUT_MS,
+} = {}) {
+  const schemasMap = new Map();
+  const handlersMap = new Map();
+  const auditLogger = createToolAuditLogger(storagePort);
+
+  // Register default schemas and core handlers
+  const defaultHandlers = createCoreToolHandlers({
+    storagePort,
+    aiClientPort,
+    knowledgeGraphEngine,
+    studyGamificationEngine,
+  });
+
+  for (const schema of DEFAULT_PUBLIC_TOOL_SCHEMAS) {
+    const cleanSchema = sanitizePublicToolSchema(schema);
+    schemasMap.set(cleanSchema.name, cleanSchema);
+    if (defaultHandlers[cleanSchema.name]) {
+      handlersMap.set(cleanSchema.name, defaultHandlers[cleanSchema.name]);
+    }
+  }
+
+  return {
+    /**
+     * Registers a new tool or overrides an existing tool handler without touching Module 4.
+     * Automatically strips `user_id` from the public schema.
+     *
+     * @param {Object} schemaDef - { name, description, parameters }
+     * @param {Function} handlerFn - `async (sanitizedArgs, internalContext) => Object`
+     */
+    registerTool(schemaDef, handlerFn) {
+      const cleanSchema = sanitizePublicToolSchema(schemaDef);
+      if (typeof handlerFn !== 'function') {
+        throw new Error(`registerTool("${cleanSchema.name}") requires a handler function.`);
+      }
+      schemasMap.set(cleanSchema.name, cleanSchema);
+      handlersMap.set(cleanSchema.name, handlerFn);
+    },
+
+    /**
+     * Returns the array of public JSON schemas exposed to the AI Team (`user_id` excluded).
+     * @returns {Array<Object>}
+     */
+    getPublicToolSchemas() {
+      return Array.from(schemasMap.values());
+    },
+
+    /**
+     * Validates arguments, injects server-side `userId`, runs the tool handler inside the 5-second
+     * timeout sandbox, and writes an audit record to `tool_executions`.
+     *
+     * @param {string} toolName
+     * @param {Object} rawArgs - LLM-provided arguments
+     * @param {Object} context - Server-side context `{ userId, sessionId, courseTag, toolCallId }`
+     * @returns {Promise<{ status: 'success'|'error', result: Object, latencyMs: number }>}
+     */
+    async executeToolSafely(toolName, rawArgs = {}, context = {}) {
+      const schemaDef = schemasMap.get(toolName);
+      const handlerFn = handlersMap.get(toolName);
+
+      if (!schemaDef || !handlerFn) {
+        const notFoundPayload = {
+          status: 'error',
+          message: `Unknown tool "${toolName}".`,
+        };
+        await auditLogger.recordExecution({
+          sessionId: context.sessionId || null,
+          toolName,
+          inputParams: rawArgs,
+          outputPayload: notFoundPayload,
+          status: 'failed',
+          latencyMs: 0,
+        });
+        return {
+          status: 'error',
+          result: notFoundPayload,
+          latencyMs: 0,
+        };
+      }
+
+      // 1. Validate arguments and strip any hallucinated `user_id`
+      const { valid, sanitizedArgs, errors } = validateAndSanitizeToolArgs(schemaDef, rawArgs);
+      if (!valid) {
+        const validationErrorPayload = {
+          status: 'error',
+          message: `Invalid tool arguments for "${toolName}": ${errors.join(' ')}`,
+        };
+        await auditLogger.recordExecution({
+          sessionId: context.sessionId || null,
+          toolName,
+          inputParams: sanitizedArgs,
+          outputPayload: validationErrorPayload,
+          status: 'failed',
+          latencyMs: 0,
+        });
+        return {
+          status: 'error',
+          result: validationErrorPayload,
+          latencyMs: 0,
+        };
+      }
+
+      // 2. Run inside the 5-second timeout sandbox with verified server-side userId
+      const sandboxOutcome = await executeInSandbox({
+        toolName,
+        handlerFn,
+        sanitizedArgs,
+        context,
+        timeoutMs: context.timeoutMs ?? timeoutMs,
+      });
+
+      // 3. Record telemetry in `tool_executions` audit log
+      await auditLogger.recordExecution({
+        sessionId: context.sessionId || null,
+        toolName,
+        inputParams: sanitizedArgs,
+        outputPayload: sandboxOutcome.result,
+        status: sandboxOutcome.status,
+        latencyMs: sandboxOutcome.latencyMs,
+      });
+
+      return sandboxOutcome;
+    },
+
+    /**
+     * Returns recent in-memory tool execution audit logs for testing and diagnostics.
+     */
+    getAuditLogs() {
+      return auditLogger.getRecentAuditLogs();
+    },
+  };
+}
