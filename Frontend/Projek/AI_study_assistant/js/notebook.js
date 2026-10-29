@@ -6,6 +6,8 @@
  *   Thanh tiêu đề: nút ẩn/hiện cột Sources và Studio (phím "]" = chế độ tập trung chỉ còn chat), xóa notebook
  *   Dưới mỗi câu trả lời: 📌 lưu ghi chú • 👍/👎 đánh giá (POST /api/feedback – dữ liệu cho R8)
  * Notebook "General" (course = null) dùng cho câu hỏi chung; nguồn = mọi môn.
+ * Notebook CỘNG ĐỒNG (#/nb/c<id>, course = "community:<id>", js/community.js): chỉ đọc – tệp + ghi chú bản sao của người đăng,
+ *   không thêm tệp, không "Plan this course"; nút Details (đánh giá, báo cáo) và Remove (bỏ khỏi thư viện).
  * [BACKEND] Luồng gửi một tin nhắn (sendMessage):
  *   1. Mỗi tệp đính kèm -> POST /api/attachments -> lấy id
  *   2. POST /api/chat {message, chat_id, course, source_ids, model, mode, attachment_ids}
@@ -30,19 +32,23 @@ async function loadNotebook(id, tab) {
   if (!nb) { toast("Notebook not found"); return navigate("#/home"); }
   if (state.nb !== nb) {         // đổi notebook -> chat mới, tick sẵn mọi tệp của môn này
     state.nb = nb; startNewChat(); closeCite();
-    await loadSources(); selectAllVisible();
+    await loadSources();
+    if (nb.community) await loadCommunityCopy(nb);   // tệp + ghi chú bản sao của notebook cộng đồng (js/community.js)
+    selectAllVisible();
   }
   if (tab) { studioTab = tab; setPane("studio"); }
   setTitle(nb.name);
   renderNotebookActions();
   $("#planCourseBtn").textContent = nb.course ? "Plan this course" : "Plan all courses";
+  $("#planCourseBtn").hidden = !!nb.community;       // notebook cộng đồng không tạo lịch / kế hoạch
   await Promise.all([loadSources(), renderChatList()]);
   renderStudio();
 }
 loaders.notebook = loadNotebook;
 
-// Chat thuộc notebook nào: folder = tên môn; folder không khớp môn nào (hoặc rỗng) -> General
-const chatInNotebook = (c) => state.nb.course ? c.folder === state.nb.course : !state.courses.some(x => x.name === c.folder);
+// Chat thuộc notebook nào: folder = tên môn (notebook cộng đồng: "community:<id>"); folder không khớp môn nào (hoặc rỗng) -> General
+const chatInNotebook = (c) => state.nb.course ? c.folder === state.nb.course
+  : !state.courses.some(x => x.name === c.folder) && !isCommunityCourse(c.folder);
 async function renderChatList() {
   const list = (await API.listChats()).filter(chatInNotebook);
   $("#chatList").innerHTML = list.map(c => `<li data-chat="${c.id}" class="${state.chatId == c.id ? "on" : ""}">${ico("chat")}${esc(c.title)}</li>`).join("")
@@ -71,7 +77,9 @@ function renderNotebookActions() {
     <button class="chip" data-toggle-pane="hideLeft" title="Show / hide Sources & chats">${ico("panel")}Sources</button>
     <button class="chip" data-toggle-pane="hideRight" title="Show / hide Studio">${ico("panel")}Studio</button>
     <button class="chip" data-focus title="Focus mode: chat only ( ] )">${ico("focus")}Focus</button>
-    ${state.nb.course ? `<button class="chip danger" data-del-nb title="Delete this notebook" aria-label="Delete this notebook">${ico("trash")}</button>` : ""}`;
+    ${state.nb.community ? `<button class="chip" data-cdetail="${state.nb.community}" title="Rating, files and author">${ico("people")}Details</button>
+        <button class="chip danger" data-unsave-nb title="Remove from your library (the shared notebook is not deleted)">Remove</button>`
+      : state.nb.course ? `<button class="chip danger" data-del-nb title="Delete this notebook" aria-label="Delete this notebook">${ico("trash")}</button>` : ""}`;
   applyPanes(panes());
 }
 $("#pageActions").addEventListener("click", safe(async (e) => {
@@ -79,6 +87,13 @@ $("#pageActions").addEventListener("click", safe(async (e) => {
   const t = e.target.closest("[data-toggle-pane]");
   if (t) { const p = panes(); p[t.dataset.togglePane] = !p[t.dataset.togglePane]; return pageTransition(() => applyPanes(p)); }
   if (e.target.closest("[data-focus]")) return toggleFocusMode();
+  const det = e.target.closest("[data-cdetail]");
+  if (det) return openCommunityDetail(+det.dataset.cdetail);
+  if (e.target.closest("[data-unsave-nb]")) {        // bỏ notebook cộng đồng khỏi thư viện (bản đăng không bị xóa)
+    await API.unsaveCommunity(state.nb.community);
+    toast(`Removed “${state.nb.name}” from your library`);
+    state.nb = null; await loadLibrary(); return navigate("#/community");
+  }
   if (e.target.closest("[data-del-nb]")) {
     if (!confirm(`Delete the “${state.nb.name}” notebook? Its files, chats and notes may be removed.`)) return;
     await API.deleteCourse(state.nb.id);
@@ -99,7 +114,9 @@ setPane("chat");
 const ROUTE_LABEL = { retrieval: "Document search", planner: "Study planner", deadline: "Deadline tool",
                       quiz: "Quiz generator", clarify: "Needs clarification", refuse: "Declined" };
 
-const emptyNote = () => `<div class="empty-note">${state.nb?.course
+const emptyNote = () => `<div class="empty-note">${state.nb?.community
+  ? `Ask anything about <b>${esc(state.nb.name)}</b>. Answers use the files its author shared – no need to upload or explain the course yourself.`
+  : state.nb?.course
   ? `Ask anything about <b>${esc(state.nb.name)}</b>. Answers use the sources ticked on the left.`
   : "General questions go here. Answers can use files from every course."}<br>
   Switch <b>Tutor</b> on to be guided step by step instead of getting the answer straight away. Use the paperclip ${ico("clip")} to attach a file or image to one message.</div>`;
@@ -258,19 +275,36 @@ async function generate() {
   stagger(out, ".quiz-q", 70);
 }
 
-function showQuiz(qs) {
-  const box = $("#studioResult");
+/* Quiz trắc nghiệm – dùng chung cho Studio (luyện tập) và quiz nhận thưởng (js/rewards.js).
+   - Câu có `answer` (Studio): chấm ngay khi bấm, như trước.
+   - Câu KHÔNG có `answer` (quiz nhận thưởng – chỉ server biết đáp án): ghi lại lựa chọn; chọn đủ thì gọi
+     onFinish(choices), hàm này trả về mảng đáp án đúng do server chấm -> tô đúng/sai. */
+function showQuiz(qs, box = $("#studioResult"), onFinish) {
   let answered = 0, correct = 0;
+  const choices = [];
   box.innerHTML = qs.map((q, i) => `<div class="quiz-q"><b>${i + 1}. ${esc(q.q)}</b>
     ${q.options.map((o, j) => `<button class="option" data-q="${i}" data-o="${j}">${esc(o)}</button>`).join("")}</div>`).join("")
-    + `<div class="empty-note" id="quizScore"></div>`;
-  box.onclick = (e) => {
+    + `<div class="empty-note quiz-score"></div>`;
+  const score = $(".quiz-score", box);
+  box.onclick = async (e) => {
     const b = e.target.closest(".option"); if (!b || b.disabled) return;
     const q = qs[b.dataset.q], sib = $$(`[data-q="${b.dataset.q}"]`, box);
-    sib.forEach(s => (s.disabled = true)); sib[q.answer].classList.add("right");
-    if (+b.dataset.o !== q.answer) b.classList.add("wrong"); else correct++;
+    sib.forEach(s => (s.disabled = true));
     pop(b);
-    if (++answered === qs.length) { $("#quizScore").textContent = `Score: ${correct} / ${qs.length}`; pop($("#quizScore")); }
+    if (!("answer" in q)) {
+      b.classList.add("picked"); choices[b.dataset.q] = +b.dataset.o;
+      if (++answered < qs.length) return;
+      score.innerHTML = `<span class="spinner"></span> Checking your answers…`;
+      const right = await onFinish(choices);
+      if (!right) return (score.textContent = "");
+      $$(".option", box).forEach(o => { const i = +o.dataset.q, j = +o.dataset.o; o.classList.remove("picked");
+        if (j === right[i]) o.classList.add("right"); else if (j === choices[i]) o.classList.add("wrong"); });
+      score.textContent = "";
+      return;
+    }
+    sib[q.answer].classList.add("right");
+    if (+b.dataset.o !== q.answer) b.classList.add("wrong"); else correct++;
+    if (++answered === qs.length) { score.textContent = `Score: ${correct} / ${qs.length}`; pop(score); }
   };
 }
 
@@ -291,11 +325,15 @@ function showFlashcards(cards) {
 const showNotes = safe(async () => {
   const notes = await API.listNotes(state.nb.course || "");
   const body = $("#studioBody");
-  body.innerHTML = notes.map(n => `<div class="note">
+  // notebook cộng đồng: ghi chú của người đăng (chỉ đọc) ở trên, ghi chú riêng của tôi ở dưới
+  const shared = state.nb.detail?.notes || [];
+  body.innerHTML = (shared.length ? `<p class="muted small">From the author</p>` + shared.map(n => `<div class="note shared"><p>${esc(n.text).replace(/\n/g, "<br>")}</p></div>`).join("")
+      + `<p class="muted small">Your notes</p>` : "")
+    + notes.map(n => `<div class="note">
       <p>${esc(n.text).replace(/\n/g, "<br>")}</p>
       ${(n.citations || []).length ? `<div class="cites">${n.citations.map(c => `<span class="cite static">${esc(c.source)}${c.page ? " · p." + esc(c.page) : ""}</span>`).join("")}</div>` : ""}
       <div class="note-foot"><small class="muted">${esc(n.created || "")}</small><button class="hide-btn" data-del-note="${n.id}" aria-label="Delete note" title="Delete">${ico("trash")}</button></div>
-    </div>`).join("") || `<div class="empty-note">No notes yet. Press <b>Save to notes</b> under an answer to keep it here.</div>`;
+    </div>`).join("") + (notes.length ? "" : `<div class="empty-note">No notes yet. Press <b>Save to notes</b> under an answer to keep it here.</div>`);
   body.onclick = safe(async (e) => {
     const d = e.target.closest("[data-del-note]"); if (!d) return;
     await API.deleteNote(d.dataset.delNote); showNotes();
@@ -304,7 +342,7 @@ const showNotes = safe(async () => {
 
 let studioRecs = [];
 const showResources = safe(async () => {
-  studioRecs = await API.recommendations(state.nb.course);
+  studioRecs = await API.recommendations(state.nb.tag || state.nb.course);   // notebook cộng đồng: theo thẻ môn thật
   $("#studioBody").innerHTML = `<p class="muted small">Videos, articles and study methods your assistant picked for ${esc(state.nb.name)}. Thumbs-down hides a suggestion.</p>`
     + (studioRecs.map(recCardHTML).join("") || `<div class="empty-note">No suggestions yet.</div>`);
   stagger($("#studioBody"), ".rec", 50);

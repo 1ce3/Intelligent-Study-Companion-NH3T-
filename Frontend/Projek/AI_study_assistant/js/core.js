@@ -47,32 +47,52 @@ const state = {
   draft: null,                 // bản nháp kế hoạch đang chờ duyệt (xem plan.js)
   planCourse: null,             // bộ lọc môn CỤC BỘ của trang Plan (null = tất cả)
   prefs: null,                  // hồ sơ + tùy chọn học từ GET /api/me/preferences (js/profile.js)
+  rewards: null,                // điểm, hộp, hạn mức, kho đồ từ GET /api/rewards (js/rewards.js)
+  avatar: null,                 // đồ đang mặc {face, head, top} từ GET /api/me/avatar (js/avatar.js)
+  library: [],                  // notebook cộng đồng đã lưu [{id, title, course}] từ GET /api/community/library (js/community.js)
 };
 
-/* Hàng người dùng ở đáy sidebar: chữ cái đầu + tên (cập nhật khi đổi tên ở Profile) */
+/* Hàng người dùng ở đáy sidebar: avatar mèo (hoặc chữ cái đầu nếu chưa tải được avatar) + tên */
 function renderUserRow() {
   const name = state.prefs?.profile.display_name || "Profile";
   $("#userName").textContent = name;
-  $("#userAvatar").textContent = (name[0] || "S").toUpperCase();
+  const a = $("#userAvatar");
+  a.classList.toggle("has-cat", !!state.avatar);
+  if (state.avatar) a.innerHTML = avatarSVG(state.avatar, { head: true });
+  else a.textContent = (name[0] || "S").toUpperCase();
 }
 
 /* ---------- notebook = môn học ----------
    "General" (id "general", course null) dành cho câu hỏi không thuộc môn nào. */
 async function loadCourses() {
   state.courses = await API.courses();
+  buildNotebooks();
+}
+/* Notebook cộng đồng đã lưu (js/community.js): id "c<id>", course = "community:<id>" (tiền tố để backend nhận ra),
+   tag = thẻ môn thật của notebook đó. Hiện ở nhóm "Community notebooks" riêng trong sidebar. */
+async function loadLibrary() {
+  state.library = await API.communityLibrary();
+  buildNotebooks();
+}
+const isCommunityCourse = (course) => String(course || "").startsWith("community:");
+function buildNotebooks() {
   state.notebooks = [{ id: "general", name: "General", course: null },
-    ...state.courses.map(c => ({ id: String(c.id), name: c.name, course: c.name }))];
+    ...state.courses.map(c => ({ id: String(c.id), name: c.name, course: c.name })),
+    ...state.library.map(c => ({ id: "c" + c.id, name: c.title, course: "community:" + c.id, community: c.id, tag: c.course }))];
   renderNotebookNav();
 }
 const notebookById = (id) => state.notebooks.find(n => n.id === String(id));
 const notebookByCourse = (course) => state.notebooks.find(n => n.course === (course || null));
 // Dấu của notebook: chữ cái đầu trên nền sắc độ của môn; General = icon chat trên nền xám
 const notebookDot = (n, cls = "") => n.course
-  ? `<span class="course-dot ${cls}" style="--h:${courseHue(n.course)}" aria-hidden="true">${esc(n.name[0])}</span>`
+  ? `<span class="course-dot ${cls}" style="--h:${courseHue(n.tag || n.course)}" aria-hidden="true">${esc(n.name[0])}</span>`
   : `<span class="course-dot general ${cls}" aria-hidden="true">${ico("chat")}</span>`;
 function renderNotebookNav() {
-  $("#notebookNav").innerHTML = state.notebooks.map(n => `
-    <a class="nav-item" href="#/nb/${esc(n.id)}" data-nav="nb-${esc(n.id)}" title="${esc(n.name)}">${notebookDot(n)}<span class="nav-label">${esc(n.name)}</span></a>`).join("")
+  const link = (n) => `
+    <a class="nav-item" href="#/nb/${esc(n.id)}" data-nav="nb-${esc(n.id)}" title="${esc(n.name)}">${notebookDot(n)}<span class="nav-label">${esc(n.name)}</span></a>`;
+  $("#communityNav").innerHTML = state.notebooks.filter(n => n.community).map(link).join("")
+    || `<p class="nav-empty nav-label">Save notebooks from <a href="#/community">Community</a> to use them here.</p>`;
+  $("#notebookNav").innerHTML = state.notebooks.filter(n => !n.community).map(link).join("")
     // Nút "New notebook" ở cuối danh sách: CHỈ hiện trên điện thoại (style.css .nav-new), vì ở đó tiêu đề nhóm có nút ＋ bị ẩn
     + `<button type="button" class="nav-item nav-new" data-new-notebook>${ico("plus")}<span class="nav-label">New notebook</span></button>`;
   markActiveNav();
@@ -118,7 +138,7 @@ document.addEventListener("keydown", (e) => {
 
 /* =====================================================================
  * ROUTER (URL hash)
- *   #/home | #/plan | #/nb/<notebookId>[/<studioTab>]
+ *   #/home | #/plan | #/nb/<notebookId>[/<studioTab>] (notebook cộng đồng: c<id>) | #/profile[/<tab>] | #/community
  * [FRONTEND] Chuyển trang: dùng <a href="#/..."> hoặc navigate("#/..."). Không gọi loader trực tiếp.
  * ===================================================================== */
 const loaders = {};             // loaders.home / loaders.notebook / loaders.plan được đăng ký ở file tương ứng
@@ -127,6 +147,7 @@ const ROUTES = [
   { re: /^#\/plan$/,                 view: "plan" },
   { re: /^#\/nb\/([\w-]+)(?:\/(\w+))?$/, view: "notebook" },
   { re: /^#\/profile(?:\/(\w+))?$/,  view: "profile" },
+  { re: /^#\/community$/,            view: "community" },
 ];
 let current = { view: null, params: [] };
 
@@ -174,7 +195,8 @@ function sourceScope() {
   if (current.view === "plan") return state.planCourse;
   return null;
 }
-const visibleSources = () => { const c = sourceScope(); return state.sources.filter(s => !c || s.course === c); };
+// không chọn môn (General, Plan "tất cả") -> mọi tệp CỦA TÔI; tệp bản sao của notebook cộng đồng chỉ hiện trong notebook đó
+const visibleSources = () => { const c = sourceScope(); return state.sources.filter(s => c ? s.course === c : !isCommunityCourse(s.course)); };
 const selectedIds = () => visibleSources().filter(s => state.selected.has(s.id)).map(s => s.id);
 const selectAllVisible = () => { state.selected = new Set(visibleSources().map(s => s.id)); };
 
@@ -184,13 +206,14 @@ async function loadSources() {
 }
 function renderSourcePickers() {
   const scope = sourceScope(), list = visibleSources();
-  const canAdd = !!scope;   // tệp luôn phải thuộc về một môn
+  const canAdd = !!scope && !isCommunityCourse(scope);   // tệp luôn phải thuộc về một môn; notebook cộng đồng chỉ đọc
   const html = list.map(s => `
       <label class="src ${state.selected.has(s.id) ? "on" : ""}" title="${esc(s.name)}">
         <input type="checkbox" data-src="${s.id}" ${state.selected.has(s.id) ? "checked" : ""}>${ico("file")}<span class="src-name">${esc(s.name)}</span>
         ${scope ? "" : courseTag(s.course || "no course")}</label>`).join("")
     + (canAdd ? `<button type="button" class="src add" data-add-source>${ico("plus")}Add file</button>` : "");
-  const hint = !list.length ? "No files yet." + (canAdd ? " Add lecture slides or notes to get grounded answers." : "")
+  const hint = isCommunityCourse(scope) ? "Files shared by the author. Community notebooks are read-only."
+    : !list.length ? "No files yet." + (canAdd ? " Add lecture slides or notes to get grounded answers." : "")
     : scope ? "" : current.view === "notebook" ? "General uses files from every course. Open a course notebook to add files." : "";
   $$(".src-pick").forEach(el => (el.innerHTML = html + (hint ? `<div class="src-hint">${hint}</div>` : "")));
 }

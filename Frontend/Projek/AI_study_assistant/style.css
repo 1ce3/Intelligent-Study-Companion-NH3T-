@@ -504,12 +504,26 @@ dialog .field { margin: 6px 0; }
 dialog .field input, dialog .field select { width: 100%; height: 38px; }
 dialog .two { display: flex; gap: 8px; } dialog .two > * { flex: 1; min-width: 0; }
 dialog .two:last-child { margin-top: 12px; } dialog .two:last-child > * { height: 38px; justify-content: center; }
+/* hộp thoại "Earn boxes" (js/rewards.js): rộng hơn để chứa quiz, cuộn bên trong khi dài */
+dialog.reward-dialog { width: min(560px, 92vw); max-height: 88vh; overflow-y: auto; }
+.reward-body { display: flex; flex-direction: column; gap: 10px; }
+.reward-body h3 { display: flex; align-items: center; gap: 8px; margin: 0; }
+.reward-body p { margin: 0; line-height: 1.5; }
+.reward-body .two { margin-top: 4px; }
+.reward-body .success, .reward-body .warning { margin: 0; }
+.reward-body a.send { text-decoration: none; }
+.reward-why { color: var(--muted); padding: 6px 10px; border-radius: 10px; background: var(--surface); font-variant-numeric: tabular-nums; }
+.reward-why::before { content: "Why: "; }
+.option.picked { border-color: var(--text); background: var(--hover); }   /* đã chọn, chờ server chấm */
+.claim-btn { height: 28px; margin-top: 8px; }
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--primary); color: var(--on-primary); padding: 10px 18px; border-radius: 999px; font-size: calc(14px * var(--ts, 1)); z-index: 100; max-width: 90vw; box-shadow: var(--shadow-toast); animation: toast-in .24s var(--ease-out); }
 
 /* ---------- hàng người dùng (đáy sidebar) ---------- */
 .side-bottom { margin-top: auto; padding-top: 16px; }
 .user-row { height: 48px; }
 .avatar { width: 28px; height: 28px; flex-shrink: 0; border-radius: 50%; display: grid; place-items: center; background: var(--primary); color: var(--on-primary); font-size: calc(12px * var(--ts, 1)); font-weight: 600; }
+.avatar.has-cat { background: var(--accent-soft); overflow: hidden; }
+.avatar.has-cat svg, .cat-head svg { width: 100%; height: 100%; }
 .user-text { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
 .user-text b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; }
 .user-text small { font-size: calc(12px * var(--ts, 1)); color: var(--muted); }
@@ -596,6 +610,80 @@ dialog .two:last-child { margin-top: 12px; } dialog .two:last-child > * { height
 .data-list span { font-size: calc(13px * var(--ts, 1)); }
 .danger-btn { color: var(--negative); }
 .danger-btn:hover:not(:disabled) { border-color: var(--negative); }
+/* Profile › Rewards: thanh hạn mức, hộp, kho đồ */
+.reward-total { margin: 0 0 12px; color: var(--muted); } .reward-total b { font-size: calc(28px * var(--ts, 1)); font-weight: 600; color: var(--text); margin-right: 4px; }
+.meter-row { display: grid; grid-template-columns: 80px minmax(0, 1fr) 48px auto; align-items: center; gap: 10px; margin: 8px 0; font-size: calc(13px * var(--ts, 1)); }
+.meter { height: 8px; border-radius: 999px; background: var(--track); overflow: hidden; }
+.meter i { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+.box-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.box-reveal { margin: 0 0 10px; }
+.inv-group + .inv-group { margin-top: 16px; }
+.inv-group h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: calc(14px * var(--ts, 1)); font-weight: 500; }
+.inv-items { display: flex; flex-wrap: wrap; gap: 8px; }
+.inv-item { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--raised); font-size: calc(13px * var(--ts, 1)); }
+.inv-item b { font-weight: 500; }
+.rarity { font-style: normal; font-size: calc(11px * var(--ts, 1)); font-weight: 500; padding: 1px 8px; border-radius: 999px; text-transform: capitalize; }
+.rarity.r-common { background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); }
+.rarity.r-rare { background: var(--accent-soft); color: var(--accent); }
+.rarity.r-epic { background: var(--pill-warning-bg); color: var(--pill-warning-ink); }
+@media (max-width: 560px) { .meter-row { grid-template-columns: 70px minmax(0, 1fr) 44px; } .meter-row small { grid-column: 1 / -1; margin-top: -4px; } }
+/* avatar (Profile › Avatar & rewards) */
+.avatar-stage { display: flex; gap: 20px; align-items: flex-start; flex-wrap: wrap; }
+.avatar-big { width: 140px; flex-shrink: 0; padding: 10px; border-radius: var(--radius-row); background: var(--accent-soft); }
+.avatar-big svg { display: block; width: 100%; height: auto; }
+.avatar-pick { flex: 1; min-width: 220px; }
+.wear { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 12px; background: var(--raised); color: var(--text); font-size: calc(13px * var(--ts, 1)); }
+.wear:hover { border-color: var(--control); }
+.wear.on { border-color: var(--text); box-shadow: inset 0 0 0 1px var(--text); font-weight: 500; }
+
+/* ---------- COMMUNITY ---------- */
+.community-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 18px; }
+.c-search { display: flex; align-items: center; gap: 6px; flex: 1 1 220px; height: 36px; padding: 0 12px; border: 1px solid var(--control); border-radius: 999px; background: var(--raised); color: var(--muted); }
+.c-search input { flex: 1; min-width: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: calc(14px * var(--ts, 1)); outline: none; }
+.c-search:focus-within { border-color: var(--text); box-shadow: 0 0 0 3px var(--accent-soft); }
+#cCourse { height: 36px; border: 1px solid var(--control); border-radius: 999px; background: var(--raised); color: var(--text); padding: 0 12px; font: inherit; font-size: calc(13px * var(--ts, 1)); }
+.c-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.c-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--gap); }
+.c-grid > .empty-note { grid-column: 1 / -1; }
+.c-card { display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-row); background: var(--raised); cursor: pointer; }
+.c-card:hover { border-color: var(--control); }
+.c-card p { margin: 0; font-size: calc(13px * var(--ts, 1)); color: var(--muted); line-height: 1.5; }
+.c-head { display: flex; gap: 10px; align-items: center; }
+.cat-head { width: 36px; height: 36px; flex-shrink: 0; border-radius: 50%; background: var(--accent-soft); overflow: hidden; display: block; }
+.cat-head.big { width: 52px; height: 52px; }
+.c-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.c-title b, .c-title h3 { font-weight: 500; overflow-wrap: anywhere; margin: 0; }
+.c-title small { font-size: calc(12px * var(--ts, 1)); }
+.c-tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.c-tag { font-size: calc(12px * var(--ts, 1)); color: var(--muted); }
+.c-foot { display: flex; align-items: center; gap: 10px; margin-top: auto; flex-wrap: wrap; }
+.c-foot .pill-btn { margin-left: auto; }
+.stars { font-size: calc(13px * var(--ts, 1)); font-weight: 500; color: var(--warning); font-variant-numeric: tabular-nums; }
+.c-detail h4 { margin: 6px 0 0; font-size: calc(14px * var(--ts, 1)); font-weight: 500; }
+.c-rating { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.star-row { display: inline-flex; }
+.star { border: 0; background: none; padding: 0 2px; font-size: calc(22px * var(--ts, 1)); line-height: 1; color: var(--track); }
+.star.on { color: var(--warn-dot); }
+.star-row:hover .star:not(:disabled) { color: var(--warn-dot); }
+.star-row .star:not(:disabled):hover ~ .star { color: var(--track); }
+.star:disabled { cursor: default; }
+.c-files { list-style: none; margin: 0; padding: 0; }
+.c-files li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: calc(13px * var(--ts, 1)); }
+.c-files li span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.note.shared { background: var(--surface); }
+.c-report summary { cursor: pointer; font-size: calc(12px * var(--ts, 1)); color: var(--muted); }
+.c-report-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.c-report-row select { flex: 1; min-width: 0; height: 32px; border: 1px solid var(--control); border-radius: 10px; background: var(--raised); color: var(--text); font: inherit; font-size: calc(13px * var(--ts, 1)); }
+.pub-group { border: 1px solid var(--border); border-radius: 12px; padding: 6px 12px 10px; margin: 4px 0; max-height: 160px; overflow-y: auto; }
+.pub-group legend { font-size: calc(13px * var(--ts, 1)); padding: 0 4px; }
+.pub-item { display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; font-size: calc(13px * var(--ts, 1)); }
+.pub-item input { margin-top: 3px; flex-shrink: 0; }
+.pub-item .ico { width: 14px; height: 14px; vertical-align: -2px; margin-right: 4px; }
+.pub-rights { margin-top: 4px; }
+#publishDialog textarea { width: 100%; resize: vertical; }
+.nav-empty { margin: 2px 10px 6px; font-size: calc(12px * var(--ts, 1)); color: var(--muted); line-height: 1.45; }
+.nav-empty a { color: inherit; }
+body.side-collapsed .nav-empty { display: none; }
 /* Plan: đầu vào lấy từ Profile + việc không xếp được */
 .planner-inputs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 4px 0 12px; padding: 10px 12px; border-radius: 12px; background: var(--raised); border: 1px solid var(--border); font-size: calc(13px * var(--ts, 1)); color: var(--muted); }
 .planner-inputs span { display: inline-flex; align-items: center; gap: 6px; }
@@ -642,6 +730,8 @@ dialog .two:last-child { margin-top: 12px; } dialog .two:last-child > * { height
   .sidebar nav + .side-group-row + nav { margin-top: 2px; }
   .sidebar .nav-item, body.side-collapsed .sidebar .nav-item { width: auto; white-space: nowrap; height: 36px; padding: 0 12px; justify-content: flex-start; }
   .side-group-row { display: none !important; }
+  /* notebook cộng đồng đã lưu: nằm chung hàng với notebook của mình, bỏ tiêu đề nhóm và lời nhắc khi trống */
+  .side-group:has(+ #communityNav), .nav-empty { display: none; }
   /* Profile: chỉ còn vòng tròn chữ cái ở góc trên phải của thanh điều hướng */
   .sidebar { position: relative; }
   .side-bottom { position: absolute; top: 8px; right: 12px; margin: 0; padding: 0; }

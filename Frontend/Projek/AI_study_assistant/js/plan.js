@@ -25,8 +25,8 @@ let newEventIds = new Set();      // id các buổi học vừa được thêm -
 /* ---------- tải trang ---------- */
 async function loadPlan() {
   setTitle("Plan");
-  const [evs] = await Promise.all([API.listEvents(), loadSources()]);
-  state.events = evs;
+  const [evs, rewards] = await Promise.all([API.listEvents(), API.rewards(), loadSources()]);
+  state.events = evs; state.rewards = rewards;   // rewards: để biết việc nào còn nút "Claim reward"
   if (!planner.horizonTouched && state.prefs) planner.horizon = state.prefs.study.horizon_days;   // mặc định từ Profile
   // vào Plan: tick lại mọi nguồn trong phạm vi lọc (không mang lựa chọn từ notebook trước sang)
   if (planner.step === 1) { selectAllVisible(); renderSourcePickers(); }
@@ -221,9 +221,16 @@ function renderCalendar() {
     <div class="event kind-${esc(ev.kind)} ${ev.status === "done" ? "done" : ""} ${newEventIds.has(ev.id) ? "new" : ""}">
       <input type="checkbox" data-ev="${ev.id}" data-prev="${esc(ev.status)}" ${ev.status === "done" ? "checked" : ""} aria-label="Mark done">
       <div class="body"><b>${esc(ev.title)}</b>${ev.description ? `<p>${esc(ev.description)}</p>` : ""}
-        <small><i class="kmark k-${esc(ev.kind)}"></i><span class="kind-label">${esc(ev.kind)}</span> · ${esc(ev.course)}${ev.minutes ? ` · ${ev.minutes} min` : ""}</small></div>
+        <small><i class="kmark k-${esc(ev.kind)}"></i><span class="kind-label">${esc(ev.kind)}</span> · ${esc(ev.course)}${ev.minutes ? ` · ${ev.minutes} min` : ""}</small>
+        ${canClaim(ev) ? `<button type="button" class="pill-btn claim-btn" data-claim="${ev.id}">${ico("gift")}Claim reward</button>` : ""}</div>
       <small>${esc(ev.time || "")}</small></div>`).join("") || `<div class="empty-note">Nothing scheduled on this day.</div>`;
 }
+// nút "Claim reward": việc đã xong, đúng loại, chưa nhận thưởng (để người dùng nhận sau nếu lỡ đóng hộp thoại)
+const canClaim = (ev) => rewardEligible(ev) && state.rewards && !state.rewards.claimed_event_ids.includes(ev.id);
+$("#eventList").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-claim]");
+  if (b) offerReward(state.events.find(x => x.id === +b.dataset.claim));
+});
 function gotoDate(d) { state.calDate = d; renderCalendar(); $(".calendar").scrollIntoView({ behavior: "smooth", block: "start" }); }
 $("#calDays").addEventListener("click", (e) => { const b = e.target.closest("[data-date]"); if (b) { state.calDate = b.dataset.date; renderCalendar(); } });
 $("#calPrev").onclick = () => { state.calDate = addDays(state.calDate, -7); renderCalendar(); };
@@ -232,6 +239,7 @@ $("#eventList").addEventListener("change", safe(async (e) => {
   const prev = e.target.dataset.prev;   // bỏ tick thì trả về trạng thái cũ (in_progress vẫn là in_progress)
   await API.setEventStatus(e.target.dataset.ev, e.target.checked ? "done" : (prev === "done" ? "todo" : prev));
   state.events = await API.listEvents(); renderCalendar(); renderDeadlines();
+  if (e.target.checked) offerReward(state.events.find(x => x.id === +e.target.dataset.ev));   // mời làm quiz nhận thưởng
 }));
 
 $("#createActivity").onclick = () => {

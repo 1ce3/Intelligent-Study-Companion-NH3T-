@@ -20,6 +20,8 @@ Home là **bệ phóng**: xem nhanh việc gấp, hỏi nhanh, rồi đi vào m�
 | **Home** | `#/home` | Lời chào (kèm việc gấp nhất hôm nay) + ô hỏi nhanh (chọn notebook "Ask in", model, Answer/Tutor, đính kèm). Widget kéo-thả/ẩn được: **Up next** (quá hạn, sắp tới hạn ≤ 3 ngày, buổi học bị lỡ → *Reschedule*, bản nháp chờ duyệt), **Suggested for you** (video / bài báo / phương pháp học do agent chủ động gợi ý, kèm lý do, Like/Dislike/Bookmark), **Notebooks** (lối vào từng môn), Today, This week, Study rhythm (tất cả môn), Progress. |
 | **Notebook** | `#/nb/<id>[/<tab>]` | Mỗi môn một notebook + "General"; tạo mới bằng nút **＋** cạnh "NOTEBOOKS", xóa bằng 🗑 trên thanh tiêu đề. Trái: Sources của môn + danh sách chat. Giữa: hội thoại (mỗi câu trả lời có 📌, 👍/👎). Phải: **Studio** (Quiz, Flashcards, Notes, Resources, *Plan this course*) và khung xem trích dẫn. Thanh tiêu đề: ẩn/hiện cột Sources, Studio, **Focus** (phím `]`). Màn hẹp: chuyển cột bằng thanh Sources / Chat / Studio. |
 | **Plan** | `#/plan` | AI study plan 4 bước có xác nhận, lịch tuần (deadline / study / activity), danh sách deadline, bộ lọc môn cục bộ. |
+| **Profile › Avatar & rewards** | `#/profile/rewards` | Avatar mèo + chọn đồ để mặc (biểu cảm / mũ / áo), thanh *Next box*, hạn mức hộp hôm nay, mở hộp. Xem mục *Gamification* và *Avatar* bên dưới. |
+| **Community** | `#/community` | Duyệt notebook người khác chia sẻ (tìm, lọc môn / loại, Top rated / Newest), xem chi tiết, đánh giá, lưu vào thư viện, báo cáo; **Share a notebook**. Notebook đã lưu nằm ở nhóm *Community notebooks* trong sidebar, mở tại `#/nb/c<id>`. |
 
 ## Học hỏi từ các study agent hiện hành
 
@@ -92,6 +94,74 @@ Giao diện ngăn trường hợp thường gặp (mỗi notebook chỉ thấy t
 3. Không trình bày câu trả lời như có căn cứ khi không tìm thấy đoạn liên quan; trả `citations: []` và nói rõ.
 
 Ví dụ có sẵn trong mock: `shared/api.js`, hàm `mockChat`.
+
+## Gamification (giai đoạn 1): phần thưởng có kiểm chứng bằng quiz
+Học xong một việc → chứng minh bằng một quiz ngắn → được cộng điểm → đủ điểm thành hộp → mở hộp ra vật phẩm cho avatar.
+Lý do từng quyết định: `Docs/DECISIONS.md` ADR-15 → ADR-18. Hợp đồng endpoint: khối "Phần thưởng" trong `shared/api.js`.
+
+```mermaid
+flowchart LR
+    D["Tick xong buổi học / deadline<br/>(Plan hoặc Home › Today)"] --> E{"Đủ điều kiện?<br/>study/deadline, có môn,<br/>chưa nhận, còn lượt"}
+    E -->|không| X["Không mời<br/>(hoặc báo lý do)"]
+    E -->|có| Q["Quiz ôn tập 5 câu<br/>POST /api/rewards/quiz"]
+    Q --> S["Server chấm<br/>POST .../submit"]
+    S -->|"≥ 70%"| P["+ điểm vào thanh Next box"]
+    S -->|"< 70%"| R["Lý do + giờ được làm lại<br/>(tối đa 2 lượt)"]
+    R -.->|sau 10 phút| Q
+    P -->|"đủ 15 điểm,<br/>chưa nhận hộp hôm nay"| B["+1 hộp"]
+    P -->|"đủ 15 điểm,<br/>đã nhận hộp hôm nay"| T["Thanh đầy,<br/>hộp đến ngày mai"]
+    B --> O["Profile › Avatar & rewards<br/>Open a box"]
+    O --> I["Vật phẩm vào kho → mặc cho avatar"]
+```
+
+| Quy tắc | Giá trị | Vì sao |
+|---|---|---|
+| Ngưỡng đạt | 70% | Đủ để chứng tỏ đã học, không quá khó với quiz 5 câu |
+| Điểm mỗi việc | `effort + urgency + density`, kẹp 2–15 (việc thường 4–6, deadline 7–9) | Công thức tất định, có `points_why` (ADR-16) |
+| Điểm đổi hộp | 15 điểm = 1 hộp (≈ 3 việc; việc khó nhanh hơn) | Phản hồi của nhóm (ADR-17) |
+| Hạn mức | 1 hộp/ngày (giờ địa phương); thanh đầy thì chờ ngày mai, không để dành | Chặn "cày" bằng việc nhỏ (ADR-17) |
+| Lượt làm | 2 lượt/việc, chờ 10 phút, lượt tính từ lúc bắt đầu | Không xem trước câu hỏi rồi bỏ được |
+| Vật phẩm | 12 món, common/rare/epic = 70/25/5, không trùng | ADR-18 |
+
+Tất cả con số nằm ở `REWARD_RULES` trong `shared/api.js` (mock) – backend chuyển sang server.
+Lỡ đóng hộp thoại thì nhận sau bằng nút **Claim reward** trên thẻ việc ở lịch (Plan).
+
+### Những gì cố ý KHÔNG làm (gamification)
+- **Chấm quiz ở trình duyệt** – đáp án sẽ lộ trong DevTools; quiz nhận thưởng không gửi đáp án về client.
+- **Thưởng cho activity** – người dùng tự tạo được, là cách cày dễ nhất.
+- **Mỗi việc = một hộp** – hộp quá dễ có; điểm dồn qua nhiều việc mới thành hộp.
+- **Cửa hàng mua bằng điểm** – điểm dùng để làm đầy thanh hộp, chưa dùng để mua.
+- **Bảng xếp hạng / so sánh với người khác** – thuộc giai đoạn 3 (Community), và dễ tạo áp lực không lành mạnh.
+- **Quiz bắt buộc** – luôn có "Not now"; việc vẫn được đánh dấu xong dù không làm quiz.
+
+## Avatar (giai đoạn 2)
+- Chú mèo theo bản phác thảo nhân vật, vẽ bằng SVG (`js/avatar.js`). Mặt mặc định = "cute small mouth"; đồ mặc theo 3 loại: **Face**, **Head**, **Top**.
+- Mặc đồ ở **Profile › Avatar & rewards**: mỗi loại có "Default"/"None" + các món đã có; bấm là lưu (`PUT /api/me/avatar`, server kiểm tra sở hữu).
+- Avatar hiện ở hàng người dùng (sidebar; trên điện thoại là vòng tròn góc trên phải) và trên thẻ notebook mình đăng ở Community.
+- Lý do: ADR-19.
+
+## Community (giai đoạn 3): chia sẻ notebook
+```mermaid
+flowchart LR
+    A["My notebook<br/>(tệp + ghi chú + lịch + chat)"] -->|"Share a notebook:<br/>tick tệp + ghi chú,<br/>môn / loại / tags,<br/>xác nhận quyền chia sẻ"| C["Bản sao trên Community<br/>(CHỈ tệp + ghi chú)"]
+    C --> B["Người khác duyệt:<br/>tìm, lọc, Top rated"]
+    B -->|"★ đánh giá · Report"| C
+    B -->|Save| L["Sidebar › Community notebooks"]
+    L --> N["Notebook cộng đồng: hỏi đáp, quiz, flashcards<br/>trên tệp của người đăng<br/>(chỉ đọc, không Plan)"]
+```
+- **Không bao giờ chia sẻ** lịch, kế hoạch, chat, tùy chọn học – hộp thoại đăng chỉ liệt kê tệp và ghi chú.
+- Bản đăng là **bản sao**: sửa notebook gốc sau đó không ảnh hưởng; muốn cập nhật thì đăng lại. Người đăng gỡ bài thì mọi thư viện mất mục đó.
+- Notebook cộng đồng mở như notebook thường nhưng: không thêm tệp được, không có *Plan this course*, nút **Details** (đánh giá, báo cáo) và **Remove** (bỏ khỏi thư viện).
+  Ghi chú *Save to notes* là ghi chú riêng của mình; tab Notes hiện ghi chú của người đăng ở trên.
+- Tệp bản sao chỉ hiện trong notebook cộng đồng đó – không lẫn vào General, Plan hay bộ xếp lịch.
+- **Top rated** = trung bình Bayes (ADR-21); mỗi người 1 đánh giá, không tự đánh giá bài của mình.
+- Lý do: ADR-20, ADR-21. Hợp đồng endpoint: khối "Community" trong `shared/api.js`.
+
+### Những gì cố ý KHÔNG làm (avatar + community)
+- **Bình luận / nhắn tin giữa người dùng** – cần kiểm duyệt nhiều; đánh giá sao + báo cáo là đủ cho bản đầu.
+- **Bảng xếp hạng người dùng / khoe avatar** – dễ tạo áp lực; avatar chỉ hiện cạnh tên và bài đăng.
+- **Đồng bộ notebook gốc với bản đăng** – bản sao đơn giản, dễ hiểu quyền riêng tư; cập nhật bằng cách đăng lại.
+- **Cửa hàng mua đồ bằng điểm** – vẫn để sau; hiện chỉ có hộp.
 
 ## Giai đoạn sau (đề xuất)
 - Flashcard **lặp lại ngắt quãng** (nút Again / Good / Easy, thuật toán tất định kiểu SM-2 – minh chứng tốt cho R2).

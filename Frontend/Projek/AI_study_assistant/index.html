@@ -66,6 +66,9 @@
     <symbol id="i-moved" viewBox="0 0 24 24"><path d="M6 5v6a3 3 0 0 0 3 3h10M15 10l4 4-4 4"/></symbol>
     <symbol id="i-quiz" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M9.8 9.6a2.3 2.3 0 0 1 4.4.8c0 1.6-2.2 2-2.2 3.4M12 16.6v.2"/></symbol>
     <symbol id="i-cards" viewBox="0 0 24 24"><rect x="4" y="7" width="13" height="13" rx="2"/><path d="M8 4h10a2 2 0 0 1 2 2v10"/></symbol>
+    <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.2"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0M15.5 6.3a3 3 0 0 1 0 5.6M17 14.2a5 5 0 0 1 3.5 4.8"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></symbol>
+    <symbol id="i-gift" viewBox="0 0 24 24"><rect x="4" y="9" width="16" height="11" rx="1.5"/><path d="M3.5 9h17M12 9v11M12 9c-1.5-3.5-5-4-5-1.5S10 9 12 9c2 0 5-.5 5-1.5S13.5 5.5 12 9"/></symbol>
   </defs>
 </svg>
 
@@ -84,12 +87,16 @@
     <nav aria-label="Main">
       <a class="nav-item" href="#/home" data-nav="home" title="Home"><svg class="ico nav-ico"><use href="#i-home"/></svg><span class="nav-label">Home</span></a>
       <a class="nav-item" href="#/plan" data-nav="plan" title="Plan"><svg class="ico nav-ico"><use href="#i-calendar"/></svg><span class="nav-label">Plan</span></a>
+      <a class="nav-item" href="#/community" data-nav="community" title="Community"><svg class="ico nav-ico"><use href="#i-people"/></svg><span class="nav-label">Community</span></a>
     </nav>
     <!-- [FRONTEND] Danh sách notebook do js/core.js -> renderNotebookNav() vẽ: mỗi môn (API.courses()) + "General".
          Nút ＋ mở hộp thoại tạo notebook (POST /api/courses). Tạo notebook là việc của NGƯỜI DÙNG; AI chỉ gợi ý. -->
-    <div class="side-group side-group-row"><span class="nav-label">Notebooks</span>
+    <div class="side-group side-group-row"><span class="nav-label">My notebooks</span>
       <button class="hide-btn" id="newNotebookBtn" aria-label="New notebook" title="New notebook"><svg class="ico"><use href="#i-plus"/></svg></button></div>
-    <nav id="notebookNav" aria-label="Notebooks"></nav>
+    <nav id="notebookNav" aria-label="My notebooks"></nav>
+    <!-- Notebook cộng đồng đã lưu (GET /api/community/library) – tách riêng với notebook của mình (js/core.js, js/community.js) -->
+    <div class="side-group"><span class="nav-label">Community notebooks</span></div>
+    <nav id="communityNav" aria-label="Community notebooks"></nav>
     <!-- Hàng người dùng ở đáy sidebar -> trang Profile & settings (js/profile.js). Trên điện thoại chỉ còn vòng tròn chữ cái, góc trên phải. -->
     <div class="side-bottom">
       <a class="nav-item user-row" href="#/profile" data-nav="profile" title="Profile & settings">
@@ -282,15 +289,23 @@
     </main>
 
     <!-- ---------- PROFILE & SETTINGS (js/profile.js) ----------
-         Tab: Profile | Study plan | Appearance | Data & privacy. Mỗi tab có URL riêng: #/profile/<tab>. -->
+         Tab: Profile | Study plan | Appearance | Data & privacy | Avatar & rewards. Mỗi tab có URL riêng: #/profile/<tab>. -->
     <main id="view-profile" class="view profile" hidden>
       <div class="tabs profile-tabs" id="profileTabs" role="tablist">
         <a class="tab" role="tab" data-profile-tab="profile" href="#/profile/profile">Profile</a>
         <a class="tab" role="tab" data-profile-tab="study" href="#/profile/study">Study plan</a>
         <a class="tab" role="tab" data-profile-tab="appearance" href="#/profile/appearance">Appearance</a>
         <a class="tab" role="tab" data-profile-tab="data" href="#/profile/data">Data &amp; privacy</a>
+        <a class="tab" role="tab" data-profile-tab="rewards" href="#/profile/rewards">Avatar &amp; rewards</a>
       </div>
       <div id="profileBody" class="settings"></div>
+    </main>
+
+    <!-- ---------- COMMUNITY (js/community.js) ----------
+         Thanh lọc (tìm, môn, loại, sắp xếp) + lưới thẻ notebook người khác chia sẻ. Nút "Share a notebook" ở thanh tiêu đề. -->
+    <main id="view-community" class="view community" hidden>
+      <div class="community-bar" id="communityBar"></div>
+      <div class="c-grid" id="communityList"></div>
     </main>
   </div>
 </div>
@@ -320,17 +335,53 @@
   </form>
 </dialog>
 
+<!-- Hộp thoại "Earn boxes" (js/rewards.js): lời mời -> quiz ôn tập -> kết quả. Nội dung do JS vẽ vào #rewardBody. -->
+<dialog id="rewardDialog" class="card reward-dialog" aria-label="Earn boxes">
+  <div id="rewardBody" class="reward-body"></div>
+</dialog>
+
+<!-- Hộp thoại chi tiết notebook cộng đồng (js/community.js): tệp, ghi chú, đánh giá, lưu, báo cáo -->
+<dialog id="communityDialog" class="card reward-dialog" aria-label="Community notebook">
+  <div id="communityBody" class="reward-body c-detail"></div>
+</dialog>
+
+<!-- Hộp thoại "Share a notebook" (js/community.js). CHỈ có tệp + ghi chú để chọn – lịch, kế hoạch, chat không bao giờ được chia sẻ. -->
+<dialog id="publishDialog" class="card reward-dialog" aria-labelledby="pubHeading">
+  <form id="publishForm" method="dialog" class="reward-body">
+    <h3 id="pubHeading">Share a notebook</h3>
+    <p class="muted small">Others can ask questions and practise on what you share, without uploading or explaining the course again.</p>
+    <label class="field"><span>Notebook</span><select id="pubNotebook"></select></label>
+    <label class="field"><span>Title</span><input id="pubTitle" required minlength="3" maxlength="80"></label>
+    <div class="two">
+      <label class="field"><span>Course</span><input id="pubCourse" list="pubCourseList" required maxlength="60" autocomplete="off"></label>
+      <label class="field"><span>Category</span><select id="pubCategory"></select></label>
+    </div>
+    <datalist id="pubCourseList"></datalist>
+    <label class="field"><span>Tags <small class="muted">(comma separated, up to 5)</small></span><input id="pubTags" maxlength="130" placeholder="e.g. midterm, graphs"></label>
+    <label class="field"><span>Description <small class="muted">(optional)</small></span><textarea id="pubDesc" rows="2" maxlength="500"></textarea></label>
+    <fieldset class="pub-group"><legend>Files to share</legend><div id="pubFiles"></div></fieldset>
+    <fieldset class="pub-group"><legend>Notes to share</legend><div id="pubNotes"></div></fieldset>
+    <p class="muted small">Your calendar, study plans and chats are never shared.</p>
+    <label class="pub-item pub-rights"><input type="checkbox" id="pubRights"><span>I'm allowed to share these files – for example, they're my own notes or my course allows sharing.</span></label>
+    <div class="warning" id="pubError" role="alert" hidden></div>
+    <div class="two"><button type="button" class="pill-btn" id="pubCancel">Cancel</button><button class="send" value="ok">Share</button></div>
+  </form>
+</dialog>
+
 <div id="toast" class="toast" role="status" hidden></div>
 
 <!-- [FRONTEND] Thứ tự nạp: api.js → core.js (state, tiện ích, router) → composer → các chế độ → main.js (khởi động) -->
 <script src="../shared/api.js"></script>
 <script src="js/core.js"></script>
+<script src="js/avatar.js"></script>
 <script src="js/motion.js"></script>
 <script src="js/composer.js"></script>
 <script src="js/home.js"></script>
 <script src="js/notebook.js"></script>
 <script src="js/plan.js"></script>
+<script src="js/rewards.js"></script>
 <script src="js/profile.js"></script>
+<script src="js/community.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

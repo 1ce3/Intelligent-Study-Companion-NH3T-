@@ -163,6 +163,125 @@ const CONFIG = {
  *        // Frontend chỉ mở link khi người dùng bấm, luôn kèm rel="noopener" và hiển thị tên miền.
  * POST   /api/recommendations/:id/feedback  {useful:true|false} -> {ok:true}
  *        // 👍 = giữ lại / ưu tiên loại này; 👎 = ẩn và học để gợi ý tốt hơn (vòng cải thiện cho R8).
+ *
+ * ── Phần thưởng (Gamification – giai đoạn 1) ─────────────────────────
+ * Luồng: xong một việc trên lịch -> làm quiz ôn tập ngắn về môn đó -> đạt >= PASS_PERCENT -> được cộng ĐIỂM
+ *        -> điểm góp đủ BOX_POINTS (khoảng 3 việc; việc khó góp nhiều hơn) -> nhận 1 HỘP (tối đa DAILY_CAP hộp/ngày)
+ *        -> mở hộp -> nhận 1 vật phẩm (biểu cảm / mũ / áo) để mặc cho avatar (giai đoạn 2, xem "Avatar" bên dưới).
+ * [BACKEND] NGUYÊN TẮC: MỌI quy tắc phần thưởng chạy ở SERVER – tạo câu hỏi, chấm điểm, tính điểm, đổi điểm ra hộp,
+ *   kiểm tra hạn mức, rút vật phẩm. Trình duyệt chỉ HIỂN THỊ kết quả server trả về; không bao giờ tự cộng điểm/hộp.
+ *   Bản mock ở cuối tệp chỉ mô phỏng để demo giao diện – KHÔNG an toàn (ai cũng sửa được trong DevTools).
+ *   Các con số (ngưỡng đạt, điểm/hộp, hạn mức, công thức điểm, tỉ lệ độ hiếm) nằm ở REWARD_RULES trong mock: chuyển sang server.
+ * Điều kiện làm quiz nhận điểm (server PHẢI kiểm tra, không tin client):
+ *   - event thuộc người dùng, kind là "study" hoặc "deadline" (KHÔNG BAO GIỜ thưởng cho "activity" – người dùng tự tạo được),
+ *     có course, status = "done".
+ *   - event chưa được thưởng và còn lượt làm quiz (tối đa MAX_ATTEMPTS lần; giữa 2 lần cách RETRY_COOLDOWN_MIN phút).
+ * Đổi điểm ra hộp (hàm _settleBoxes trong mock):
+ *   - box_progress.points >= BOX_POINTS và hôm nay còn hạn mức (DAILY_CAP, theo GIỜ ĐỊA PHƯƠNG) -> +1 hộp, trừ BOX_POINTS.
+ *   - Hết hạn mức hôm nay: điểm vẫn được cộng nhưng box_progress dừng ở mức ĐẦY (= BOX_POINTS) – không "để dành" nhiều hộp.
+ *     Hộp đầy được trao vào ngày hôm sau (mock: ở lần GET /api/rewards đầu tiên của ngày mới; server có thể dùng job hằng ngày).
+ *
+ * GET    /api/rewards -> {
+ *     points_total,                         // tổng điểm tích lũy từ trước tới nay (chỉ để hiển thị)
+ *     box_progress: {points, needed},       // điểm đang góp cho hộp tiếp theo; needed = BOX_POINTS
+ *     boxes_unopened,                       // số hộp chưa mở
+ *     allowance: {day_left, day_cap, day_resets:"YYYY-MM-DD"},   // số hộp còn được nhận hôm nay; ngày hạn mức làm mới
+ *     claimed_event_ids: [id...],           // event đã nhận điểm HOẶC đã hết lượt quiz -> giao diện ẩn nút "Claim reward"
+ *     inventory: [{id, category, name, rarity, acquired}],
+ *                                           // id vd "head-beanie"; category "face"|"head"|"top";
+ *                                           // rarity "common"|"rare"|"epic"; acquired = ngày nhận "YYYY-MM-DD"
+ *     catalog_left                          // số vật phẩm người dùng CHƯA có (0 = đã có đủ, không mở hộp được nữa)
+ *   }
+ *   ví dụ: {"points_total":13,"box_progress":{"points":13,"needed":15},"boxes_unopened":0,
+ *           "allowance":{"day_left":1,"day_cap":1,"day_resets":"2026-10-30"},"claimed_event_ids":[3,7],
+ *           "inventory":[{"id":"face-happy","category":"face","name":"Happy","rarity":"common","acquired":"2026-10-29"}],"catalog_left":11}
+ *
+ * POST   /api/rewards/quiz      {event_id} -> {
+ *     quiz_id, event_id, course,
+ *     points,                               // điểm của việc này (công thức ở _rewardPoints trong mock)
+ *     points_why,                           // chuỗi giải thích điểm, vd "45 min → 3 · deadline in 2 days → +2 · 18 pages → +0"
+ *     box_progress: {points, needed},       // tiến độ hộp HIỆN TẠI (trước khi cộng điểm việc này)
+ *     pass_percent, attempts_left,          // attempts_left = số lượt CÒN LẠI sau lượt này
+ *     questions: [{q, options:[..]}]        // KHÔNG có trường answer – đáp án chỉ lưu ở server
+ *   }
+ *   // [BACKEND] Câu hỏi do LLM (R4) sinh từ Sources của môn đó (như /api/quiz), QUIZ_QUESTIONS câu, mỗi câu 4 lựa chọn.
+ *   //   Lưu {quiz_id, user, event_id, đáp án, thời điểm tạo} ở server. Mỗi lượt làm lại phải sinh câu hỏi MỚI.
+ *   //   Một LƯỢT được tính từ lúc BẮT ĐẦU (không phải lúc nộp) – để không thể mở quiz xem câu hỏi, tra đáp án rồi mở lại.
+ *   // Lỗi (HTTP + {"error": "..."} – giao diện hiện nguyên văn trong hộp thoại):
+ *   //   400 "Only study sessions and deadlines with a course can earn rewards" (activity / không có môn)
+ *   //   400 "Mark this task as done first"
+ *   //   409 "This task already earned its reward" | "No attempts left for this task"
+ *   //   429 "You can retry in 7 min"   (đang trong thời gian chờ giữa 2 lượt)
+ *
+ * POST   /api/rewards/quiz/:quiz_id/submit   {answers:[index...]}   // index bắt đầu từ 0, đúng thứ tự câu hỏi
+ *        -> {correct:[index...], score, total, percent, passed,
+ *            points_granted,                 // = points của việc nếu đạt, 0 nếu trượt
+ *            boxes_granted,                  // 0 hoặc 1 – có hộp khi lần cộng điểm này làm đầy box_progress (và còn hạn mức)
+ *            box_progress, allowance,        // trạng thái SAU khi cộng điểm
+ *            reason?,                        // khi trượt, hoặc hộp đã đầy nhưng phải chờ ngày mai
+ *            attempts_left, retry_after?}    // retry_after = "HH:MM" giờ được làm lại (nếu trượt và còn lượt)
+ *   // [BACKEND] Chấm điểm TẤT ĐỊNH ở server (so với đáp án đã lưu). Mỗi quiz_id chỉ nộp MỘT lần.
+ *   //   Đạt: cộng điểm vào points_total và box_progress, đổi ra hộp theo quy tắc ở trên, đánh dấu event đã thưởng.
+ *   //   Trượt: trừ 1 lượt; hết lượt thì event vào claimed_event_ids (không thưởng nữa).
+ *   //   Nên LƯU LOG điểm quiz theo môn – sau này dùng làm "learner model từ bằng chứng" (DESIGN_SUMMARY §9.3 mục 1).
+ *   // Lỗi: 404 "This quiz has expired, start a new one" · 409 "This quiz was already submitted"
+ *   //      400 "Answer every question before submitting"
+ *
+ * POST   /api/rewards/boxes/open -> {item:{id, category, name, rarity, acquired}, boxes_unopened}
+ *   // [BACKEND] Rút ngẫu nhiên ở server: chọn độ hiếm theo RARITY_WEIGHTS rồi chọn 1 vật phẩm CHƯA CÓ thuộc độ hiếm đó
+ *   //   (độ hiếm đó hết đồ thì rút ở độ hiếm còn đồ). Không bao giờ ra đồ trùng.
+ *   // Lỗi: 409 "You have no boxes to open" · 409 "You already own every item"
+ *
+ * ── Avatar (giai đoạn 2) ───────────────────────────────────────────────
+ * Avatar là chú mèo theo bản phác thảo nhân vật (projekdocs/avatar). HÌNH VẼ nằm ở frontend (js/avatar.js) và chọn theo
+ * id vật phẩm; backend CHỈ lưu id đang mặc. Avatar hiện ở hàng người dùng (sidebar), Profile › Rewards và thẻ Community.
+ * GET    /api/me/avatar         -> {face, head, top}   // id vật phẩm đang mặc; null = không mặc (face null = mặt mặc định)
+ * PUT    /api/me/avatar         {face, head, top} -> {face, head, top}
+ *   // [BACKEND] Mỗi id phải (1) thuộc kho đồ của người dùng và (2) đúng loại (face cho face, …); null luôn hợp lệ.
+ *   //   Sai -> 400 "You don't own that item" / "That item doesn't go there". Không tin client (R7).
+ *
+ * ── Community: chia sẻ notebook (giai đoạn 3) ──────────────────────────
+ * Notebook cộng đồng = BẢN SAO NGỮ CẢNH của một notebook: các tệp Sources + ghi chú (Notes) người đăng chọn,
+ * kèm thẻ môn, loại và tags. KHÔNG BAO GIỜ gồm: lịch (events), bản nháp kế hoạch, chat, tùy chọn học, phản hồi 👍/👎.
+ * Người khác lưu vào thư viện để hỏi đáp / làm quiz trên tài liệu đó mà không phải tự tải lên và giải thích lại môn học.
+ * Ở sidebar: "My notebooks" (của mình) tách riêng với "Community notebooks" (đã lưu từ cộng đồng).
+ *
+ * GET    /api/community/notebooks?course=&category=&q=&sort=top|new
+ *        -> [{id, title, course, category, tags:[..], description, author, author_avatar:{face, head, top},
+ *             published:"YYYY-MM-DD", source_count, note_count,
+ *             rating:{avg, count, score},       // score = điểm xếp hạng (trung bình Bayes, xem _bayesScore trong mock)
+ *             my_rating,                         // 1..5 | null
+ *             saved, mine}]                      // saved = đã ở thư viện của tôi; mine = tôi là người đăng
+ *   // course: thẻ môn, so khớp KHÔNG phân biệt hoa thường, bỏ khoảng trắng thừa. category ∈ COMMUNITY_CATEGORIES.
+ *   // q: tìm trong title / description / tags / course. sort=top: theo rating.score giảm dần; new: theo published.
+ *   // [BACKEND] Xếp hạng tất định (R2, "ranking" của Track A): trung bình Bayes kéo các notebook ít đánh giá về
+ *   //   mức trung bình chung, để 1 đánh giá 5★ không vượt 40 đánh giá 4.6★.
+ * GET    /api/community/courses -> ["CSC10014", ...]   // thẻ môn đang có (ô lọc + gợi ý khi đăng)
+ * GET    /api/community/notebooks/:id
+ *        -> {...cùng trường như trên, sources:[{id, name, type, pages}], notes:[{id, text, citations}]}
+ *   // sources[].id là id của BẢN SAO tệp – dùng được trong source_ids của /api/chat, /api/quiz, /api/flashcards.
+ * POST   /api/community/notebooks
+ *        {title, course, category, tags:[..], description, source_ids:[..], note_ids:[..], rights_confirmed:true}
+ *        -> {id, ...cùng trường như GET danh sách}
+ *   // [BACKEND] Chụp BẢN SAO tệp + ghi chú tại thời điểm đăng (sửa/xóa notebook gốc sau đó không ảnh hưởng bản đã đăng).
+ *   //   Kiểm tra (R7): source_ids / note_ids thuộc người đăng; rights_confirmed === true; title 3–80 ký tự;
+ *   //   description ≤ 500; tối đa 5 tags, mỗi tag ≤ 24 ký tự; có ít nhất 1 tệp hoặc 1 ghi chú; quét mã độc trong tệp;
+ *   //   chỉ công khai display_name + avatar của người đăng, không gì khác.
+ *   //   Lỗi: 400 + error (vd "Add a title of at least 3 characters", "Confirm you're allowed to share these files").
+ * DELETE /api/community/notebooks/:id -> {ok:true}
+ *   // Chỉ người đăng (403 nếu không). Gỡ cho MỌI người: các thư viện đã lưu cũng mất mục này.
+ * PUT    /api/community/notebooks/:id/rating   {stars: 1..5} -> {rating:{avg, count, score}, my_rating}
+ *   // Mỗi người 1 đánh giá (gửi lại = sửa). Không tự đánh giá notebook của mình (403 "You can't rate your own notebook").
+ * POST   /api/community/notebooks/:id/save -> {ok:true}     // thêm vào "Community notebooks" ở sidebar
+ * DELETE /api/community/notebooks/:id/save -> {ok:true}     // bỏ khỏi thư viện (không ảnh hưởng bản gốc)
+ * GET    /api/community/library -> [{id, title, course}]     // các notebook cộng đồng tôi đã lưu (cho sidebar)
+ * POST   /api/community/notebooks/:id/report   {reason} -> {ok:true}
+ *   // Báo cáo nội dung (vi phạm bản quyền, sai môn, nội dung không phù hợp). Server lưu để kiểm duyệt (R7).
+ * Dùng notebook cộng đồng: giao diện mở nó như một notebook (#/nb/c<id>) với giá trị course = "community:<id>":
+ *   - POST /api/chat {course:"community:<id>", source_ids:[id bản sao…]} -> [BACKEND] nhận ra tiền tố "community:",
+ *     chỉ truy xuất trong các tệp bản sao của notebook đó; chat lưu với folder = "community:<id>".
+ *   - GET/POST /api/notes với course = "community:<id>" = ghi chú RIÊNG của tôi trên notebook đó (không sửa bản đăng).
+ *   - Không có "Plan this course": notebook cộng đồng không tạo lịch.
  * --------------------------------------------------------------------- */
 
 const API = {
@@ -211,6 +330,26 @@ const API = {
   flashcards:     (source_ids, count = 6) => request("POST", "/api/flashcards", { source_ids, count }),
   recommendations: (course)         => request("GET",    "/api/recommendations" + (course ? `?course=${encodeURIComponent(course)}` : "")),
   recFeedback:    (id, useful)      => request("POST",   `/api/recommendations/${id}/feedback`, { useful }),
+  // phần thưởng (gamification)
+  rewards:          ()              => request("GET",    "/api/rewards"),
+  startRewardQuiz:  (event_id)      => request("POST",   "/api/rewards/quiz", { event_id }),
+  submitRewardQuiz: (quizId, answers) => request("POST", `/api/rewards/quiz/${quizId}/submit`, { answers }),
+  openBox:          ()              => request("POST",   "/api/rewards/boxes/open"),
+  // avatar
+  getAvatar:        ()              => request("GET",    "/api/me/avatar"),
+  saveAvatar:       (a)             => request("PUT",    "/api/me/avatar", a),
+  // community
+  /** @param {{course?:string, category?:string, q?:string, sort?:"top"|"new"}} f */
+  communityList:    (f = {})        => request("GET",    "/api/community/notebooks?" + new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString()),
+  communityCourses: ()              => request("GET",    "/api/community/courses"),
+  communityGet:     (id)            => request("GET",    `/api/community/notebooks/${id}`),
+  publishNotebook:  (p)             => request("POST",   "/api/community/notebooks", p),
+  unpublishNotebook: (id)           => request("DELETE", `/api/community/notebooks/${id}`),
+  rateNotebook:     (id, stars)     => request("PUT",    `/api/community/notebooks/${id}/rating`, { stars }),
+  saveCommunity:    (id)            => request("POST",   `/api/community/notebooks/${id}/save`),
+  unsaveCommunity:  (id)            => request("DELETE", `/api/community/notebooks/${id}/save`),
+  communityLibrary: ()              => request("GET",    "/api/community/library"),
+  reportNotebook:   (id, reason)    => request("POST",   `/api/community/notebooks/${id}/report`, { reason }),
 };
 
 function formData(fields) { const f = new FormData(); for (const k in fields) f.append(k, fields[k]); return f; }
@@ -284,6 +423,13 @@ const _db = {
   courses: [{ id: 1, name: "CSC10014" }, { id: 2, name: "Discrete Math" }, { id: 3, name: "Physics" }, { id: 4, name: "English" }],
   dismissedRecs: new Set(),
   feedback: [],          // log 👍/👎 – backend thật nên lưu DB để đánh giá (R8)
+  // phần thưởng: grants = các lần nhận hộp {date, boxes} (để tính hạn mức ngày/tuần);
+  // tries = theo event_id {used, last, claimed, seen}; quizzes = quiz đang mở kèm ĐÁP ÁN (chỉ server được biết)
+  // progress = điểm đang góp cho hộp tiếp theo
+  rewards: { points_total: 0, progress: 0, boxes: 0, inventory: [], grants: [], tries: {}, quizzes: {} },
+  avatar: { face: null, head: null, top: null },
+  // community: xem _COMMUNITY_SEED ở cuối tệp. reports = báo cáo nội dung chờ kiểm duyệt.
+  community: [], library: new Set(), reports: [],
   nextId: 1000,
 };
 const _sleep = (ms) => new Promise(r => setTimeout(r, ms));
@@ -408,6 +554,34 @@ const _routes = [
     { front: "Fallback", back: "Safe behaviour when a component fails." }]],
   ["GET",    /^\/api\/recommendations(?:\?course=(.*))?$/, (b, course) => mockRecs(course && decodeURIComponent(course))],
   ["POST",   /^\/api\/recommendations\/(\d+)\/feedback$/, (b, id) => { if (!b.useful) _db.dismissedRecs.add(+id); _db.feedback.push({ rec: +id, useful: b.useful, at: Date.now() }); return { ok: true }; }],
+
+  ["GET",    /^\/api\/rewards$/, () => _rewardSummary()],
+  ["POST",   /^\/api\/rewards\/quiz$/, (b) => mockRewardQuiz(b)],
+  ["POST",   /^\/api\/rewards\/quiz\/(\d+)\/submit$/, (b, id) => mockRewardSubmit(id, b)],
+  ["POST",   /^\/api\/rewards\/boxes\/open$/, () => mockOpenBox()],
+
+  ["GET",    /^\/api\/me\/avatar$/, () => _db.avatar],
+  ["PUT",    /^\/api\/me\/avatar$/, (b) => mockSaveAvatar(b)],
+
+  ["GET",    /^\/api\/community\/notebooks(?:\?(.*))?$/, (b, qs) => mockCommunityList(new URLSearchParams(qs || ""))],
+  // gộp thẻ môn chỉ khác hoa/thường ("Discrete Math" = "discrete math"), giữ cách viết gặp đầu tiên
+  ["GET",    /^\/api\/community\/courses$/, () => { const m = new Map(); _db.community.forEach(c => m.has(_normCourse(c.course)) || m.set(_normCourse(c.course), c.course)); return [...m.values()].sort(); }],
+  ["GET",    /^\/api\/community\/notebooks\/(\d+)$/, (b, id) => { const c = _communityFind(id); return { ..._communityCard(c), sources: c.sources, notes: c.notes }; }],
+  ["POST",   /^\/api\/community\/notebooks$/, (b) => mockPublish(b)],
+  ["DELETE", /^\/api\/community\/notebooks\/(\d+)$/, (b, id) => {
+    const c = _communityFind(id);
+    if (!c.mine) throw new Error("Only the author can remove this notebook");
+    _db.community = _db.community.filter(x => x !== c); _db.library.delete(c.id); return { ok: true };
+  }],
+  ["PUT",    /^\/api\/community\/notebooks\/(\d+)\/rating$/, (b, id) => mockRate(id, b)],
+  ["POST",   /^\/api\/community\/notebooks\/(\d+)\/save$/, (b, id) => { _db.library.add(_communityFind(id).id); return { ok: true }; }],
+  ["DELETE", /^\/api\/community\/notebooks\/(\d+)\/save$/, (b, id) => { _db.library.delete(+id); return { ok: true }; }],
+  ["GET",    /^\/api\/community\/library$/, () => _db.community.filter(c => _db.library.has(c.id)).map(c => ({ id: c.id, title: c.title, course: c.course }))],
+  ["POST",   /^\/api\/community\/notebooks\/(\d+)\/report$/, (b, id) => {
+    _communityFind(id);
+    if (!String(b?.reason || "").trim()) throw new Error("Tell us what is wrong with this notebook");
+    _db.reports.push({ notebook: +id, reason: String(b.reason).slice(0, 300), at: Date.now() }); return { ok: true };
+  }],
 ];
 
 async function mockRequest(method, path, body) {
@@ -574,7 +748,8 @@ function mockChat({ message, chat_id, course, source_ids = [], model = "auto", m
   }
   else if (/quiz|test/.test(m)) { route = "quiz"; reply = "Open the Quiz tab in Studio (right panel) to generate questions from your selected sources."; }
   else {
-    const src = _db.sources.find(s => source_ids.includes(s.id)) || _db.sources[0];
+    // tệp bản sao của notebook cộng đồng cũng trích dẫn được (course = "community:<id>")
+    const src = [..._db.sources, ..._db.community.flatMap(c => c.sources)].find(s => source_ids.includes(s.id)) || _db.sources[0];
     citations = src ? [{ source: src.name, source_id: src.id, page: 7, snippet: "Decomposition breaks a problem into parts that can each be solved and tested on their own, then combined." }] : [];
     reply = mode === "tutor"
       ? "Let's work it out together. Think of a big task you did recently, like organising an event.\n1) What smaller jobs did you split it into?\n2) Could each job be done by a different person without waiting for the others?\nTell me your answer and we'll connect it to the idea in your notes."
@@ -590,3 +765,320 @@ function mockChat({ message, chat_id, course, source_ids = [], model = "auto", m
   // chỉ gợi ý chuyển notebook khi đang ở General (course = null) và nhận ra môn
   return { ...res, course: course ? undefined : detected || undefined };
 }
+
+
+/* =====================================================================
+ * PHẦN THƯỞNG GIẢ (gamification giai đoạn 1) – KHÔNG AN TOÀN, CHỈ ĐỂ DEMO GIAO DIỆN
+ * [BACKEND] Toàn bộ khối này PHẢI chạy ở server: ở đây người dùng mở DevTools là sửa được điểm, hộp, đáp án.
+ *   Giữ nguyên quy tắc và con số trong REWARD_RULES (hoặc đưa vào cấu hình server), giữ nguyên dạng JSON trả về.
+ *   Dữ liệu chỉ nằm trong bộ nhớ như phần còn lại của _db: tải lại trang là mất.
+ * Công thức điểm là TẤT ĐỊNH (R2): cùng event + cùng nguồn + cùng ngày -> cùng điểm, giải thích được bằng points_why.
+ *   minutes = buổi học: ev.minutes (không có thì session_minutes trong preferences); deadline: DEADLINE_MINUTES
+ *   effort  = round(minutes / 15)
+ *   urgency = số ngày tới hạn (deadline: chính nó; buổi học: deadline chưa xong gần nhất cùng môn)
+ *             ≤1 ngày -> +3, ≤3 -> +2, ≤7 -> +1, còn lại / đã quá hạn -> 0
+ *   density = min(3, floor(tổng số trang Sources của môn / 20))     // môn nhiều tài liệu = việc nặng hơn
+ *   points  = kẹp(effort + urgency + density, MIN_POINTS, MAX_POINTS)
+ * Điểm góp vào box_progress; đủ BOX_POINTS -> 1 hộp (xem _settleBoxes). Việc thường 4–6 điểm, deadline 7–9 điểm
+ *   -> khoảng 3 việc thường hoặc 2 deadline thì được 1 hộp.
+ * ===================================================================== */
+const REWARD_RULES = {
+  PASS_PERCENT: 70,          // điểm quiz tối thiểu (%) để được cộng điểm
+  BOX_POINTS: 15,            // số điểm đổi được 1 hộp (≈ 3 việc; việc khó góp nhiều điểm hơn nên nhanh hơn)
+  DAILY_CAP: 1,              // tối đa số hộp nhận trong 1 ngày (giờ địa phương)
+  MAX_ATTEMPTS: 2,           // số lượt quiz cho mỗi việc (lần đầu + 1 lần làm lại); lượt tính từ lúc BẮT ĐẦU
+  RETRY_COOLDOWN_MIN: 10,    // số phút phải chờ trước khi làm lại
+  QUIZ_QUESTIONS: 5,         // số câu mỗi quiz
+  DEADLINE_MINUTES: 90,      // thời lượng ước tính cho một deadline (event deadline chưa có trường minutes)
+  MIN_POINTS: 2, MAX_POINTS: 15,
+  RARITY_WEIGHTS: { common: 70, rare: 25, epic: 5 },   // tỉ lệ (%) độ hiếm khi mở hộp
+};
+
+/* Danh mục vật phẩm cho avatar mèo. id cố định – backend dùng y nguyên; hình vẽ theo id ở js/avatar.js.
+   Không có vật phẩm face = mặt mặc định "cute small mouth" của bản phác thảo nhân vật. */
+const REWARD_CATALOG = [
+  { id: "face-happy",      category: "face", name: "Happy",          rarity: "common" },
+  { id: "face-laugh",      category: "face", name: "Laughing",       rarity: "common" },
+  { id: "face-wink",       category: "face", name: "Wink",           rarity: "rare" },
+  { id: "face-starry",     category: "face", name: "Starry eyes",    rarity: "epic" },
+  { id: "head-beanie",     category: "head", name: "Beanie",         rarity: "common" },
+  { id: "head-headphones", category: "head", name: "Headphones",     rarity: "common" },
+  { id: "head-gradcap",    category: "head", name: "Graduation cap", rarity: "rare" },
+  { id: "head-crown",      category: "head", name: "Crown",          rarity: "epic" },
+  { id: "top-hoodie",      category: "top",  name: "Hoodie",         rarity: "common" },
+  { id: "top-striped",     category: "top",  name: "Striped tee",    rarity: "common" },
+  { id: "top-varsity",     category: "top",  name: "Varsity jacket", rarity: "rare" },
+  { id: "top-robe",        category: "top",  name: "Wizard robe",    rarity: "epic" },
+];
+
+/* Ngân hàng câu hỏi giả theo môn. [BACKEND] Bản thật: LLM sinh câu hỏi từ Sources của môn (R4), như POST /api/quiz. */
+const _REWARD_BANK = {
+  "CSC10014": [
+    { q: "Which is NOT a step of the CT pipeline?", options: ["Decompose", "Represent", "Memorize", "Verify"], answer: 2 },
+    { q: "When should deterministic logic be preferred over an LLM?", options: ["When correctness must be repeatable", "Always use an LLM", "Never", "For poetry"], answer: 0 },
+    { q: "What does 'routing' decide?", options: ["Colors", "Which capability handles a request", "File names", "Database size"], answer: 1 },
+    { q: "Decomposition means…", options: ["Deleting old code", "Splitting a problem into parts solved independently", "Encrypting data", "Drawing diagrams"], answer: 1 },
+    { q: "Abstraction is about…", options: ["Hiding irrelevant detail", "Adding more features", "Writing longer code", "Using more memory"], answer: 0 },
+    { q: "A fallback path is used when…", options: ["The user is happy", "A component fails or is unsure", "The build is fast", "There is no data"], answer: 1 },
+    { q: "Good evidence for R8 (Evaluation) is…", options: ["A nice logo", "A repeatable test set with metrics", "More slides", "A bigger model"], answer: 1 },
+  ],
+  "Discrete Math": [
+    { q: "How many edges does a complete graph K4 have?", options: ["4", "6", "8", "12"], answer: 1 },
+    { q: "A tree with n vertices has how many edges?", options: ["n", "n + 1", "n − 1", "2n"], answer: 2 },
+    { q: "p → q is false only when…", options: ["p true, q false", "p false, q true", "both false", "both true"], answer: 0 },
+    { q: "How many subsets does a set of 3 elements have?", options: ["3", "6", "8", "9"], answer: 2 },
+    { q: "The sum of all vertex degrees in a graph equals…", options: ["the number of vertices", "twice the number of edges", "the number of edges", "zero"], answer: 1 },
+    { q: "Which proof assumes the statement is false and reaches a contradiction?", options: ["Induction", "Contradiction", "Direct proof", "Counting"], answer: 1 },
+  ],
+  "Physics": [
+    { q: "Newton's second law states…", options: ["F = ma", "E = mc²", "V = IR", "p = mv²"], answer: 0 },
+    { q: "The SI unit of force is…", options: ["Joule", "Watt", "Newton", "Pascal"], answer: 2 },
+    { q: "Kinetic friction usually…", options: ["Speeds an object up", "Opposes relative motion", "Has no direction", "Equals the weight"], answer: 1 },
+    { q: "An object in equilibrium has net force…", options: ["Equal to its weight", "Zero", "Pointing down", "Increasing"], answer: 1 },
+    { q: "Momentum is…", options: ["mass × velocity", "mass × acceleration", "force × time²", "velocity ÷ mass"], answer: 0 },
+    { q: "On a frictionless incline the acceleration along the slope is…", options: ["g", "g·sinθ", "g·cosθ", "0"], answer: 1 },
+  ],
+  // môn chưa có ngân hàng câu hỏi trong mock -> câu hỏi về phương pháp học
+  "*": [
+    { q: "Which technique has strong evidence for long-term memory?", options: ["Rereading", "Highlighting", "Practice testing", "Cramming"], answer: 2 },
+    { q: "Spacing your study sessions means…", options: ["One long session", "Several shorter sessions over days", "Studying only at night", "Skipping breaks"], answer: 1 },
+    { q: "A good first step on a big assignment is…", options: ["Wait for inspiration", "Split it into smaller tasks", "Start the conclusion", "Ask for an extension"], answer: 1 },
+    { q: "Testing yourself before you feel ready…", options: ["Wastes time", "Helps you find gaps early", "Lowers grades", "Only works for maths"], answer: 1 },
+    { q: "The Pomodoro technique uses…", options: ["Focused blocks with short breaks", "All-night study", "Music only", "Group study only"], answer: 0 },
+    { q: "Explaining an idea in your own words is called…", options: ["Elaboration", "Highlighting", "Skimming", "Copying"], answer: 0 },
+  ],
+};
+
+const _daysUntil = (date) => Math.round((new Date(date + "T00:00:00") - new Date(_d(0) + "T00:00:00")) / 864e5);
+
+function _rewardPoints(ev) {
+  const R = REWARD_RULES;
+  const minutes = ev.kind === "deadline" ? R.DEADLINE_MINUTES : (ev.minutes || _loadPrefs().study.session_minutes);
+  const effort = Math.round(minutes / 15);
+  const due = ev.kind === "deadline" ? ev.date
+    : _db.events.filter(e => e.kind === "deadline" && e.status !== "done" && e.course === ev.course && e.date >= _d(0)).map(e => e.date).sort()[0];
+  const days = due ? _daysUntil(due) : -1;
+  const urgency = days < 0 ? 0 : days <= 1 ? 3 : days <= 3 ? 2 : days <= 7 ? 1 : 0;
+  const pages = _db.sources.filter(s => s.course === ev.course).reduce((n, s) => n + (s.pages || 0), 0);
+  const density = Math.min(3, Math.floor(pages / 20));
+  const points = Math.min(R.MAX_POINTS, Math.max(R.MIN_POINTS, effort + urgency + density));
+  const why = `${minutes} min → ${effort} · ${due && days >= 0 ? `deadline in ${days} day${days === 1 ? "" : "s"}` : "no upcoming deadline"} → +${urgency} · ${pages} pages of sources → +${density}`;
+  return { points, why };
+}
+
+/* Hạn mức còn lại hôm nay (giờ địa phương). */
+function _allowance() {
+  const used = _db.rewards.grants.filter(g => g.date === _d(0)).reduce((n, g) => n + g.boxes, 0);
+  return { day_left: Math.max(0, REWARD_RULES.DAILY_CAP - used), day_cap: REWARD_RULES.DAILY_CAP, day_resets: _d(1) };
+}
+
+/* Đổi điểm ra hộp: đủ BOX_POINTS và hôm nay còn hạn mức -> 1 hộp, trừ BOX_POINTS (điểm dư giữ lại).
+   Sau đó progress không vượt quá 1 hộp đầy -> không "để dành" để nhận nhiều hộp liền nhau.
+   Gọi sau mỗi lần cộng điểm VÀ ở GET /api/rewards (hộp đầy từ hôm qua -> trao hôm nay). Trả về số hộp vừa trao (0/1). */
+function _settleBoxes() {
+  const r = _db.rewards, R = REWARD_RULES;
+  let granted = 0;
+  if (r.progress >= R.BOX_POINTS && _allowance().day_left) {
+    r.progress -= R.BOX_POINTS; r.boxes++; r.grants.push({ date: _d(0), boxes: 1 }); granted = 1;
+  }
+  r.progress = Math.min(r.progress, R.BOX_POINTS);
+  return granted;
+}
+const _boxProgress = () => ({ points: _db.rewards.progress, needed: REWARD_RULES.BOX_POINTS });
+
+function _rewardSummary() {
+  const r = _db.rewards;
+  _settleBoxes();
+  return {
+    points_total: r.points_total, box_progress: _boxProgress(), boxes_unopened: r.boxes, allowance: _allowance(),
+    claimed_event_ids: Object.entries(r.tries).filter(([, t]) => t.claimed || t.used >= REWARD_RULES.MAX_ATTEMPTS).map(([id]) => +id),
+    inventory: r.inventory, catalog_left: REWARD_CATALOG.length - r.inventory.length,
+  };
+}
+
+function mockRewardQuiz({ event_id }) {
+  const R = REWARD_RULES, ev = _db.events.find(e => e.id == event_id);
+  if (!ev) throw new Error("This task no longer exists");
+  if (!["study", "deadline"].includes(ev.kind) || !ev.course) throw new Error("Only study sessions and deadlines with a course can earn rewards");
+  if (ev.status !== "done") throw new Error("Mark this task as done first");
+  const t = (_db.rewards.tries[ev.id] ||= { used: 0, last: 0, claimed: false, seen: [] });
+  if (t.claimed) throw new Error("This task already earned its reward");
+  if (t.used >= R.MAX_ATTEMPTS) throw new Error("No attempts left for this task");
+  const wait = Math.ceil((t.last + R.RETRY_COOLDOWN_MIN * 60000 - Date.now()) / 60000);
+  if (t.used && wait > 0) throw new Error(`You can retry in ${wait} min`);
+  // làm lại thì ưu tiên câu CHƯA gặp (bản thật: LLM sinh câu mới)
+  const bank = [...(_REWARD_BANK[ev.course] || _REWARD_BANK["*"])].sort(() => Math.random() - 0.5)
+    .sort((x, y) => t.seen.includes(x.q) - t.seen.includes(y.q)).slice(0, R.QUIZ_QUESTIONS);
+  t.seen.push(...bank.map(x => x.q)); t.used++; t.last = Date.now();   // lượt tính từ lúc bắt đầu: không xem trước câu hỏi rồi bỏ được
+  const { points, why } = _rewardPoints(ev);
+  const id = _db.nextId++;
+  _db.rewards.quizzes[id] = { event_id: ev.id, answers: bank.map(x => x.answer), points, submitted: false };
+  return { quiz_id: id, event_id: ev.id, course: ev.course, points, points_why: why, box_progress: _boxProgress(),
+    pass_percent: R.PASS_PERCENT, attempts_left: R.MAX_ATTEMPTS - t.used, questions: bank.map(({ q, options }) => ({ q, options })) };
+}
+
+function mockRewardSubmit(id, { answers } = {}) {
+  const R = REWARD_RULES, r = _db.rewards, qz = r.quizzes[id];
+  if (!qz) throw new Error("This quiz has expired, start a new one");
+  if (qz.submitted) throw new Error("This quiz was already submitted");
+  if (!Array.isArray(answers) || answers.length !== qz.answers.length) throw new Error("Answer every question before submitting");
+  qz.submitted = true;
+  const t = r.tries[qz.event_id]; t.last = Date.now();
+  const score = answers.filter((a, i) => a === qz.answers[i]).length, total = qz.answers.length;
+  const percent = Math.round(score / total * 100), passed = percent >= R.PASS_PERCENT;
+  const attempts_left = R.MAX_ATTEMPTS - t.used;
+  let boxes = 0, points = 0, reason, retry_after;
+  if (passed) {
+    points = qz.points; t.claimed = true;
+    r.points_total += points; r.progress += points;
+    boxes = _settleBoxes();
+    if (!boxes && r.progress >= R.BOX_POINTS) reason = `Your next box is full. You can get ${R.DAILY_CAP} box a day, so it arrives tomorrow.`;
+  } else if (attempts_left) {
+    retry_after = new Date(t.last + R.RETRY_COOLDOWN_MIN * 60000).toTimeString().slice(0, 5);
+    reason = `You need ${R.PASS_PERCENT}% to earn points. You can try once more from ${retry_after}, with new questions.`;
+  } else reason = `You need ${R.PASS_PERCENT}% to earn points. That was your last attempt for this task.`;
+  return { correct: qz.answers, score, total, percent, passed, points_granted: points, boxes_granted: boxes,
+    box_progress: _boxProgress(), allowance: _allowance(), reason, attempts_left, retry_after };
+}
+
+function mockOpenBox() {
+  const r = _db.rewards, W = REWARD_RULES.RARITY_WEIGHTS;
+  if (!r.boxes) throw new Error("You have no boxes to open");
+  const owned = new Set(r.inventory.map(i => i.id)), left = REWARD_CATALOG.filter(i => !owned.has(i.id));
+  if (!left.length) throw new Error("You already own every item");
+  // chọn độ hiếm theo trọng số (chỉ trong các độ hiếm còn đồ chưa có), rồi chọn 1 món trong độ hiếm đó -> không bao giờ trùng
+  const tiers = Object.keys(W).filter(k => left.some(i => i.rarity === k));
+  let roll = Math.random() * tiers.reduce((n, k) => n + W[k], 0);
+  const tier = tiers.find(k => (roll -= W[k]) < 0) || tiers.at(-1);
+  const pool = left.filter(i => i.rarity === tier);
+  const item = { ...pool[Math.floor(Math.random() * pool.length)], acquired: _d(0) };
+  r.boxes--; r.inventory.push(item);
+  return { item, boxes_unopened: r.boxes };
+}
+
+/* ---------- Avatar (giai đoạn 2): chỉ lưu id đang mặc; kiểm tra sở hữu + đúng loại (R7) ---------- */
+function mockSaveAvatar(b = {}) {
+  const owned = new Set(_db.rewards.inventory.map(i => i.id)), next = {};
+  for (const cat of ["face", "head", "top"]) {
+    const id = b[cat] ?? null;
+    if (id !== null) {
+      const item = REWARD_CATALOG.find(i => i.id === id);
+      if (!item || !owned.has(id)) throw new Error("You don't own that item");
+      if (item.category !== cat) throw new Error("That item doesn't go there");
+    }
+    next[cat] = id;
+  }
+  _db.avatar = next;
+  return next;
+}
+
+/* =====================================================================
+ * COMMUNITY GIẢ (giai đoạn 3) – notebook người khác đã đăng + của tôi
+ * [BACKEND] Dữ liệu thật nằm ở server, dùng chung cho mọi người dùng. Mỗi notebook đăng là BẢN SAO tệp + ghi chú,
+ *   KHÔNG chứa lịch / kế hoạch / chat. Kiểm tra hợp lệ ở mockPublish là bản tối thiểu – server phải làm đủ (R7).
+ * Xếp hạng "Top" = trung bình Bayes (tất định, test được – R2, ý "ranking" của Track A):
+ *   score = (C × m + tổng số sao) / (C + số lượt)   với m = COMMUNITY_RULES.PRIOR_MEAN, C = COMMUNITY_RULES.PRIOR_WEIGHT
+ *   -> notebook ít đánh giá bị kéo về mức trung bình chung; nhiều đánh giá thì gần với trung bình thật của nó.
+ * ===================================================================== */
+const COMMUNITY_RULES = { PRIOR_MEAN: 3.5, PRIOR_WEIGHT: 5, MAX_TAGS: 5, TAG_MAX_LEN: 24, TITLE_MIN: 3, TITLE_MAX: 80, DESC_MAX: 500 };
+const COMMUNITY_CATEGORIES = ["Lecture notes", "Exam prep", "Summary", "Problem sets"];   // [BACKEND] giữ đúng danh sách này
+
+const _bayesScore = (stars) => {
+  const { PRIOR_MEAN: m, PRIOR_WEIGHT: C } = COMMUNITY_RULES;
+  return Math.round((C * m + stars.reduce((a, b) => a + b, 0)) / (C + stars.length) * 100) / 100;
+};
+const _normCourse = (s) => String(s || "").trim().replace(/\s+/g, " ").toLowerCase();
+function _communityFind(id) {
+  const c = _db.community.find(x => x.id === +id);
+  if (!c) throw new Error("This notebook was removed by its author");
+  return c;
+}
+// "stars" = các đánh giá của người KHÁC (giả); my_rating tách riêng để sửa được
+function _communityCard(c) {
+  const stars = c.my_rating ? [...c.stars, c.my_rating] : c.stars;
+  return {
+    id: c.id, title: c.title, course: c.course, category: c.category, tags: c.tags, description: c.description,
+    author: c.mine ? (_loadPrefs().profile.display_name || "You") : c.author, author_avatar: c.mine ? _db.avatar : c.author_avatar,
+    published: c.published, source_count: c.sources.length, note_count: c.notes.length,
+    rating: { avg: stars.length ? Math.round(stars.reduce((a, b) => a + b, 0) / stars.length * 10) / 10 : 0, count: stars.length, score: _bayesScore(stars) },
+    my_rating: c.my_rating || null, saved: _db.library.has(c.id), mine: !!c.mine,
+  };
+}
+
+function mockCommunityList(p) {
+  const course = _normCourse(p.get("course")), cat = p.get("category"), q = (p.get("q") || "").trim().toLowerCase();
+  const list = _db.community.map(_communityCard).filter(c =>
+    (!course || _normCourse(c.course) === course) && (!cat || c.category === cat) &&
+    (!q || [c.title, c.description, c.course, ...c.tags].some(t => t.toLowerCase().includes(q))));
+  return p.get("sort") === "new"
+    ? list.sort((a, b) => b.published.localeCompare(a.published))
+    : list.sort((a, b) => b.rating.score - a.rating.score || b.rating.count - a.rating.count);
+}
+
+function mockPublish(b = {}) {
+  const R = COMMUNITY_RULES;
+  const title = String(b.title || "").trim(), description = String(b.description || "").trim(), course = String(b.course || "").trim();
+  if (title.length < R.TITLE_MIN || title.length > R.TITLE_MAX) throw new Error(`Add a title of ${R.TITLE_MIN}–${R.TITLE_MAX} characters`);
+  if (!course) throw new Error("Add the course this notebook is for");
+  if (!COMMUNITY_CATEGORIES.includes(b.category)) throw new Error("Pick a category");
+  if (description.length > R.DESC_MAX) throw new Error(`Keep the description under ${R.DESC_MAX} characters`);
+  const tags = [...new Set((b.tags || []).map(t => String(t).trim()).filter(Boolean))];
+  if (tags.length > R.MAX_TAGS || tags.some(t => t.length > R.TAG_MAX_LEN)) throw new Error(`Use at most ${R.MAX_TAGS} tags of ${R.TAG_MAX_LEN} characters`);
+  if (b.rights_confirmed !== true) throw new Error("Confirm you're allowed to share these files");
+  const sources = _db.sources.filter(s => (b.source_ids || []).includes(s.id));
+  const notes = _db.notes.filter(n => (b.note_ids || []).includes(n.id));
+  if (sources.length !== (b.source_ids || []).length || notes.length !== (b.note_ids || []).length) throw new Error("You can only share your own files and notes");
+  if (!sources.length && !notes.length) throw new Error("Pick at least one file or note to share");
+  // BẢN SAO: id mới cho tệp; chỉ giữ tên/loại/số trang và nội dung ghi chú – không kèm lịch, chat, kế hoạch
+  const c = {
+    id: _db.nextId++, title, course, category: b.category, tags, description, mine: true, published: _d(0), stars: [],
+    sources: sources.map(s => ({ id: _db.nextId++, name: s.name, type: s.type, pages: s.pages })),
+    notes: notes.map(n => ({ id: _db.nextId++, text: n.text, citations: n.citations || [] })),
+  };
+  _db.community.unshift(c);
+  return _communityCard(c);
+}
+
+function mockRate(id, { stars } = {}) {
+  const c = _communityFind(id);
+  if (c.mine) throw new Error("You can't rate your own notebook");
+  if (![1, 2, 3, 4, 5].includes(stars)) throw new Error("Rate from 1 to 5 stars");
+  c.my_rating = stars;
+  const card = _communityCard(c);
+  return { rating: card.rating, my_rating: card.my_rating };
+}
+
+// Dữ liệu mẫu: notebook của các sinh viên khác. id tệp bản sao bắt đầu từ 900000 để không trùng tệp của người dùng.
+_db.community = [
+  { id: 501, title: "CT pipeline cheat sheet", course: "CSC10014", category: "Summary", tags: ["decomposition", "routing", "midterm"],
+    description: "One-page summary of the understand → verify → improve pipeline with examples from lectures 1–4.",
+    author: "Minh Anh", author_avatar: { face: "face-happy", head: "head-headphones", top: "top-hoodie" }, published: _d(-12),
+    stars: [5, 5, 4, 5, 4, 5, 4, 5],
+    sources: [{ id: 900001, name: "CT pipeline summary.pdf", type: "pdf", pages: 4 }, { id: 900002, name: "Lecture 1-4 key slides.pdf", type: "pdf", pages: 22 }],
+    notes: [{ id: 900101, text: "Use deterministic logic when results must be repeatable; use the LLM for language and synthesis.", citations: [] },
+            { id: 900102, text: "Routing = deciding which capability handles a request. Always include a clarify and a fallback path.", citations: [] }] },
+  { id: 502, title: "Graph theory problem set with solutions", course: "Discrete Math", category: "Problem sets", tags: ["graphs", "trees", "exam"],
+    description: "30 practice problems on graphs and trees, worked solutions for every one.",
+    author: "Quang", author_avatar: { face: "face-wink", head: "head-gradcap", top: "top-varsity" }, published: _d(-5),
+    stars: [5, 4, 5],
+    sources: [{ id: 900003, name: "Graphs problem set.pdf", type: "pdf", pages: 14 }, { id: 900004, name: "Graphs solutions.pdf", type: "pdf", pages: 19 }],
+    notes: [{ id: 900103, text: "Handshake lemma: the sum of degrees is twice the number of edges.", citations: [] }] },
+  { id: 503, title: "Dynamics: forces and friction notes", course: "Physics", category: "Lecture notes", tags: ["newton", "friction"],
+    description: "Clean notes for chapter 4 with free-body diagram tips.",
+    author: "Thảo", author_avatar: { face: null, head: "head-beanie", top: "top-striped" }, published: _d(-20),
+    stars: [4, 3, 4, 4, 5, 3, 4, 4, 4, 3, 4, 5],
+    sources: [{ id: 900005, name: "Ch4 dynamics notes.pdf", type: "pdf", pages: 11 }],
+    notes: [{ id: 900104, text: "Draw the free-body diagram first, then write ΣF = ma along each axis.", citations: [] }] },
+  { id: 504, title: "Discrete Math final exam prep", course: "discrete math", category: "Exam prep", tags: ["final", "logic", "counting"],
+    description: "Past exam questions grouped by topic, with a checklist of what to revise.",
+    author: "Bảo", author_avatar: { face: "face-laugh", head: null, top: "top-hoodie" }, published: _d(-2),
+    stars: [5],
+    sources: [{ id: 900006, name: "Past exams 2023-2025.pdf", type: "pdf", pages: 36 }],
+    notes: [] },
+  { id: 505, title: "English academic writing phrases", course: "English", category: "Summary", tags: ["writing", "essay"],
+    description: "Useful linking phrases and paragraph templates for essays.",
+    author: "Lan", author_avatar: { face: "face-starry", head: "head-crown", top: "top-robe" }, published: _d(-9),
+    stars: [4, 4, 5, 4],
+    sources: [{ id: 900007, name: "Academic phrasebank.pdf", type: "pdf", pages: 9 }],
+    notes: [{ id: 900105, text: "Topic sentence → evidence → explanation → link back to the thesis.", citations: [] }] },
+];

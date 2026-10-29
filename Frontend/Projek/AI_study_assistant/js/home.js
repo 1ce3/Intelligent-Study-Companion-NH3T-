@@ -157,7 +157,7 @@ document.addEventListener("click", safe(async (e) => {
 
 /* ---------- Notebooks: lối vào nhanh từng môn ---------- */
 function renderNotebookTiles() {
-  $("#notebookTiles").innerHTML = state.notebooks.filter(n => n.course).map(n => {
+  $("#notebookTiles").innerHTML = state.notebooks.filter(n => n.course && !n.community).map(n => {
     const srcCount = state.sources.filter(s => s.course === n.course).length;
     const next = state.events.filter(e => e.kind === "deadline" && e.status !== "done" && e.course === n.course && e.date >= today())
       .sort((a, b) => a.date.localeCompare(b.date))[0];
@@ -214,6 +214,7 @@ $("#todayList").addEventListener("change", safe(async (e) => {
   const d = e.target.dataset;
   if (d.goal) await API.setGoal(d.goal, e.target.checked);
   if (d.ev) await API.setEventStatus(d.ev, e.target.checked ? "done" : "todo");
+  if (d.ev && e.target.checked) offerReward({ ...state.events.find(x => x.id === +d.ev), status: "done" });   // mời làm quiz nhận thưởng
   loadHome();
 }));
 
