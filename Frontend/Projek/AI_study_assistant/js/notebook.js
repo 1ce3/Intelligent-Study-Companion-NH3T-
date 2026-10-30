@@ -5,7 +5,8 @@
  *   Cột phải  : Studio – Quiz · Flashcards · Notes · Resources • "Plan this course" • khung xem trích dẫn
  *   Thanh tiêu đề: nút ẩn/hiện cột Sources và Studio (phím "]" = chế độ tập trung chỉ còn chat), xóa notebook
  *   Dưới mỗi câu trả lời: 📌 lưu ghi chú • 👍/👎 đánh giá (POST /api/feedback – dữ liệu cho R8)
- * Notebook "General" (course = null) dùng cho câu hỏi chung; nguồn = mọi môn.
+ * Notebook "General" (course = null) = chatbot thường: KHÔNG có Sources, Quiz, Flashcards, "Plan this course".
+ *   Câu hỏi theo môn -> banner mở notebook môn đó; câu hỏi lập kế hoạch -> nút mở Plan; còn lại trả lời bình thường.
  * Notebook CỘNG ĐỒNG (#/nb/c<id>, course = "community:<id>", js/community.js): chỉ đọc – tệp + ghi chú bản sao của người đăng,
  *   không thêm tệp, không "Plan this course"; nút Details (đánh giá, báo cáo) và Remove (bỏ khỏi thư viện).
  * [BACKEND] Luồng gửi một tin nhắn (sendMessage):
@@ -37,10 +38,16 @@ async function loadNotebook(id, tab) {
     selectAllVisible();
   }
   if (tab) { studioTab = tab; setPane("studio"); }
+  // General: gỡ hẳn phần dựa trên tài liệu (Sources, Quiz, Flashcards) – kể cả khi mở bằng URL #/nb/general/quiz
+  const general = !nb.course;
+  $(".nb-sources").hidden = general;
+  $$('[data-studio-tab="quiz"], [data-studio-tab="flashcards"]').forEach(t => (t.hidden = general));
+  $('[data-pane-btn="sources"]').textContent = general ? "Chats" : "Sources";
+  if (general && (studioTab === "quiz" || studioTab === "flashcards")) studioTab = "notes";
+  $("#chatComposer textarea").placeholder = general ? "Ask anything…" : "Ask about this course, plan your week, or check deadlines…";
   setTitle(nb.name);
   renderNotebookActions();
-  $("#planCourseBtn").textContent = nb.course ? "Plan this course" : "Plan all courses";
-  $("#planCourseBtn").hidden = !!nb.community;       // notebook cộng đồng không tạo lịch / kế hoạch
+  $("#planCourseBtn").hidden = general || !!nb.community;   // General và notebook cộng đồng không tạo kế hoạch
   await Promise.all([loadSources(), renderChatList()]);
   renderStudio();
 }
@@ -74,7 +81,7 @@ function toggleFocusMode() {     // phím "]": ẩn cả hai cột phụ, bấm 
 }
 function renderNotebookActions() {
   $("#pageActions").innerHTML = `
-    <button class="chip" data-toggle-pane="hideLeft" title="Show / hide Sources & chats">${ico("panel")}Sources</button>
+    <button class="chip" data-toggle-pane="hideLeft" title="Show / hide ${state.nb.course ? "Sources & chats" : "chats"}">${ico("panel")}${state.nb.course ? "Sources" : "Chats"}</button>
     <button class="chip" data-toggle-pane="hideRight" title="Show / hide Studio">${ico("panel")}Studio</button>
     <button class="chip" data-focus title="Focus mode: chat only ( ] )">${ico("focus")}Focus</button>
     ${state.nb.community ? `<button class="chip" data-cdetail="${state.nb.community}" title="Rating, files and author">${ico("people")}Details</button>
@@ -112,13 +119,14 @@ setPane("chat");
  * CHAT
  * ===================================================================== */
 const ROUTE_LABEL = { retrieval: "Document search", planner: "Study planner", deadline: "Deadline tool",
-                      quiz: "Quiz generator", clarify: "Needs clarification", refuse: "Declined" };
+                      quiz: "Quiz generator", clarify: "Needs clarification", refuse: "Declined",
+                      chat: "General chat", redirect: "Redirect" };
 
 const emptyNote = () => `<div class="empty-note">${state.nb?.community
   ? `Ask anything about <b>${esc(state.nb.name)}</b>. Answers use the files its author shared – no need to upload or explain the course yourself.`
   : state.nb?.course
   ? `Ask anything about <b>${esc(state.nb.name)}</b>. Answers use the sources ticked on the left.`
-  : "General questions go here. Answers can use files from every course."}<br>
+  : "Ask anything here. Course questions are sent to that course's notebook, planning questions to the Plan page. This chat doesn't use your files or make quizzes."}<br>
   Switch <b>Tutor</b> on to be guided step by step instead of getting the answer straight away. Use the paperclip ${ico("clip")} to attach a file or image to one message.</div>`;
 
 /* [FRONTEND] HTML của một tin nhắn. i = vị trí trong msgStore (dùng cho nút "Save to notes" và chip trích dẫn). */
@@ -139,7 +147,8 @@ function messageHTML(m, i) {
   const plan = m.plan_draft ? `<div class="plan-card">
       <b>Draft plan · ${m.plan_draft.items.length} sessions</b><p class="muted">${esc(m.plan_draft.summary)}</p>
       <button class="send" data-open-draft="${i}">Review &amp; approve ${ico("arrow-right")}</button>
-      <small class="muted">Nothing is added to your calendar until you approve.</small></div>` : "";
+      <small class="muted">Nothing is added to your calendar until you approve.</small></div>`
+    : m.redirect === "plan" ? `<div class="plan-card"><a class="send" href="#/plan">Open Plan ${ico("arrow-right")}</a></div>` : "";
   const actions = m.route !== "refuse" && !m.error
     ? `<div class="msg-actions"><button data-save-note="${i}" ${m.saved ? "disabled" : ""}>${m.saved ? `${ico("check")}Saved` : `${ico("bookmark")}Save to notes`}</button>
         <button data-fb="${i}:1" class="${m.useful === true ? "on" : ""}" title="Helpful" aria-label="Helpful">${ico("thumb-up")}</button>
@@ -171,11 +180,11 @@ async function sendMessage(text, attachments = []) {
   const isNew = !state.chatId;
   try {
     const uploaded = await Promise.all(attachments.map(a => API.uploadAttachment(a.file)));
-    const r = await API.chat({ message: text, chat_id: state.chatId, course: state.nb.course, source_ids: selectedIds(),
+    const r = await API.chat({ message: text, chat_id: state.chatId, course: state.nb.course, source_ids: state.nb.course ? selectedIds() : [],
                                model: state.model, mode: state.mode, attachment_ids: uploaded.map(u => u.id) });
     state.chatId = r.chat_id;
     Object.assign(typing, { typing: false, text: r.reply, route: r.route, model: r.model, mode: state.mode,
-                            citations: r.citations, warning: r.warning, plan_draft: r.plan_draft });
+                            citations: r.citations, warning: r.warning, plan_draft: r.plan_draft, redirect: r.redirect });
     renderMessages();
     if (r.course && !state.nb.course) showMoveBanner(r.course);
     if (isNew) renderChatList();
@@ -267,6 +276,7 @@ function renderStudio() {
   else return showResources();
 }
 async function generate() {
+  if (!state.nb.course) return;   // General không tạo quiz/flashcards
   const ids = selectedIds();
   if (!ids.length) return toast("Tick at least one source first");
   const out = $("#studioResult");
@@ -348,11 +358,11 @@ const showResources = safe(async () => {
   stagger($("#studioBody"), ".rec", 50);
 });
 
-/* "Plan this course": tạo bản nháp chỉ cho môn này (General = mọi môn) -> sang Plan bước duyệt */
+/* "Plan this course": tạo bản nháp chỉ cho môn này -> sang Plan bước duyệt (không có ở General) */
 $("#planCourseBtn").onclick = safe(async () => {
   const b = $("#planCourseBtn"); b.disabled = true;
   try {
-    const d = await API.draftPlan({ source_ids: selectedIds(), course: state.nb.course, note: "", horizon_days: 7 });
+    const d = await API.draftPlan({ source_ids: selectedIds(), course: state.nb.course, note: "" });
     state.planCourse = state.nb.course;
     openDraft(d);
   } finally { b.disabled = false; }

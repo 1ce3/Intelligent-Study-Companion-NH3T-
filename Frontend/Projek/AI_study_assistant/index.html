@@ -227,9 +227,11 @@
       </div>
 
       <aside class="card nb-pane nb-left" data-pane-id="sources">
-        <!-- .src-pick được js/core.js -> renderSourcePickers() điền (chỉ tệp của môn này) -->
-        <h3>Sources <small class="muted">used for answers</small></h3>
-        <div class="src-pick"></div>
+        <!-- .src-pick được js/core.js -> renderSourcePickers() điền (chỉ tệp của môn này). General không có phần này (js/notebook.js). -->
+        <div class="nb-sources">
+          <h3>Sources <small class="muted">used for answers</small></h3>
+          <div class="src-pick"></div>
+        </div>
         <div class="nb-chats-head"><h3>Chats</h3><button class="pill-btn" id="newChatBtn"><svg class="ico"><use href="#i-plus"/></svg>New</button></div>
         <ul id="chatList" class="chat-list"></ul>
       </aside>
@@ -280,10 +282,17 @@
           <button id="calPrev" class="cal-arrow" aria-label="Previous week"><svg class="ico"><use href="#i-chev-left"/></svg></button>
           <b id="calTitle"></b>
           <button id="calNext" class="cal-arrow" aria-label="Next week"><svg class="ico"><use href="#i-chev-right"/></svg></button>
+          <!-- Phóng to: chuyển cả thẻ lịch vào #calDialog (js/plan.js -> setCalExpanded). Nút đổi thành "Close". -->
+          <button id="calExpand" class="pill-btn cal-expand" aria-label="Expand calendar"><svg class="ico"><use href="#i-focus"/></svg><span>Expand</span></button>
         </div>
+        <!-- Mỗi ngày là một cột thời gian: mỗi mục là một thanh màu theo môn, cao theo thời lượng (js/plan.js -> renderCalendar).
+             Khi đang duyệt bản nháp, các buổi trong bản nháp hiện thành thanh viền đứt. -->
         <div id="calDays" class="cal-days"></div>
-        <div class="kind-legend"><i class="k-deadline"></i>Deadline <i class="k-study"></i>Study session <i class="k-activity"></i>Activity</div>
+        <div class="kind-legend"><i class="k-deadline"></i>Deadline <i class="k-study"></i>Study session <i class="k-activity"></i>Activity <i class="k-draft"></i>Draft (not saved)</div>
         <div id="eventList" class="events"></div>
+        <!-- Ô chi tiết khi bấm một thanh (popover gốc: Esc / bấm ra ngoài là đóng). Nằm trong thẻ lịch để vẫn bấm được
+             khi lịch đang ở #calDialog (phần ngoài hộp thoại modal bị khóa). -->
+        <div id="calPop" class="cal-pop" popover role="dialog" aria-label="Calendar item"></div>
         <button id="createActivity" class="cta"><svg class="ico"><use href="#i-plus"/></svg>Add activity</button>
       </div>
     </main>
@@ -313,6 +322,9 @@
 <!-- input chọn tệp cho "Add file" ở bộ chọn nguồn (lưu vào thư viện của môn, khác với đính kèm chat) -->
 <input type="file" id="sourceFileInput" hidden>
 
+<!-- Lịch phóng to (js/plan.js -> setCalExpanded): thẻ .calendar được chuyển vào đây và trả về khi thu nhỏ -->
+<dialog id="calDialog" class="cal-dialog" aria-label="Calendar"></dialog>
+
 <!-- Hộp thoại "Create Activity" -->
 <dialog id="activityDialog" class="card">
   <form id="activityForm" method="dialog">
@@ -333,6 +345,17 @@
     <label class="field"><span>Name</span><input id="nbName" placeholder="e.g. Linear Algebra" required maxlength="60" autocomplete="off"></label>
     <div class="two"><button type="button" class="pill-btn" id="nbCancel">Cancel</button><button class="send" value="ok">Create</button></div>
   </form>
+</dialog>
+
+<!-- Hộp thoại "Tệp có vẻ thuộc môn khác" (js/core.js): hiện sau khi tải tệp lên nếu backend trả suggested_course -->
+<dialog id="srcCheckDialog" class="card" aria-labelledby="srcCheckHead">
+  <h3 id="srcCheckHead">Is this the right notebook?</h3>
+  <p class="muted small" id="srcCheckText"></p>
+  <div class="stack-actions">
+    <button type="button" class="send" data-src-choice="move" id="srcMove">Move</button>
+    <button type="button" class="pill-btn" data-src-choice="keep" autofocus>Keep here</button>
+    <button type="button" class="pill-btn" data-src-choice="cancel">Cancel upload</button>
+  </div>
 </dialog>
 
 <!-- Hộp thoại "Earn boxes" (js/rewards.js): lời mời -> quiz ôn tập -> kết quả. Nội dung do JS vẽ vào #rewardBody. -->

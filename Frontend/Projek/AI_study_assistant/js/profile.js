@@ -123,11 +123,10 @@ function studyTabHTML() {
        <label class="field"><span>Most study time per day</span><select data-k="max_minutes_per_day" data-num="study.max_minutes_per_day">${[60, 90, 120, 180, 240, 360].map(m =>
          `<option value="${m}" ${m === s.max_minutes_per_day ? "selected" : ""}>${fmtHours(m / 60)}</option>`).join("")}</select></label>
        <p class="muted small">25 minutes matches the Pomodoro technique: one focused block, then a short break.</p>`)
-    + setRow("Planning", "How far ahead the assistant plans, and whether it adds review sessions.",
-      `<div class="field"><span>Plan length</span>${seg("horizon_days", [[7, "1 week"], [14, "2 weeks"]], s.horizon_days)}</div>
-       <div class="switch-row">${toggle("spaced_review", s.spaced_review, "Spaced review")}
+    + setRow("Planning", "Plans always cover the next 7 days. Choose whether they include review sessions.",
+      `<div class="switch-row">${toggle("spaced_review", s.spaced_review, "Spaced review")}
          <div><b>Spaced review</b><p class="muted small">After you study a source, add short “Recall” sessions 1 and 3 days later. Spreading practice out and testing yourself are the two techniques with the strongest evidence.</p></div></div>`,
-      "Scheduling → horizon of the draft plan; adds Recall sessions to it.")
+      "Scheduling → adds Recall sessions to the 7-day draft.")
     + setRow("Reminders", "When a deadline starts showing in Up next on Home.",
       `<label class="field"><span>Warn me about deadlines</span><select data-k="reminder_days" data-num="study.reminder_days">${[1, 2, 3, 5, 7].map(n =>
          `<option value="${n}" ${n === s.reminder_days ? "selected" : ""}>${n} day${n > 1 ? "s" : ""} ahead</option>`).join("")}</select></label>

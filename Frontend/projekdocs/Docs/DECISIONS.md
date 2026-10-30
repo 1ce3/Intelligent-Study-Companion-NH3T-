@@ -1,7 +1,8 @@
 # Nhật ký quyết định thiết kế giao diện (ADR rút gọn)
 
 Theo chính sách đồ án: *"Important design changes should be documented briefly (README notes, issues, or lightweight ADR-style records)."*
-Mỗi mục gồm: **Bối cảnh → Quyết định → Hệ quả / đánh đổi**. Mục mới thêm ở cuối.
+Mỗi mục gồm: **Bối cảnh → Quyết định → (Không làm) → Hệ quả / đánh đổi**. Mục mới thêm ở cuối; khi một mục sau thay đổi mục cũ,
+mục cũ có thêm dòng *Cập nhật theo ADR-xx*.
 
 ---
 
@@ -18,11 +19,14 @@ Mỗi mục gồm: **Bối cảnh → Quyết định → Hệ quả / đánh đ
 - **Bối cảnh:** Các app tự xếp lịch (vd Motion) bị chê vì tự xáo trộn lịch người dùng.
 - **Quyết định:** AI chỉ tạo **bản nháp**; lịch đổi khi người dùng bấm *Approve*. Áp dụng cả cho "xếp lại buổi bị lỡ".
 - **Hệ quả:** Thêm một bước thao tác, nhưng an toàn hơn (R7) và là điểm khác biệt khi demo.
+- *Cập nhật theo ADR-26 và ADR-28:* bản nháp chỉ trong 7 ngày tới. Quy tắc "chỉ đổi khi Approve" dành cho thay đổi do AI đề xuất;
+  người dùng vẫn tự xóa được buổi học và activity của mình (có hỏi lại trước khi xóa).
 
 ### ADR-04 · Mỗi môn một notebook, bỏ bộ lọc môn toàn cục
 - **Bối cảnh:** Bộ lọc môn ở sidebar là trạng thái ẩn ("sao mất deadline?"). NotebookLM / ChatGPT Projects dùng ngữ cảnh theo dự án.
 - **Quyết định:** Notebook = môn (1:1, nhóm đã chọn) + notebook "General". Trang Plan có bộ lọc riêng, hiện rõ.
 - **Hệ quả:** Khớp `/api/courses` sẵn có. Không gộp nhiều môn vào một notebook được (có thể làm sau).
+- *Cập nhật theo ADR-23:* General không còn tài liệu, quiz, flashcards; nó chỉ trả lời câu hỏi chung và chỉ đường sang notebook môn hoặc Plan.
 
 ### ADR-05 · Không có màn "chọn chế độ" bắt buộc
 - **Quyết định:** Home là trang mặc định; sidebar luôn có Home / Plan / các notebook; mỗi chế độ có URL hash riêng.
@@ -36,8 +40,9 @@ Mỗi mục gồm: **Bối cảnh → Quyết định → Hệ quả / đánh đ
 - **Bối cảnh:** Câu hỏi của nhóm: "tạo notebook là nhiệm vụ của AI?".
 - **Quyết định:** Nút ＋ ở sidebar (POST /api/courses). AI không tự tạo/xóa cấu trúc dữ liệu của người dùng; nó chỉ gợi ý
   (vd banner "chuyển chat sang notebook Physics").
-- **Hệ quả:** Tránh AI tạo notebook rác/trùng; giữ người dùng kiểm soát. Có thể thêm sau: AI *đề xuất* tạo notebook khi
-  tải lên tệp không khớp môn nào – vẫn cần người dùng bấm xác nhận.
+- **Hệ quả:** Tránh AI tạo notebook rác/trùng; giữ người dùng kiểm soát.
+- *Cập nhật theo ADR-24:* khi tệp tải lên có vẻ thuộc một môn khác **đã có**, AI hỏi có chuyển sang notebook đó không.
+  AI vẫn không tự tạo notebook mới.
 
 ### ADR-08 · Gợi ý tài liệu chủ động có lý do và phản hồi
 - **Bối cảnh:** Mục tiêu là agent chủ động song song với người dùng.
@@ -82,6 +87,7 @@ Mỗi mục gồm: **Bối cảnh → Quyết định → Hệ quả / đánh đ
   Giữ nguyên ADR-10 (toàn chiều rộng): chỉ lời chào + ô hỏi nằm trong cột 820px ở giữa. Không đổi `shared/api.js`.
   Phông chữ tải từ Google Fonts; không có mạng thì dùng phông hệ thống, giao diện vẫn chạy (ADR-01 vẫn giữ).
   Chế độ tối: xem ADR-13.
+- *Cập nhật theo ADR-22:* trên lịch Plan, thanh của mỗi mục mang màu của môn (không dùng teal), để nhìn tuần là biết thời gian chia cho môn nào.
 
 ### ADR-13 · Chế độ tối theo cài đặt hệ điều hành
 - **Bối cảnh:** Sinh viên hay học buổi tối; bản cũ là giao diện tối, ADR-12 chỉ có giao diện sáng.
@@ -109,6 +115,7 @@ Mỗi mục gồm: **Bối cảnh → Quyết định → Hệ quả / đánh đ
 - **Hệ quả:** Kế hoạch giải thích được từng mục (lý do ghi đúng quy tắc đã dùng), cùng đầu vào → cùng kết quả (test được, R8).
   Độ tự tin là tự đánh giá – bước tiếp theo nên lấy từ kết quả quiz (xem Docs/DESIGN_SUMMARY.md §9.3).
   Mọi `font-size` trong style.css nhân với `--ts` để đổi cỡ chữ; viết CSS mới cũng phải dùng `calc(Npx * var(--ts, 1))`.
+- *Cập nhật theo ADR-26:* Study plan không còn ô "độ dài kế hoạch"; kế hoạch luôn là 7 ngày.
 
 ### ADR-15 · Phần thưởng chỉ trao khi qua quiz ôn tập; mọi quy tắc chạy ở server
 - **Bối cảnh:** Nhóm muốn thêm hệ thống phần thưởng (hộp → vật phẩm cho avatar) để sinh viên có động lực học đều.
@@ -210,6 +217,116 @@ Mỗi mục gồm: **Bối cảnh → Quyết định → Hệ quả / đánh đ
 - **Hệ quả:** Ví dụ trong mock: 8 lượt trung bình 4,6 → 4,19; 1 lượt 5★ → 3,75 (xếp sau). m và C nằm ở `COMMUNITY_RULES`,
   nên chỉnh lại theo dữ liệu thật (vd m = trung bình sao toàn hệ thống).
 
+### ADR-22 · Bản nháp kế hoạch hiện thẳng trên lịch, dạng thanh thời gian
+- **Bối cảnh:** Ở bước duyệt, bản nháp chỉ là danh sách ngày, giờ, số phút. Người dùng phải tự hình dung tuần của mình
+  từ các con số, khó thấy ngày nào dày, buổi nào sát nhau, buổi nào trùng với lịch đã có.
+- **Quyết định:**
+  - Lịch tuần ở Plan đổi từ dải 7 ô có chấm màu sang **7 cột thời gian** (giống chế độ xem tuần của Google Calendar).
+    Mỗi mục là một thanh: đặt theo giờ bắt đầu, cao theo số phút, màu theo môn, ghi tên môn.
+  - Khi đang duyệt (bước 3), các buổi được tick trong bản nháp hiện thành **thanh viền đứt** bên cạnh lịch thật.
+    Sửa giờ, bỏ tick trong danh sách thì thanh đổi theo ngay. Bấm *Approve* thì thanh viền đứt thành thanh liền.
+  - Deadline là thanh màu mực, activity chỉ có viền, việc đã xong mờ đi.
+  - Mỗi ngày tối đa 2 thanh chồng giờ nằm cạnh nhau; còn lại gom thành "+N more". Bấm vào ngày để xem đủ danh sách bên dưới.
+  - Khung giờ tự co giãn theo các mục trong tuần (ít nhất 8h–18h). Thanh không bao giờ tràn ra ngoài cột.
+- **Không làm:** kéo-thả thanh để đổi giờ (sửa giờ vẫn ở danh sách bên trái, vì ở đó có kiểm tra trùng giờ / ngày quá khứ);
+  chế độ xem tháng; hiện chi tiết bản nháp trong danh sách sự kiện của ngày.
+- **Hệ quả:** Không thêm endpoint, không đổi dữ liệu. Trên màn hẹp mỗi cột chỉ rộng ~45px nên chữ trên thanh bị cắt;
+  tên đầy đủ, giờ và số phút xem khi rê chuột (title) hoặc trong danh sách.
+- *Cập nhật theo ADR-27:* tuần luôn từ Thứ Hai tới Chủ nhật (không còn lấy ngày chọn làm giữa tuần); khung giờ cố định 00:00–24:00
+  và cuộn dọc bên trong lịch, thay cho khung tự co giãn; "+N more" nằm ở tiêu đề ngày.
+- *Cập nhật theo ADR-28:* thanh là nút; bấm hoặc Enter mở ô chi tiết (thay cho chỉ rê chuột), buổi học và activity có nút Delete ở đó.
+- *Cập nhật theo ADR-29:* nút Expand mở lịch to hơn trong hộp thoại, chữ trên thanh đỡ bị cắt hơn.
+
+### ADR-23 · General là chatbot chỉ đường; tài liệu và quiz chỉ có trong notebook môn
+- **Bối cảnh:** General từng dùng tệp của mọi môn, tạo được quiz và kế hoạch. Như vậy có hai nơi làm cùng một việc,
+  câu trả lời trộn tài liệu nhiều môn, và người dùng không biết nên hỏi ở đâu.
+- **Quyết định:**
+  - General **không có** cột Sources, tab Quiz, Flashcards, nút *Plan this course*. Mở `#/nb/general/quiz` sẽ về tab Notes.
+    Chat ở General gửi `source_ids: []`.
+  - Câu hỏi thuộc một môn → backend trả `route: "redirect"` + `course`; giao diện hiện banner mời chuyển chat sang notebook môn đó.
+  - Câu hỏi về kế hoạch, lịch, deadline → `route: "redirect"` + `redirect: "plan"`; câu trả lời có nút *Open Plan*.
+  - Còn lại → `route: "chat"`, trả lời như trợ lý bình thường, không trích dẫn.
+- **Không làm:** tự chuyển người dùng sang notebook khác (luôn hỏi trước); trả lời câu hỏi môn học ngay tại General.
+- **Hệ quả:** Mỗi việc chỉ có một chỗ: hỏi theo tài liệu ở notebook môn, lập kế hoạch ở Plan. Ô hỏi nhanh ở Home với "Ask in: Any notebook"
+  gửi vào General, nên câu hỏi môn học từ Home giờ cần thêm một bước (bấm chuyển). Muốn hỏi thẳng thì chọn môn ở "Ask in".
+
+### ADR-24 · Tệp tải lên có vẻ sai môn: hỏi người dùng, không tự chuyển
+- **Bối cảnh:** Tải nhầm tệp Toán vào notebook Vật lý sẽ làm câu trả lời và quiz của Vật lý lẫn nội dung sai môn.
+- **Quyết định:** `POST /api/sources` trả thêm `suggested_course` khi backend đọc tên + nội dung tệp và thấy nó thuộc một môn khác
+  đang có. Giao diện mở hộp thoại với ba lựa chọn: **Move to <môn>** (`PATCH /api/sources/:id`, rồi mở notebook đó),
+  **Keep here**, **Cancel upload** (`DELETE /api/sources/:id`). Nút được chọn sẵn là *Keep here*; nhấn Esc cũng là giữ lại.
+- **Không làm:** tự chuyển hoặc tự xóa tệp; gợi ý tạo notebook mới cho môn chưa có (ADR-07).
+- **Hệ quả:** Tệp được lưu trước khi hỏi, nên *Cancel* phải xóa nó. Mock chỉ đoán bằng từ khóa trong tên tệp (và nội dung với .txt/.md);
+  backend thật nên phân loại theo nội dung và chỉ trả gợi ý khi đủ chắc – hỏi sai nhiều lần sẽ gây phiền.
+
+### ADR-25 · Home lúc đầu chỉ hiện 4 panel
+- **Bối cảnh:** Người dùng mới thấy cả 7 panel cùng lúc, trong khi câu hỏi của Home chỉ là "hôm nay làm gì trước?" (ADR-12).
+- **Quyết định:** Mặc định hiện **Up next, Notebooks, Today, Study rhythm**. *Suggested for you*, *This week*, *Progress* ẩn sẵn,
+  bật lại bằng nút **＋ Panel**. Layout đã lưu của người dùng cũ vẫn giữ nguyên.
+- **Không làm:** chọn panel theo hành vi người dùng; hỏi người dùng chọn panel khi mới vào.
+- **Hệ quả:** *Reset layout* cũng trở về 4 panel này. Gợi ý tài liệu chủ động (ADR-08) ít người thấy hơn lúc đầu;
+  vẫn có ở tab *Resources* trong mỗi notebook.
+
+### ADR-26 · Kế hoạch luôn chỉ lập cho 7 ngày tới
+- **Bối cảnh:** Người dùng chọn được "next 7 days" hoặc "next 14 days" (ở Plan và Profile). Kế hoạch 14 ngày đặt buổi học
+  vào tuần sau nữa, khi deadline và thời gian rảnh có thể đã đổi. Mock còn bắt đầu từ ngày mai, nên "7 ngày" thực ra là
+  ngày mai tới hôm nay+7.
+- **Quyết định:**
+  - Kỳ kế hoạch cố định: **hôm nay tới hôm nay+6** (tính cả hai đầu). Hôm nay chỉ dùng khung rảnh còn ở phía trước giờ hiện tại.
+  - Bỏ ô chọn *Plan for* ở Plan bước 1, thay bằng dòng chữ "Plans the next 7 days: today to <ngày>". Bỏ ô *Plan length* ở Profile → Study plan.
+  - Chặn ở ba chỗ: bộ xếp lịch (`mockDraft`) chỉ đặt trong kỳ; `openDraft()` chỉ giữ mục trong kỳ (phòng backend trả thừa);
+    khi sửa ngày trong bản nháp, ô ngày có `min`/`max` và `checkItem()` chặn duyệt với lỗi "Only the next 7 days can be planned".
+    `POST /api/plan/drafts/:id/approve` kiểm tra lại và trả lỗi cùng câu đó.
+  - `horizon_days` trong yêu cầu tạo nháp bị bỏ qua. Trong preferences nó luôn được đọc thành 7; kiểm tra hợp lệ vẫn nhận 14
+    để dữ liệu đã lưu từ trước không bị lỗi khi lưu lại.
+- **Không làm:** cho chọn số ngày khác; tự lập tiếp tuần sau khi tuần này hết; đổi khóa localStorage `sc.preferences`.
+- **Hệ quả / đánh đổi:** Kế hoạch ngắn hơn nên ít buổi bị lỡ vì lịch thay đổi. Deadline xa hơn 7 ngày chỉ có buổi học khi
+  người dùng lập kế hoạch lại vào tuần sau. Kỳ 7 ngày thường vắt qua hai tuần lịch (xem ADR-27).
+
+### ADR-27 · Lịch tuần: Thứ Hai tới Chủ nhật, khung giờ cố định 00:00–24:00
+- **Bối cảnh:** Lịch cũ lấy ngày đang chọn làm giữa tuần (3 ngày trước, 3 ngày sau), nên cột đầu đổi theo ngày bấm.
+  Khung giờ tự co giãn (ít nhất 8h–18h) làm cùng một giờ nằm ở chỗ khác nhau giữa các tuần, và mục lúc 6h sáng làm cả lịch giãn ra.
+- **Quyết định:**
+  - Tuần luôn bắt đầu Thứ Hai, kết thúc Chủ nhật. Mở Plan là thấy tuần hiện tại (trừ khi đi tới từ nút *Show on calendar*,
+    khi đó là tuần chứa ngày được chọn). Nút ‹ › đổi đúng một tuần.
+  - Khung giờ luôn là 00:00–24:00, nhãn giờ mỗi 2 tiếng dạng `HH:00`. Vùng ngày cuộn dọc bên trong lịch (thấy khoảng 12 giờ),
+    tiêu đề ngày dính ở trên khi cuộn. Trang không cuộn ngang.
+  - Khi mở trang hoặc đổi tuần, vùng ngày cuộn tới 07:00, hoặc tới mục sớm nhất của tuần nếu mục đó sớm hơn.
+  - "+N more" chuyển lên dưới số ngày ở tiêu đề, vì đáy cột (24:00) thường đang bị cuộn khuất.
+  - Bản nháp 7 ngày vắt sang tuần sau: lịch mở ở tuần có ngày đầu của bản nháp; ở bước duyệt có dòng
+    "Draft continues next week – use › to see the rest." Bấm › là thấy phần còn lại.
+- **Không làm:** chọn ngày đầu tuần là Chủ nhật; xem 7 ngày trượt (luôn khớp bản nháp nhưng cột đầu đổi theo ngày); xem tháng;
+  tự chuyển sang tuần sau để hiện phần còn lại của bản nháp.
+- **Hệ quả / đánh đổi:** Cột đầu luôn là Thứ Hai và giờ luôn ở cùng một chỗ, dễ so các tuần. Đổi lại phải cuộn để thấy mục
+  buổi tối, và xem hết một bản nháp thường phải bấm › một lần.
+
+### ADR-28 · Người dùng tự xóa được buổi học và hoạt động trên lịch
+- **Bối cảnh:** Đã duyệt một buổi học hay thêm một activity thì không gỡ được nữa; muốn bỏ chỉ có cách đánh dấu xong, làm sai số liệu tiến độ.
+- **Quyết định:**
+  - Xóa được: `kind` **study** (buổi học đã duyệt) và **activity** (người dùng tự thêm). **Không** xóa được deadline
+    (đến từ môn học; Up next, phần thưởng và bộ xếp lịch dựa vào nó) và thanh bản nháp (bỏ bằng ô tick).
+  - Thanh trên lịch giờ là nút. Bấm, chạm, hoặc Tab tới rồi Enter sẽ mở ô chi tiết (tên, loại, môn, ngày giờ, số phút)
+    có nút **Delete**. Mỗi dòng xóa được trong danh sách dưới lịch cũng có nút thùng rác. Không phụ thuộc rê chuột.
+  - Trước khi xóa hỏi lại bằng `confirm()` (giống xóa notebook): "Delete “<tên>” on <ngày>? This can't be undone."
+    Bấm Cancel thì không có gì thay đổi.
+  - Thêm `DELETE /api/events/:id` vào hợp đồng; deadline trả lỗi "Deadlines can't be deleted".
+  - Xóa xong tải lại `/api/events`: thanh, danh sách, ô deadline cập nhật ngay; Home đọc lại khi mở nên Up next và Today cũng hết mục đó.
+  - Mock lưu toàn bộ lịch ở localStorage, khóa **mới** `mock.events`, để xóa và duyệt vẫn còn sau khi tải lại trang.
+    Khóa không bắt đầu bằng `sc.` nên nút *Clear settings on this device* không xóa lịch.
+- **Không làm:** nút Undo trên thông báo (toast chưa có nút hành động); xóa nhiều mục một lúc; sửa mục từ ô chi tiết;
+  lấy lại điểm thưởng của buổi đã xóa.
+- **Hệ quả / đánh đổi:** Người dùng sửa được lịch của mình mà không phải đánh dấu xong sai. `confirm()` là hộp thoại của trình duyệt,
+  không theo giao diện app. Buổi đã nhận thưởng mà bị xóa thì điểm vẫn giữ. Dữ liệu mẫu của mock giữ nguyên ngày của lần chạy đầu;
+  xóa khóa `mock.events` để có lại dữ liệu mẫu theo ngày hôm nay.
+
+### ADR-29 · Phóng to lịch trong hộp thoại
+- **Bối cảnh:** Lịch ở Plan là cột bên phải, mỗi ngày rộng khoảng 45–60px, chữ trên thanh bị cắt.
+- **Quyết định:** Nút **Expand** ở đầu lịch chuyển chính thẻ lịch vào một `<dialog>` gần toàn màn hình; mỗi giờ cao 44px thay vì 28px.
+  Nút đổi thành **Close**; Esc cũng thu lại. Tuần đang xem, bộ lọc môn và giờ đang ở mép trên vùng cuộn được giữ khi phóng to và thu lại.
+- **Không làm:** chế độ toàn chiều rộng trên trang (sẽ phải xếp lại cột bản nháp bên trái); hiện tên buổi học trên thanh khi phóng to.
+- **Hệ quả / đánh đổi:** Dùng `<dialog>` gốc nên có sẵn Esc, khóa phần nền và giữ focus. Thông báo (toast) nằm dưới lớp nền
+  của hộp thoại nên khi đang phóng to khó thấy thông báo "Deleted …".
+
 ---
 
 ## Ghi chú sử dụng công cụ AI (theo chính sách đồ án)
@@ -233,3 +350,14 @@ Mỗi mục gồm: **Bối cảnh → Quyết định → Hệ quả / đánh đ
   Community: lọc theo môn (không phân biệt hoa thường), loại, tìm kiếm, xếp hạng Bayes so với tính tay; đánh giá, lưu, mở notebook cộng đồng
   (chat chỉ gửi id tệp bản sao), tệp bản sao không lẫn vào General / Plan; đăng (lỗi khi chưa xác nhận quyền), gỡ bài; không lỗi console;
   1440px và 390px. Notebook cộng đồng trong mock là dữ liệu giả.
+- Đợt lịch dạng thanh + General + tệp sai môn + Home mặc định (ADR-22 → ADR-25), kèm sửa lỗi tên tệp bị cắt và ma trận Study rhythm lệch cột:
+  kiểm chứng bằng Chrome DevTools ở 1440px, 1000px và 500px (cửa sổ trình duyệt không thu nhỏ hơn được) – tạo nháp → thanh viền đứt đúng ngày giờ,
+  duyệt → thanh liền; 4 mục cùng giờ → 2 thanh + "+2 more", không thanh nào tràn cột; tên tệp 121 ký tự hiện đủ; nhãn ngày nằm đúng giữa ô;
+  xóa localStorage → 4 panel, layout đã lưu vẫn giữ 7 panel; General: không có Sources/Quiz, câu hỏi môn → banner, câu hỏi kế hoạch → *Open Plan*;
+  tải `graph_theory_proofs.pdf` vào Physics → hộp thoại, thử cả Move / Keep / Cancel. Không có lỗi JavaScript trên console.
+- Đợt kế hoạch 7 ngày + lịch Thứ Hai–Chủ nhật 00:00–24:00 + xóa mục lịch + phóng to lịch (ADR-26 → ADR-29): viết cùng Claude Code; nhóm trả lời
+  các câu hỏi thiết kế trước khi viết code (xóa được loại nào, hỏi lại bằng confirm, kiểu phóng to). Kiểm chứng bằng Chrome DevTools
+  ở 1440px và 375px (giả lập thiết bị; cửa sổ thật không nhỏ hơn 500px): bản nháp không có mục sau hôm nay+6, kể cả khi gửi `horizon_days: 14`;
+  cột đầu là Thứ Hai, cột cuối là Chủ nhật ở tuần hiện tại, tuần trước và tuần sau; nhãn 00:00 → 24:00, vùng ngày cuộn bên trong, trang không cuộn ngang;
+  xóa bằng ô chi tiết và bằng nút trong danh sách, Cancel thì giữ, tải lại trang vẫn mất, deadline bị từ chối, Up next ở Home hết buổi lỡ đã xóa;
+  Expand / Close / Esc giữ tuần và giờ đang xem. Lỗi duy nhất trên console là `favicon.ico` 404 (có từ trước).

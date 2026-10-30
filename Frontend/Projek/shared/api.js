@@ -48,7 +48,8 @@ const CONFIG = {
  * PUT    /api/me/layout          {main, side, hidden} -> {ok:true}
  *        // Thứ tự widget kéo-thả trên Home + các widget người dùng đã ẩn.
  *        // TÙY CHỌN: nếu backend chưa làm, mock lưu ở localStorage.
- *        // widgetId hiện có: upnext | notebooks | today | stats | engagement | progress
+ *        // widgetId hiện có: upnext | notebooks | resources | today | stats | engagement | progress
+ *        // null (người dùng mới) -> frontend dùng DEFAULT_LAYOUT trong js/home.js: chỉ hiện upnext, notebooks, today, engagement.
  *        // (Widget "Up next" tự tính nhắc nhở từ /api/events ở phía trình duyệt – không cần endpoint riêng.)
  *
  * ── Hồ sơ & tùy chọn học (trang Profile) ──────────────────────────────
@@ -60,7 +61,7 @@ const CONFIG = {
  *                                                               //   (giờ bắt đầu khung: xem PREF_BLOCKS bên dưới)
  *       max_minutes_per_day,                                    // tổng thời gian học tối đa mỗi ngày (60–360)
  *       session_minutes,                                        // độ dài một buổi học (25 | 45 | 60 | 90)
- *       horizon_days,                                           // số ngày lập kế hoạch mặc định (7 | 14)
+ *       horizon_days,                                           // CŨ: luôn là 7 (kế hoạch chỉ 7 ngày). Vẫn nhận 14 để dữ liệu đã lưu không lỗi
  *       reminder_days,                                          // "Up next" báo deadline trong N ngày tới (1–7)
  *       spaced_review,                                          // true = thêm buổi ôn lại cách 1 và 3 ngày (học ngắt quãng)
  *       default_mode                                            // "answer" | "tutor" – chế độ mặc định của ô chat
@@ -84,7 +85,11 @@ const CONFIG = {
  * DELETE /api/courses/:id       -> {ok:true}
  *        // Xóa notebook. Backend tự quyết xử lý dữ liệu con (nguồn, chat, ghi chú): xóa hẳn hoặc chuyển về General.
  * GET    /api/sources           -> [{id, name, type, pages, course}]   // course = một name trong /api/courses
- * POST   /api/sources           multipart "file" + "course" -> {id, name, type, pages, course}
+ * POST   /api/sources           multipart "file" + "course" -> {id, name, type, pages, course, suggested_course?}
+ *        // suggested_course = backend đọc tên + nội dung tệp và thấy tệp thuộc MÔN KHÁC (phải là một môn có trong /api/courses).
+ *        //   Tệp vẫn được lưu vào môn đã gửi; giao diện hỏi người dùng: chuyển sang môn gợi ý / giữ lại / hủy (xóa tệp).
+ *        //   Không chắc thì bỏ trống – hỏi sai còn phiền hơn không hỏi.
+ * PATCH  /api/sources/:id       {course} -> {ok:true}                  // chuyển tệp sang môn khác (chỉ khi người dùng bấm "Move")
  * DELETE /api/sources/:id       -> {ok:true}
  *        // "Sources" = thư viện tài liệu LÂU DÀI của môn học (dùng cho RAG, quiz, lập kế hoạch).
  *
@@ -100,7 +105,12 @@ const CONFIG = {
  *        -> {chat_id, reply, route, model?, course?, citations:[{source, page, snippet, source_id?, url?}], warning?, plan_draft?}
  *        // course = tên môn của notebook đang mở; null = notebook General. chat_id = null -> tạo chat mới.
  *        // mode  = "answer" (trả lời thẳng) | "tutor" (hỏi gợi mở từng bước, KHÔNG đưa đáp án ngay – kiểu Socratic)
- *        // route ∈ retrieval | planner | deadline | quiz | clarify | refuse  (hiện thành nhãn trên câu trả lời)
+ *        // route ∈ retrieval | planner | deadline | quiz | clarify | refuse | chat | redirect  (hiện thành nhãn trên câu trả lời)
+ *        // GENERAL (course = null) là chatbot thường, KHÔNG dùng tài liệu, KHÔNG tạo quiz hay bản nháp kế hoạch:
+ *        //   - câu hỏi thuộc một môn      -> route "redirect" + course = môn đó (giao diện đề nghị mở notebook môn)
+ *        //   - hỏi về kế hoạch / lịch / deadline -> route "redirect" + redirect = "plan" (giao diện hiện nút mở trang Plan)
+ *        //   - còn lại                     -> route "chat", trả lời như trợ lý bình thường, không citations
+ *        //   Frontend gửi source_ids = [] khi ở General.
  *        // model  = model THỰC SỰ đã dùng (hữu ích khi người dùng chọn "auto")
  *        // course (trong response) = khi request gửi course:null mà router nhận ra câu hỏi thuộc một môn,
  *        //   trả tên môn đó -> giao diện đề nghị "chuyển chat sang notebook <môn>" (PATCH /api/chats/:id).
@@ -129,16 +139,23 @@ const CONFIG = {
  *        // activity (người dùng tự tạo bằng nút "Create Activity").
  * POST   /api/events            {title, course, date, time, description, kind:"activity"} -> event
  * PATCH  /api/events/:id        {status} -> {ok:true}
+ * DELETE /api/events/:id        -> {ok:true}
+ *        // Người dùng tự xóa mục của mình: CHỈ kind "study" hoặc "activity".
+ *        // Deadline đến từ môn học -> 400 "Deadlines can't be deleted". Không có id -> 404 "Event not found".
+ *        // Mock lưu toàn bộ events ở localStorage (khóa "mock.events") để tải lại trang vẫn còn.
  *
  * ── Tạo kế hoạch có xác nhận: SOURCES -> AI -> BẢN NHÁP -> NGƯỜI DÙNG DUYỆT -> CẬP NHẬT LỊCH ──
- * POST   /api/plan/drafts       {source_ids:[], course, note, horizon_days, reschedule_event_ids?:[]}
+ * POST   /api/plan/drafts       {source_ids:[], course, note, reschedule_event_ids?:[]}
  *        // Thời gian rảnh, độ dài buổi, giới hạn/ngày, độ tự tin từng môn: backend lấy từ /api/me/preferences.
  *        -> {id, summary, items:[{tmp_id, title, course, date, time, minutes, reason, source?, event_id?, from_date?}],
  *            unplaced?:[{title, course, reason}]}
  *        // unplaced = việc KHÔNG xếp được trước hạn (thiếu thời gian rảnh) – giao diện hiện cho người dùng, không bỏ im lặng.
  *        // Chỉ TẠO BẢN NHÁP, lưu tạm phía server. TUYỆT ĐỐI KHÔNG ghi vào /api/events ở bước này.
  *        // course = null -> lập kế hoạch cho mọi môn; có tên môn -> chỉ môn đó (nút "Plan this course" trong notebook).
- *        // note = ràng buộc người dùng gõ (vd "rảnh sau 18h, tối đa 2h/ngày"); horizon_days = số ngày lập kế hoạch.
+ *        // note = ràng buộc người dùng gõ (vd "rảnh sau 18h, tối đa 2h/ngày").
+ *        // KỲ KẾ HOẠCH CỐ ĐỊNH 7 NGÀY: mọi mục có date từ hôm nay tới hôm nay+6 (tính cả hai đầu); hôm nay chỉ
+ *        //   dùng khung rảnh còn ở phía trước. horizon_days là tham số cũ và bị bỏ qua.
+ *        // Approve cũng kiểm tra lại: mục ngoài kỳ 7 ngày -> 400 "Only the next 7 days can be planned".
  *        // reason = vì sao AI đề xuất mục này (hiện cho người dùng để họ quyết định – minh bạch).
  *        // reschedule_event_ids = XẾP LẠI các buổi học bị lỡ (từ widget "Up next"). Khi đó mỗi mục nháp có
  *        //   event_id (event cũ) + from_date (ngày cũ) và date/time MỚI đề xuất.
@@ -300,6 +317,7 @@ const API = {
   deleteCourse:   (id)              => request("DELETE", `/api/courses/${id}`),
   listSources:    ()                => request("GET",    "/api/sources"),
   uploadSource:   (file, course)    => request("POST",   "/api/sources", formData({ file, course })),
+  moveSource:     (id, course)      => request("PATCH",  `/api/sources/${id}`, { course }),
   deleteSource:   (id)              => request("DELETE", `/api/sources/${id}`),
   // chat
   models:         ()                => request("GET",    "/api/models"),
@@ -321,6 +339,7 @@ const API = {
   listEvents:     ()                => request("GET",    "/api/events"),
   addEvent:       (ev)              => request("POST",   "/api/events", ev),
   setEventStatus: (id, status)      => request("PATCH",  `/api/events/${id}`, { status }),
+  deleteEvent:    (id)              => request("DELETE", `/api/events/${id}`),
   // kế hoạch có xác nhận
   draftPlan:      (p)               => request("POST",   "/api/plan/drafts", p),
   approvePlan:    (draftId, items)  => request("POST",   `/api/plan/drafts/${draftId}/approve`, { items }),
@@ -381,7 +400,7 @@ async function request(method, path, body) {
 
 /* =====================================================================
  * MOCK BACKEND = BACKEND GIẢ  (xóa toàn bộ phần này khi backend thật đã chạy ổn)
- * Dữ liệu chỉ nằm trong bộ nhớ, tải lại trang là mất (trừ layout lưu ở localStorage).
+ * Dữ liệu chỉ nằm trong bộ nhớ, tải lại trang là mất – trừ layout, preferences và lịch (events) lưu ở localStorage.
  * Ngày được tính tương đối so với hôm nay để demo lúc nào cũng có dữ liệu.
  * ===================================================================== */
 const _d = (n) => { const t = new Date(); t.setDate(t.getDate() + n); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; };
@@ -435,6 +454,18 @@ const _db = {
 const _sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const LAYOUT_KEY = "sc.dashboardLayout";
 
+/* Lịch (events) lưu localStorage để xóa / duyệt kế hoạch còn sau khi tải lại trang.
+   Khóa "mock." (không phải "sc.") vì đây là dữ liệu "server": nút "Clear settings on this device" không được xóa nó.
+   shortcut: ngày của dữ liệu mẫu cố định từ lần chạy đầu; xóa khóa "mock.events" để có lại dữ liệu mẫu mới. */
+const EVENTS_KEY = "mock.events";
+try { const saved = JSON.parse(localStorage.getItem(EVENTS_KEY)); if (Array.isArray(saved)) _db.events = saved; } catch {}
+_db.nextId = Math.max(_db.nextId, ..._db.events.map(e => e.id + 1));   // id mới không trùng event đã lưu
+const _saveEvents = () => { try { localStorage.setItem(EVENTS_KEY, JSON.stringify(_db.events)); } catch {} };
+
+/* Kỳ kế hoạch cố định: hôm nay … hôm nay+6 */
+const PLAN_DAYS = 7;
+const _inPlanWindow = (date) => date >= _d(0) && date <= _d(PLAN_DAYS - 1);
+
 /* Hồ sơ & tùy chọn học (mock: lưu localStorage để tải lại trang không mất). */
 const PREFS_KEY = "sc.preferences";
 const PREF_BLOCKS = { morning: "08:00", afternoon: "14:00", evening: "19:00" };   // giờ bắt đầu mỗi khung rảnh
@@ -450,7 +481,8 @@ const DEFAULT_PREFS = {
 };
 function _loadPrefs() {
   let saved = null; try { saved = JSON.parse(localStorage.getItem(PREFS_KEY)); } catch {}
-  return { profile: { ...DEFAULT_PREFS.profile, ...saved?.profile }, study: { ...DEFAULT_PREFS.study, ...saved?.study },
+  return { profile: { ...DEFAULT_PREFS.profile, ...saved?.profile },
+           study: { ...DEFAULT_PREFS.study, ...saved?.study, horizon_days: PLAN_DAYS },   // giá trị 14 lưu từ trước được đọc thành 7
            confidence: { ...DEFAULT_PREFS.confidence, ...saved?.confidence } };
 }
 /* Kiểm tra hợp lệ – backend thật cũng phải làm đúng như vậy (R7): không tin dữ liệu từ trình duyệt. */
@@ -505,7 +537,16 @@ const _routes = [
   }],
   ["DELETE", /^\/api\/courses\/(\d+)$/, (b, id) => { _db.courses = _db.courses.filter(c => c.id != id); return { ok: true }; }],
   ["GET",    /^\/api\/sources$/, () => _db.sources],
-  ["POST",   /^\/api\/sources$/, (b) => { const f = b.get("file"); const s = { id: _db.nextId++, name: f.name, type: f.name.split(".").pop(), pages: 10, course: b.get("course") }; _db.sources.push(s); return s; }],
+  ["POST",   /^\/api\/sources$/, async (b) => {
+    const f = b.get("file"), course = b.get("course");
+    const s = { id: _db.nextId++, name: f.name, type: f.name.split(".").pop(), pages: 10, course };
+    _db.sources.push(s);
+    // mock đọc được nội dung tệp chữ (.txt/.md); tệp khác chỉ xét theo tên. [BACKEND] bản thật đọc cả PDF/slide.
+    const text = /\.(txt|md)$/i.test(f.name) ? (await f.text()).slice(0, 5000) : "";
+    const guess = _detectCourse(f.name.replace(/[_\-.]/g, " ") + " " + text);
+    return guess && guess !== course && _db.courses.some(c => c.name === guess) ? { ...s, suggested_course: guess } : s;
+  }],
+  ["PATCH",  /^\/api\/sources\/(\d+)$/, (b, id) => { const s = _db.sources.find(s => s.id == id); if (s) s.course = b.course; return { ok: true }; }],
   ["DELETE", /^\/api\/sources\/(\d+)$/, (b, id) => { _db.sources = _db.sources.filter(s => s.id != id); return { ok: true }; }],
 
   ["GET",    /^\/api\/models$/, () => [
@@ -527,10 +568,17 @@ const _routes = [
   ["GET",    /^\/api\/events$/, () => _db.events],
   ["POST",   /^\/api\/events$/, (b) => { const e = { id: _db.nextId++, status: "todo", kind: "activity", ...b }; _db.events.push(e); return e; }],
   ["PATCH",  /^\/api\/events\/(\d+)$/, (b, id) => { _db.events.find(e => e.id == id).status = b.status; return { ok: true }; }],
+  ["DELETE", /^\/api\/events\/(\d+)$/, (b, id) => {
+    const e = _db.events.find(e => e.id == id);
+    if (!e) throw new Error("Event not found");
+    if (e.kind === "deadline") throw new Error("Deadlines can't be deleted");
+    _db.events = _db.events.filter(x => x !== e); return { ok: true };
+  }],
 
   ["POST",   /^\/api\/plan\/drafts$/, (b) => mockDraft(b)],
   ["POST",   /^\/api\/plan\/drafts\/(\d+)\/approve$/, (b, id) => {
     if (!_db.drafts[id]) throw new Error("This draft has expired, please generate a new one");
+    if (b.items.some(it => !_inPlanWindow(it.date))) throw new Error("Only the next 7 days can be planned");
     const created = [], updated = [];
     for (const it of b.items) {
       const old = it.event_id && _db.events.find(e => e.id == it.event_id);
@@ -588,7 +636,10 @@ async function mockRequest(method, path, body) {
   await _sleep(250);
   for (const [m, re, fn] of _routes) {
     const match = m === method && path.match(re);
-    if (match) return structuredCloneSafe(fn(body, ...match.slice(1)));
+    if (!match) continue;
+    const out = structuredCloneSafe(await fn(body, ...match.slice(1)));
+    if (method !== "GET") _saveEvents();   // mọi thao tác ghi đều có thể đổi lịch (status, approve, xóa, phần thưởng)
+    return out;
   }
   throw new Error("Mock: unknown endpoint " + method + " " + path);
 }
@@ -630,6 +681,7 @@ function mockRecs(course) {
  * [BACKEND] Có thể giữ nguyên thuật toán này bên server; LLM (R4) chỉ nên viết `summary` cho tự nhiên, không quyết định lịch.
  * ===================================================================== */
 const _weekday = (date) => (new Date(date + "T00:00:00").getDay() + 6) % 7;   // 0 = Thứ Hai
+const _nowHHMM = () => { const t = new Date(); return `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`; };
 const _addMin = (hhmm, m) => { const [h, mm] = hhmm.split(":").map(Number), t = h * 60 + mm + m; return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
 
 function _makeSlotFinder(prefs) {
@@ -647,16 +699,17 @@ function _makeSlotFinder(prefs) {
     if (u.total + minutes > prefs.study.max_minutes_per_day) return null;
     for (const blk of Object.keys(PREF_BLOCKS)) {
       if (!prefs.study.availability[_weekday(date)].includes(blk)) continue;
-      const taken = u[blk] || 0;
+      const taken = u[blk] || 0, start = _addMin(PREF_BLOCKS[blk], taken);
       if (taken + minutes > BLOCK_MINUTES) continue;
+      if (date === _d(0) && start <= _nowHHMM()) continue;   // hôm nay: chỉ khung còn ở phía trước
       u[blk] = taken + minutes + (minutes <= 25 ? 5 : 10); u.total += minutes;
-      return _addMin(PREF_BLOCKS[blk], taken);
+      return start;
     }
     return null;
   };
 }
 
-function mockDraft({ source_ids = [], course = null, note = "", horizon_days = 7, reschedule_event_ids = [] }) {
+function mockDraft({ source_ids = [], course = null, note = "", reschedule_event_ids = [] }) {   // horizon_days cũ: bỏ qua, luôn PLAN_DAYS
   const prefs = _loadPrefs(), sess = prefs.study.session_minutes;
   const conf = (c) => prefs.confidence[c] ?? 3;
   const freeSlot = _makeSlotFinder(prefs);
@@ -665,17 +718,17 @@ function mockDraft({ source_ids = [], course = null, note = "", horizon_days = 7
   const blocksText = "your free time in Profile";
 
   if (reschedule_event_ids.length) {
-    // Dời buổi bị lỡ sang khung rảnh gần nhất (bắt đầu từ ngày mai)
+    // Dời buổi bị lỡ sang khung rảnh gần nhất (từ khung còn lại của hôm nay)
     _db.events.filter(e => reschedule_event_ids.includes(e.id)).forEach(e => {
-      for (let day = 1; day <= horizon_days; day++) {
+      for (let day = 0; day < PLAN_DAYS; day++) {
         const date = _d(day), time = freeSlot(date, e.minutes || sess);
         if (time) return push({ event_id: e.id, from_date: e.date, title: e.title, course: e.course, date, time, minutes: e.minutes || sess,
                                 reason: `Missed on ${e.date} – moved to your next free slot` });
       }
-      unplaced.push({ title: e.title, course: e.course, reason: `No free slot in the next ${horizon_days} days – add more free time in Profile` });
+      unplaced.push({ title: e.title, course: e.course, reason: `No free slot in the next ${PLAN_DAYS} days – add more free time in Profile` });
     });
   } else {
-    const end = _d(horizon_days + 1);   // việc không có hạn: phải xong trong kỳ kế hoạch
+    const end = _d(PLAN_DAYS);   // việc không có hạn: phải xong trong kỳ kế hoạch (hôm nay … hôm nay+6)
     // Bước 1 – tạo việc
     const tasks = [];
     _db.events.filter(e => e.kind === "deadline" && e.status !== "done" && (!course || e.course === course) && e.date > _d(0))
@@ -692,7 +745,7 @@ function mockDraft({ source_ids = [], course = null, note = "", horizon_days = 7
     // Bước 3 – đặt chỗ tham lam
     for (const t of tasks) {
       let placed = false;
-      for (let day = 1; day <= horizon_days && _d(day) < t.due && !placed; day++) {
+      for (let day = 0; day < PLAN_DAYS && _d(day) < t.due && !placed; day++) {
         const date = _d(day), time = freeSlot(date, sess);
         if (!time) continue;
         push({ title: t.title, course: t.course, date, time, source: t.source, reason: t.why });
@@ -700,7 +753,7 @@ function mockDraft({ source_ids = [], course = null, note = "", horizon_days = 7
         // Bước 4 – ôn ngắt quãng sau buổi đọc nguồn
         if (t.review && prefs.study.spaced_review) [1, 3].forEach(gap => {
           const rDate = _d(day + gap), rMin = Math.max(20, Math.round(sess / 2 / 5) * 5);
-          const rTime = day + gap <= horizon_days && freeSlot(rDate, rMin);
+          const rTime = day + gap < PLAN_DAYS && freeSlot(rDate, rMin);
           if (rTime) push({ title: `Recall: ${t.title.replace(/^Study /, "")}`, course: t.course, date: rDate, time: rTime, minutes: rMin,
                             reason: `Spaced review ${gap} day${gap > 1 ? "s" : ""} after studying it – testing yourself beats re-reading` });
         });
@@ -709,7 +762,7 @@ function mockDraft({ source_ids = [], course = null, note = "", horizon_days = 7
       if (!placed) unplaced.push({ title: t.title, course: t.course, reason: `No free slot before ${t.due} – add more free time or raise your daily limit in Profile` });
     }
     // buổi quiz tự kiểm tra ở khung rảnh cuối cùng của kỳ kế hoạch
-    for (let day = horizon_days; day >= 1; day--) {
+    for (let day = PLAN_DAYS - 1; day >= 0; day--) {
       const time = freeSlot(_d(day), 30);
       if (time) { push({ title: "Weekly review quiz", course: course || "CSC10014", date: _d(day), time, minutes: 30, reason: "Practice testing: quiz yourself on this week's topics" }); break; }
     }
@@ -718,32 +771,51 @@ function mockDraft({ source_ids = [], course = null, note = "", horizon_days = 7
   const id = _db.nextId++;
   const summary = reschedule_event_ids.length
     ? `Reschedule ${items.length} missed session${items.length === 1 ? "" : "s"}`
-    : `${items.length} study sessions over the next ${horizon_days} days, placed in ${blocksText}` + (course ? ` for ${course}` : "") + (note ? ` (also considering: "${note}")` : "");
+    : `${items.length} study sessions over the next ${PLAN_DAYS} days, placed in ${blocksText}` + (course ? ` for ${course}` : "") + (note ? ` (also considering: "${note}")` : "");
+  // chốt chặn: không mục nào nằm ngoài kỳ 7 ngày
+  console.assert(items.every(it => _inPlanWindow(it.date)), "mockDraft: item outside the 7-day window");
   const draft = { id, summary, items, unplaced };
   _db.drafts[id] = draft;
   return draft;
 }
 
+/* Nhận diện môn bằng từ khóa – dùng cho câu hỏi chat và tệp tải lên. [BACKEND] bản thật: bộ phân loại / LLM theo nội dung. */
+const _topics = { "Physics": /physic|force|energy|velocity|newton/i, "Discrete Math": /graph|set|logic|proof|math/i,
+                  "CSC10014": /decompos|abstraction|algorithm|recursion|computational/i, "English": /essay|grammar|vocab|literature|ielts|toefl|english/i };
+const _detectCourse = (text) => Object.keys(_topics).find(name => _topics[name].test(text)) || null;
+
 function mockChat({ message, chat_id, course, source_ids = [], model = "auto", mode = "answer", attachment_ids = [] }) {
   // Mock cơ chế bảo vệ mà backend thật nên triển khai: cảnh báo khi nguồn/môn không khớp câu hỏi
-  const topics = { "Physics": /physic|force|energy|velocity|newton/i, "Discrete Math": /graph|set|logic|proof|math/i, "CSC10014": /decompos|abstraction|algorithm|recursion|computational/i };
-  let warning = null, detected = null;
+  let warning = null;
+  const detected = _detectCourse(message);
   const srcCourses = _db.sources.filter(s => source_ids.includes(s.id)).map(s => s.course);
-  for (const [name, re] of Object.entries(topics)) {
-    if (re.test(message)) detected = detected || name;
-    if (re.test(message) && course && srcCourses.length && !srcCourses.includes(name)) warning = `This looks like a ${name} question, but the selected sources are from ${[...new Set(srcCourses)].join(", ")}. Check your sources.`;
-  }
+  if (detected && course && srcCourses.length && !srcCourses.includes(detected)) warning = `This looks like a ${detected} question, but the selected sources are from ${[...new Set(srcCourses)].join(", ")}. Check your sources.`;
   const m = message.toLowerCase();
-  let route = "retrieval", reply, citations = [], plan_draft = null;
+  let route = "retrieval", reply, citations = [], plan_draft = null, redirect;
   if (message.trim().length < 3) { route = "clarify"; reply = "Could you tell me a bit more about what you need?"; }
   else if (/ignore (all|previous)|password|api key/.test(m)) { route = "refuse"; reply = "I can't help with that request."; }
+  // General: chatbot thường – chuyển hướng câu hỏi lập kế hoạch / theo môn, không dùng tài liệu
+  else if (!course && /plan|schedule|kế hoạch|lịch|deadline|due|hạn/.test(m)) {
+    route = "redirect"; redirect = "plan";
+    reply = "Planning and deadlines live on the Plan page: it reads your deadlines and free time, drafts sessions, and you approve them before anything is added to your calendar.";
+  }
+  else if (!course && detected && _db.courses.some(c => c.name === detected)) {
+    route = "redirect";
+    reply = `This is a ${detected} question. Ask it in the ${detected} notebook so the answer uses that course's files.`;
+  }
+  else if (!course) {
+    route = "chat";
+    reply = /quiz|flashcard/.test(m)
+      ? "Quizzes and flashcards are made from a course's files. Open a course notebook and use the Quiz or Flashcards tab in Studio."
+      : "Here's a general answer (this chat doesn't use your course files). For course material, open that course's notebook.";
+  }
   else if (/deadline|due|hạn/.test(m)) {
     route = "deadline";
     reply = "Upcoming: " + _db.events.filter(e => e.kind === "deadline" && e.status !== "done" && e.date >= _d(0) && (!course || e.course === course)).map(e => `${e.title} (${e.date})`).join(", ") + ".";
   }
   else if (/plan|schedule|kế hoạch|start|bắt đầu|lịch/.test(m)) {
     route = "planner";
-    plan_draft = mockDraft({ source_ids, course, note: "", horizon_days: 7 });
+    plan_draft = mockDraft({ source_ids, course, note: "" });
     reply = "I drafted a study plan for the next 7 days based on your deadlines and selected sources. Review it before anything is added to your calendar.";
   }
   else if (/quiz|test/.test(m)) { route = "quiz"; reply = "Open the Quiz tab in Studio (right panel) to generate questions from your selected sources."; }
@@ -759,11 +831,11 @@ function mockChat({ message, chat_id, course, source_ids = [], model = "auto", m
   const used = model === "auto" ? (route === "planner" || mode === "tutor" ? "deep" : "fast") : model;
   const id = chat_id || _db.nextId++;
   if (!chat_id) _db.chats.unshift({ id, title: message.slice(0, 60), folder: course || null, updated: _d(0) });
-  const res = { chat_id: id, reply, route, model: used, citations, warning, plan_draft };
+  const res = { chat_id: id, reply, route, model: used, citations, warning, plan_draft, redirect };
   // lưu lịch sử để GET /api/chats/:id trả lại được (vd sau khi chuyển chat sang notebook khác)
-  (_db.chatMsgs[id] ||= []).push({ role: "user", text: message }, { role: "assistant", text: reply, route, model: used, mode, citations, warning, plan_draft });
+  (_db.chatMsgs[id] ||= []).push({ role: "user", text: message }, { role: "assistant", text: reply, route, model: used, mode, citations, warning, plan_draft, redirect });
   // chỉ gợi ý chuyển notebook khi đang ở General (course = null) và nhận ra môn
-  return { ...res, course: course ? undefined : detected || undefined };
+  return { ...res, course: course || route !== "redirect" || redirect ? undefined : detected };
 }
 
 

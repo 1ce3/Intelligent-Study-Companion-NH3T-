@@ -9,6 +9,9 @@ flowchart LR
     N -->|AI đề xuất kế hoạch<br/>hoặc 'Plan this course'| P
     N -->|Quiz / Flashcards / Notes| N
     P -->|buổi học hôm nay| H
+    H -->|Ask in: Any notebook| G["General<br/>chatbot thường"]
+    G -->|câu hỏi môn học| N
+    G -->|câu hỏi kế hoạch| P
 ```
 
 Home là **bệ phóng**: xem nhanh việc gấp, hỏi nhanh, rồi đi vào một **chế độ**. Sidebar luôn hiện nên đổi chế độ chỉ cần một click, và mỗi chế độ có URL riêng nên nút Back của trình duyệt dùng được.
@@ -17,9 +20,10 @@ Home là **bệ phóng**: xem nhanh việc gấp, hỏi nhanh, rồi đi vào m�
 
 | Chế độ | URL | Nội dung |
 |---|---|---|
-| **Home** | `#/home` | Lời chào (kèm việc gấp nhất hôm nay) + ô hỏi nhanh (chọn notebook "Ask in", model, Answer/Tutor, đính kèm). Widget kéo-thả/ẩn được: **Up next** (quá hạn, sắp tới hạn ≤ 3 ngày, buổi học bị lỡ → *Reschedule*, bản nháp chờ duyệt), **Suggested for you** (video / bài báo / phương pháp học do agent chủ động gợi ý, kèm lý do, Like/Dislike/Bookmark), **Notebooks** (lối vào từng môn), Today, This week, Study rhythm (tất cả môn), Progress. |
-| **Notebook** | `#/nb/<id>[/<tab>]` | Mỗi môn một notebook + "General"; tạo mới bằng nút **＋** cạnh "NOTEBOOKS", xóa bằng 🗑 trên thanh tiêu đề. Trái: Sources của môn + danh sách chat. Giữa: hội thoại (mỗi câu trả lời có 📌, 👍/👎). Phải: **Studio** (Quiz, Flashcards, Notes, Resources, *Plan this course*) và khung xem trích dẫn. Thanh tiêu đề: ẩn/hiện cột Sources, Studio, **Focus** (phím `]`). Màn hẹp: chuyển cột bằng thanh Sources / Chat / Studio. |
-| **Plan** | `#/plan` | AI study plan 4 bước có xác nhận, lịch tuần (deadline / study / activity), danh sách deadline, bộ lọc môn cục bộ. |
+| **Home** | `#/home` | Lời chào (kèm việc gấp nhất hôm nay) + ô hỏi nhanh (chọn notebook "Ask in", model, Answer/Tutor, đính kèm). Panel kéo-thả/ẩn được. Mặc định chỉ hiện 4 panel: **Up next** (quá hạn, sắp tới hạn trong N ngày, buổi học bị lỡ → *Reschedule*, bản nháp chờ duyệt), **Notebooks** (lối vào từng môn), **Today**, **Study rhythm** (mọi môn × 12 ngày gần nhất). Bật thêm bằng **＋ Panel**: *Suggested for you* (video / bài báo / phương pháp học do agent gợi ý, kèm lý do, Like/Dislike/Bookmark), *This week*, *Progress*. |
+| **Notebook** | `#/nb/<id>[/<tab>]` | Mỗi môn một notebook; tạo mới bằng nút **＋** cạnh "My notebooks", xóa bằng 🗑 trên thanh tiêu đề. Trái: Sources của môn + danh sách chat. Giữa: hội thoại (mỗi câu trả lời có 📌, 👍/👎). Phải: **Studio** (Quiz, Flashcards, Notes, Resources, *Plan this course*) và khung xem trích dẫn. Thanh tiêu đề: ẩn/hiện cột Sources, Studio, **Focus** (phím `]`). Màn hẹp: chuyển cột bằng thanh Sources / Chat / Studio. |
+| **General** | `#/nb/general` | Chatbot thường, **không** có Sources, Quiz, Flashcards, *Plan this course*. Câu hỏi môn học → banner mời chuyển sang notebook môn; câu hỏi kế hoạch/deadline → nút *Open Plan*; còn lại trả lời bình thường, không trích dẫn. Studio chỉ còn Notes và Resources. |
+| **Plan** | `#/plan` | Tạo kế hoạch 4 bước có xác nhận, luôn cho 7 ngày tới; lịch tuần Thứ Hai–Chủ nhật dạng cột thời gian 00:00–24:00 (mỗi mục là một thanh màu theo môn, bản nháp là thanh viền đứt; bấm thanh để xem chi tiết hoặc xóa); nút *Expand* phóng to lịch; danh sách deadline; bộ lọc môn cục bộ. |
 | **Profile › Avatar & rewards** | `#/profile/rewards` | Avatar mèo + chọn đồ để mặc (biểu cảm / mũ / áo), thanh *Next box*, hạn mức hộp hôm nay, mở hộp. Xem mục *Gamification* và *Avatar* bên dưới. |
 | **Community** | `#/community` | Duyệt notebook người khác chia sẻ (tìm, lọc môn / loại, Top rated / Newest), xem chi tiết, đánh giá, lưu vào thư viện, báo cáo; **Share a notebook**. Notebook đã lưu nằm ở nhóm *Community notebooks* trong sidebar, mở tại `#/nb/c<id>`. |
 
@@ -31,32 +35,47 @@ Home là **bệ phóng**: xem nhanh việc gấp, hỏi nhanh, rồi đi vào m�
 | ChatGPT Projects / Study mode | Ngữ cảnh theo dự án; bật/tắt chế độ học giữa chừng | Nút **Answer ↔ Tutor** trong ô chat |
 | Gemini Guided Learning / Claude Learning mode | Hỏi gợi mở; nhưng Socratic quá cứng gây khó chịu | Tutor là tùy chọn, mặc định Answer, nhớ lựa chọn |
 | Motion / Reclaim | Tự xếp lịch quanh deadline; **bị chê vì tự xáo trộn lịch** | "Reschedule" chỉ tạo **bản nháp** → người dùng duyệt |
+| Google Calendar | Xem tuần bằng thanh theo giờ, thấy ngay ngày nào dày | Lịch Plan dạng thanh; bản nháp hiện thẳng trên lịch trước khi duyệt |
 | MyStudyLife | Nhắc deadline | Widget **Up next** theo quy tắc tất định |
 | Quizlet Learn / Knowt / Khanmigo | Học thích ứng, lặp lại ngắt quãng, mức thành thạo | *Để giai đoạn sau* (xem cuối tệp) |
 
 ### Những gì cố ý KHÔNG làm
 - **Màn "chọn chế độ" bắt buộc** – thêm một click mỗi lần mở app; sidebar + Home đã đủ.
 - **Bộ lọc môn toàn cục** (bản cũ) – là trạng thái ẩn khiến người dùng tưởng mất dữ liệu. Ngữ cảnh môn giờ đến từ notebook đang mở; Plan có bộ lọc riêng, hiện rõ.
-- **Trang Practice riêng** – quiz/flashcards luôn sinh từ nguồn của một môn nên nằm trong Studio của notebook.
+- **Trang Practice riêng** – quiz/flashcards luôn sinh từ nguồn của một môn nên nằm trong Studio của notebook môn.
+- **Tài liệu và quiz ở General** – sẽ thành chỗ thứ hai làm cùng việc và trộn tài liệu nhiều môn; General chỉ chỉ đường (ADR-23).
+- **Hiện tất cả panel cho người dùng mới** – Home chỉ cần trả lời "hôm nay làm gì trước"; panel khác bật khi cần (ADR-25).
+- **Chọn độ dài kế hoạch (7 / 14 ngày)** – kế hoạch dài đặt buổi học vào lúc deadline và giờ rảnh có thể đã đổi; luôn 7 ngày (ADR-26).
 - **Audio/video overview, mind map** – tốn kém, không phục vụ yêu cầu R1–R8.
 
 ## Tạo kế hoạch có xác nhận
 
 ```mermaid
 flowchart LR
-    S["① Sources<br/>chọn nguồn + ràng buộc"] --> A["② AI draft<br/>POST /api/plan/drafts"]
+    S["① Sources<br/>chọn nguồn + ràng buộc"] --> A["② AI draft<br/>POST /api/plan/drafts<br/>7 ngày: hôm nay … hôm nay+6"]
     A --> R["③ You approve<br/>bỏ tick / sửa ngày giờ"]
     R -->|Approve| C["④ Calendar<br/>tạo mới / dời event"]
     R -->|Regenerate| A
     R -->|Discard| S
-    CH["Chat route planner"] --> R
+    CH["Chat trong notebook môn: route planner"] --> R
     NB["Notebook: Plan this course"] --> R
     UN["Home Up next: Reschedule"] --> R
 ```
 
 - Lịch **chỉ** thay đổi khi bấm *Approve* – AI đề xuất, người dùng quyết định.
-- Bước ③ tự kiểm tra (tất định): thiếu tiêu đề / ngày quá khứ (chặn), trùng giờ (cảnh báo).
+- Kế hoạch luôn cho **7 ngày tới**, từ hôm nay tới hôm nay+6; bước ① ghi "Plans the next 7 days: today to <ngày>" (ADR-26).
+- Ở bước ③ bản nháp hiện **ngay trên lịch tuần**: mỗi buổi là một thanh viền đứt, đặt theo giờ, cao theo số phút, màu theo môn,
+  nằm cạnh lịch thật. Bỏ tick hay sửa giờ trong danh sách thì thanh đổi theo. Lịch tự nhảy tới tuần có ngày đầu tiên của bản nháp;
+  nút *Show on calendar* cuộn tới lịch. Duyệt xong, thanh viền đứt thành thanh liền.
+- Lịch tuần luôn từ Thứ Hai tới Chủ nhật, khung giờ cố định 00:00–24:00, cuộn dọc bên trong lịch; mở trang hay đổi tuần thì cuộn tới 07:00
+  (hoặc mục sớm nhất nếu sớm hơn). Bản nháp vắt sang tuần sau thì bước ③ ghi "Draft continues next week – use › to see the rest." (ADR-27).
+- Một ngày có quá 2 mục chồng giờ thì phần dư gom thành "+N more" dưới số ngày; bấm vào ngày để xem đủ danh sách.
+- Bước ③ tự kiểm tra (tất định): thiếu tiêu đề / ngày quá khứ / ngày sau hôm nay+6 (chặn), trùng giờ (cảnh báo).
+- Bấm (hoặc Tab tới rồi Enter) một thanh để mở ô chi tiết. Buổi học và activity có nút **Delete** ở đó và nút thùng rác ở danh sách dưới lịch;
+  xóa luôn hỏi lại. Deadline không xóa được (ADR-28).
+- Nút **Expand** mở lịch to hơn trong hộp thoại; **Close** hoặc Esc thu lại, giữ nguyên tuần và giờ đang xem (ADR-29).
 - Bản nháp xếp lại buổi lỡ hiện "Moved from … → …" và khi duyệt sẽ **cập nhật** event cũ, không nhân đôi.
+- General không tạo bản nháp: hỏi về kế hoạch ở General sẽ được chỉ sang trang Plan.
 
 ## Gợi ý tài liệu chủ động ("Suggested for you" / Studio → Resources)
 - Agent đề xuất video, bài báo, trang thông tin và **phương pháp học** liên quan tới môn, deadline sắp tới, buổi học bị lỡ.
@@ -78,22 +97,26 @@ Mã: mục MOTION cuối `style.css` + `js/motion.js`.
 
 ## Ô chat (composer)
 Dùng chung cho Home và Notebook.
-- **Ask in** (chỉ ở Home): *Any notebook* → gửi vào General; nếu backend nhận ra môn, hiện banner "Move to <môn> notebook".
+- **Ask in** (chỉ ở Home): *Any notebook* → gửi vào General; câu hỏi môn học sẽ có banner "Move to <môn> notebook", câu hỏi kế hoạch có nút *Open Plan*. Chọn một môn → gửi thẳng vào notebook môn đó.
 - **Model**: từ `GET /api/models`; nhớ lựa chọn.
 - **Answer / Tutor**: Tutor = hướng dẫn từng bước bằng câu hỏi.
 - **Đính kèm**: nút kẹp giấy, kéo-thả, hoặc dán ảnh. Tối đa 5 tệp × 10MB. Đính kèm chỉ cho một tin nhắn; Sources là thư viện lâu dài của môn.
 
-## Widget (Home)
-- Kéo bằng tay nắm (6 chấm, chuột/cảm ứng) hoặc phím mũi tên khi focus tay nắm; thả tay thì widget trượt mượt vào chỗ mới; X để ẩn; **＋ Panel** để hiện lại; **Reset layout**.
-- Layout lưu qua `PUT /api/me/layout` (mock: localStorage).
+## Panel (Home)
+- Kéo bằng tay nắm (6 chấm, chuột/cảm ứng) hoặc phím mũi tên khi focus tay nắm; thả tay thì panel trượt vào chỗ mới; X để ẩn; **＋ Panel** để hiện lại; **Reset layout** về 4 panel mặc định.
+- Layout lưu qua `PUT /api/me/layout` (mock: localStorage). Người dùng đã có layout lưu thì giữ nguyên layout đó.
 
-## "Nếu tick nhầm tệp thì sao?"
-Giao diện ngăn trường hợp thường gặp (mỗi notebook chỉ thấy tệp của môn đó), nhưng **backend vẫn phải là lưới an toàn** (R5/R7):
-1. Chỉ truy xuất trong `source_ids` được gửi.
+## "Nếu tải nhầm hoặc tick nhầm tệp thì sao?"
+**Tải nhầm môn.** Sau khi tải tệp, nếu backend thấy tệp thuộc một môn khác đang có (`suggested_course`), giao diện hỏi:
+**Move to <môn>** (chuyển tệp rồi mở notebook đó) / **Keep here** / **Cancel upload** (xóa tệp vừa tải).
+Không có gì bị chuyển hay xóa khi người dùng chưa bấm; Esc = giữ lại. Mock đoán bằng từ khóa trong tên tệp (và nội dung với .txt/.md).
+
+**Tick nhầm khi hỏi.** Giao diện ngăn trường hợp thường gặp (mỗi notebook chỉ thấy tệp của môn đó), nhưng **backend vẫn phải là lưới an toàn** (R5/R7):
+1. Chỉ truy xuất trong `source_ids` được gửi (General luôn gửi danh sách rỗng).
 2. Nếu câu hỏi lệch chủ đề với nguồn/môn: trả lời kèm `warning`, hoặc `route: "clarify"`.
 3. Không trình bày câu trả lời như có căn cứ khi không tìm thấy đoạn liên quan; trả `citations: []` và nói rõ.
 
-Ví dụ có sẵn trong mock: `shared/api.js`, hàm `mockChat`.
+Ví dụ có sẵn trong mock: `shared/api.js`, hàm `mockChat` và `POST /api/sources`.
 
 ## Gamification (giai đoạn 1): phần thưởng có kiểm chứng bằng quiz
 Học xong một việc → chứng minh bằng một quiz ngắn → được cộng điểm → đủ điểm thành hộp → mở hộp ra vật phẩm cho avatar.

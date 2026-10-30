@@ -214,7 +214,7 @@ function renderSourcePickers() {
     + (canAdd ? `<button type="button" class="src add" data-add-source>${ico("plus")}Add file</button>` : "");
   const hint = isCommunityCourse(scope) ? "Files shared by the author. Community notebooks are read-only."
     : !list.length ? "No files yet." + (canAdd ? " Add lecture slides or notes to get grounded answers." : "")
-    : scope ? "" : current.view === "notebook" ? "General uses files from every course. Open a course notebook to add files." : "";
+    : "";
   $$(".src-pick").forEach(el => (el.innerHTML = html + (hint ? `<div class="src-hint">${hint}</div>` : "")));
 }
 document.addEventListener("change", (e) => {
@@ -230,6 +230,23 @@ $("#sourceFileInput").onchange = safe(async (e) => {
   const course = sourceScope();
   const s = await API.uploadSource(f, course);
   s.course = s.course || course;
+  const target = s.suggested_course && notebookByCourse(s.suggested_course);
+  const choice = target ? await askSourceCourse(f.name, course, target.name) : "keep";
+  if (choice === "cancel") { await API.deleteSource(s.id); return toast(`Upload of ${f.name} cancelled`); }
+  if (choice === "move") { await API.moveSource(s.id, target.course); s.course = target.course; }
   state.sources.push(s); state.selected.add(s.id); renderSourcePickers();
-  toast(`Added ${f.name} to ${course}`);
+  toast(`Added ${f.name} to ${s.course}`);
+  if (choice === "move" && current.view === "notebook") navigate(`#/nb/${target.id}`);
 });
+/* Tệp có vẻ thuộc môn khác (backend trả suggested_course): hỏi người dùng, KHÔNG tự chuyển hay xóa.
+   Trả về "move" | "keep" | "cancel". Esc / đóng hộp thoại = "keep" (an toàn: không mất tệp). */
+function askSourceCourse(file, course, suggested) {
+  const dlg = $("#srcCheckDialog");
+  $("#srcCheckText").innerHTML = `<b>${esc(file)}</b> looks like <b>${esc(suggested)}</b> material, but you added it to <b>${esc(course)}</b>.`;
+  $("#srcMove").textContent = `Move to ${suggested}`;
+  dlg.showModal();
+  return new Promise(resolve => {
+    dlg.onclick = (e) => { const b = e.target.closest("[data-src-choice]"); if (b) { dlg.onclose = null; dlg.close(); resolve(b.dataset.srcChoice); } };
+    dlg.onclose = () => resolve("keep");
+  });
+}

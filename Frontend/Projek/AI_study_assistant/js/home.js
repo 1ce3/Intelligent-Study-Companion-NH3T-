@@ -91,7 +91,7 @@ function renderUpNext() {
     const b = e.target.closest("[data-reschedule]"); if (!b) return;
     b.disabled = true; b.textContent = "Drafting…";
     // Xếp lại buổi bị lỡ = tạo BẢN NHÁP (không đổi lịch) -> người dùng duyệt ở Plan
-    const d = await API.draftPlan({ source_ids: [], course: null, note: "", horizon_days: 7, reschedule_event_ids: list[+b.dataset.reschedule].reschedule });
+    const d = await API.draftPlan({ source_ids: [], course: null, note: "", reschedule_event_ids: list[+b.dataset.reschedule].reschedule });
     openDraft(d);
   });
 }
@@ -174,7 +174,8 @@ function renderNotebookTiles() {
    Một sắc teal đậm dần (style.css --l0..--l3); chấm nhỏ trước tên = sắc độ nhận diện của môn. */
 function renderHeatmap(h) {
   const el = $("#heatmap"), names = ["Low", "Medium", "High", "Best"];
-  el.style.gridTemplateColumns = `minmax(64px, 104px) repeat(${h.columns.length}, minmax(0, 1fr))`;
+  // cột ngày rộng tối đa 26px = đúng bằng ô: nhãn ngày căn giữa cột sẽ nằm ngay dưới ô (cột rộng hơn ô thì nhãn bị lệch)
+  el.style.gridTemplateColumns = `minmax(64px, 104px) repeat(${h.columns.length}, minmax(0, 26px))`;
   el.innerHTML = h.rows.map(r => `<span class="lbl" title="${esc(r.label)}"><i class="course-dot" style="--h:${courseHue(r.label)}"></i><span>${esc(r.label)}</span></span>` +
       r.levels.map((l, i) => `<div class="cell l${l}" title="${esc(r.label)} · ${esc(h.columns[i])}: ${names[l]}"></div>`).join("")).join("") +
     `<span></span>` + h.columns.map((c, i) => `<span class="col">${i % 2 ? "" : esc(c)}</span>`).join("");
@@ -224,7 +225,9 @@ $("#todayList").addEventListener("change", safe(async (e) => {
  * Nhấn nút ⠿ -> widget "nổi" theo con trỏ, ô giữ chỗ (placeholder) di chuyển tới vị trí sẽ thả -> thả tay -> lưu.
  * Bàn phím: focus nút ⠿, ↑/↓ = lên/xuống trong cột, ←/→ = chuyển cột.
  * ===================================================================== */
-const DEFAULT_LAYOUT = { main: ["upnext", "notebooks", "resources"], side: ["today", "engagement", "stats", "progress"], hidden: [] };
+// Người dùng mới chỉ thấy 4 panel chính; Suggested, This week, Progress ẩn sẵn và bật lại bằng nút "＋ Panel".
+// Layout đã lưu của người dùng cũ không bị ảnh hưởng (applySavedLayout dùng layout đã lưu nếu có).
+const DEFAULT_LAYOUT = { main: ["upnext", "notebooks", "resources"], side: ["today", "engagement", "stats", "progress"], hidden: ["resources", "stats", "progress"] };
 const board = $("#board");
 const zoneEl = (name) => $(`.widget-zone[data-zone="${name}"]`, board);
 const widgetEl = (id) => $(`.widget[data-widget="${id}"]`, board);

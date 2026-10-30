@@ -400,14 +400,18 @@ button.cite:hover { border-color: var(--text); }
 .msg-file { display: inline-flex; align-items: center; gap: 4px; font-size: calc(12px * var(--ts, 1)); background: var(--raised); border: 1px solid var(--border); border-radius: 8px; padding: 3px 8px; }
 .plan-card { margin-top: 12px; padding: 14px; border-radius: var(--radius-row); background: var(--surface); display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .plan-card b { font-weight: 500; }
+.plan-card a { text-decoration: none; }
 .plan-card p { margin: 0; font-size: calc(13px * var(--ts, 1)); }
 
 /* bộ chọn nguồn (dùng chung) */
 .src-pick { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
-.src { display: flex; align-items: center; gap: 8px; max-width: 100%; min-height: 34px; padding: 4px 10px; border-radius: 10px; border: 1px solid var(--border); background: none; color: var(--muted); font-size: calc(13px * var(--ts, 1)); cursor: pointer; }
+.src { display: flex; align-items: flex-start; gap: 8px; max-width: 100%; min-height: 34px; padding: 4px 10px; border-radius: 10px; border: 1px solid var(--border); background: none; color: var(--muted); font-size: calc(13px * var(--ts, 1)); cursor: pointer; }
 .src:hover { border-color: var(--control); }
 .src .ico { color: var(--muted); }
-.src-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+/* tên tệp dài xuống dòng để luôn đọc được đủ tên; ô tick + icon thẳng hàng với dòng đầu */
+.src-name { overflow-wrap: anywhere; min-width: 0; flex: 1; line-height: 1.4; padding: 4px 0; text-align: left; }
+.src > input, .src > .ico, .src > .src-course { margin-top: 5px; }
+.src.add { align-items: center; } .src.add > .ico { margin-top: 0; }
 .src.on { background: var(--raised); color: var(--text); }   /* đang tick: thẻ trắng, chữ mực; bỏ tick: chìm vào nền */
 .src.add { justify-content: center; border-style: dashed; border-color: var(--control); color: var(--text); background: none; font-weight: 500; }
 .src.add:hover { background: var(--raised); }
@@ -442,24 +446,62 @@ button.cite:hover { border-color: var(--text); }
 .draft-fields input[type=number] { width: 70px; }
 .warn-text { color: var(--warning); }
 .moved { color: var(--accent); font-weight: 500; }
+.draft-goto { margin-top: 8px; }
 .success { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: var(--pill-positive-bg); color: var(--pill-positive-ink); border-radius: var(--radius-row); padding: 12px 14px; margin-bottom: 10px; }
 .success > .ico { color: var(--positive); }
 /* lịch */
-.cal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
-.cal-head b { font-weight: 500; }
+.cal-head { display: flex; justify-content: space-between; align-items: center; gap: 4px; margin-bottom: 10px; }
+.cal-head b { font-weight: 500; flex: 1; text-align: center; }
+.cal-expand { margin-left: 4px; }
 .cal-arrow { display: grid; place-items: center; width: 32px; height: 32px; border: 0; background: none; color: var(--muted); border-radius: 8px; }
 .cal-arrow:hover { background: var(--hover); color: var(--text); }
-.cal-days { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; gap: 2px; margin-bottom: 12px; }
-.cal-day { border: 0; background: none; padding: 4px 0; border-radius: 12px; font-size: calc(13px * var(--ts, 1)); }
-.cal-day:hover span { background: var(--hover); }
-.cal-day small { display: block; color: var(--muted); font-size: calc(11px * var(--ts, 1)); margin-bottom: 4px; }
-.cal-day span { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; }
-.cal-day.today span { box-shadow: inset 0 0 0 1.5px var(--accent); }
-.cal-day.sel span, .cal-day.sel:hover span { background: var(--primary); color: var(--on-primary); font-weight: 600; }
-.cal-day .dots { display: flex; justify-content: center; gap: 3px; height: 6px; margin-top: 4px; }
-/* mỗi loại mục lịch có dấu riêng: deadline = chấm mực, buổi học = chấm teal, hoạt động = vòng rỗng */
-.cal-day .dots i, .kind-legend i, .kmark { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+/* vùng ngày cuộn dọc bên trong lịch (khung 00:00–24:00, khoảng 12 giờ trong tầm nhìn); tiêu đề ngày dính ở trên */
+.cal-days { display: grid; grid-template-columns: 34px repeat(7, minmax(0, 1fr)); text-align: center; gap: 2px; margin-bottom: 12px;
+  max-height: calc(var(--hour-px, 28px) * 12 + 72px); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
+.cal-day { display: flex; flex-direction: column; align-items: center; min-width: 0; padding-bottom: 4px; font-size: calc(13px * var(--ts, 1)); }
+.cal-date { position: sticky; top: 0; z-index: 3; display: flex; flex-direction: column; align-items: center; align-self: stretch; border: 0; padding: 4px 0 2px;
+  background: var(--surface); color: inherit; font: inherit; cursor: pointer; }
+.cal-date:hover span { background: var(--hover); }
+.cal-date small { display: block; color: var(--muted); font-size: calc(11px * var(--ts, 1)); margin-bottom: 4px; }
+.cal-date span { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; }
+.cal-day.today .cal-date span { box-shadow: inset 0 0 0 1.5px var(--accent); }
+.cal-day.sel .cal-date span, .cal-day.sel .cal-date:hover span { background: var(--primary); color: var(--on-primary); font-weight: 600; }
+/* cột thời gian của mỗi ngày (js/plan.js -> renderCalendar): vạch mỗi giờ; --track-h = 24 × --hour-px (JS đặt) */
+.cal-track { position: relative; display: block; align-self: stretch; height: var(--track-h, 240px); margin-top: 6px; overflow: hidden; font-style: normal;
+  background: repeating-linear-gradient(to bottom, var(--border) 0 1px, transparent 1px var(--hour-px, 28px)); border-radius: 6px; }
+.cal-axis { display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: 4px; }
+.cal-axis .cal-date { flex: 1; cursor: default; }   /* ô trống dính ở trên: che nhãn giờ khi cuộn */
+.cal-axis .cal-track { background: none; overflow: visible; }
+.cal-axis b { position: absolute; right: 2px; font-size: calc(10px * var(--ts, 1)); font-weight: 400; color: var(--muted); line-height: 1; font-variant-numeric: tabular-nums; }
+.cal-axis b:last-child { transform: translateY(-100%); }   /* nhãn 24:00 nằm trên vạch đáy */
+/* thanh = một mục lịch: màu theo môn; deadline = thanh mực; hoạt động = chỉ viền; bản nháp = viền đứt, chưa lưu */
+.cal-bar { position: absolute; box-sizing: border-box; font: inherit; font-style: normal; margin: 0; padding: 1px 3px; border: 1px solid var(--raised); border-radius: 4px; overflow: hidden; text-align: left; cursor: pointer;
+  background: hsl(var(--h) var(--course-bg-s) var(--course-bg-l)); color: hsl(var(--h) var(--course-ink-s) var(--course-ink-l)); }
+.cal-bar b { display: block; font-size: calc(10px * var(--ts, 1)); font-weight: 500; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cal-bar.kind-deadline { background: var(--primary); color: var(--on-primary); }
+.cal-bar.kind-activity { background: var(--raised); border-color: hsl(var(--h) var(--course-ink-s) var(--course-ink-l)); }
+.cal-bar.draft { background: color-mix(in srgb, hsl(var(--h) var(--course-bg-s) var(--course-bg-l)) 60%, transparent); border: 1.5px dashed currentColor; }
+.cal-bar.done { opacity: .45; }
+.cal-bar:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; z-index: 2; }
+.cal-more { display: block; min-height: 1.3em; font-style: normal; font-size: calc(10px * var(--ts, 1)); color: var(--text); }
+/* ô chi tiết của một thanh (popover) */
+.cal-pop { inset: auto; margin: 0; width: min(260px, 90vw); padding: 12px 14px; display: none; flex-direction: column; gap: 4px; text-align: left;
+  color: var(--text); background: var(--raised); border: 1px solid var(--border); border-radius: var(--radius-row); box-shadow: var(--shadow-dialog); }
+.cal-pop:popover-open { display: flex; }
+.cal-pop b { font-size: calc(14px * var(--ts, 1)); font-weight: 500; }
+.cal-pop small { font-size: calc(12px * var(--ts, 1)); }
+.cal-pop p { margin: 2px 0; font-size: calc(12px * var(--ts, 1)); color: var(--muted); }
+.cal-pop .pill-btn { align-self: flex-start; margin-top: 6px; }
+/* lịch phóng to: thẻ .calendar được chuyển vào hộp thoại này; giờ cao 44px, vùng ngày lấp đầy chiều cao */
+dialog.cal-dialog { width: min(1280px, 96vw); height: 92vh; max-height: 92vh; padding: 0; background: none; border: 0; box-shadow: none; }
+.cal-dialog .calendar { position: static; height: 100%; display: flex; flex-direction: column; box-shadow: var(--shadow-dialog); }
+.cal-dialog .cal-days { flex: 1; min-height: 0; max-height: none; }
+.cal-dialog .events { max-height: 22vh; overflow-y: auto; flex-shrink: 0; }
+.event .ev-del { margin: -6px -6px 0 0; }
+/* mỗi loại mục lịch có dấu riêng: deadline = chấm mực, buổi học = chấm teal, hoạt động = vòng rỗng, bản nháp = vòng đứt */
+.kind-legend i, .kmark { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
 .k-deadline { background: var(--text); } .k-study { background: var(--accent); } .k-activity { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
+.kind-legend .k-draft { width: 8px; height: 8px; border: 1.5px dashed var(--muted); }
 .kind-legend { display: flex; gap: 6px; align-items: center; font-size: calc(12px * var(--ts, 1)); color: var(--muted); margin-bottom: 12px; flex-wrap: wrap; }
 .kind-legend i { margin-left: 8px; } .kind-legend i:first-child { margin-left: 0; }
 .events { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; min-height: 60px; }
@@ -505,6 +547,8 @@ dialog .field input, dialog .field select { width: 100%; height: 38px; }
 dialog .two { display: flex; gap: 8px; } dialog .two > * { flex: 1; min-width: 0; }
 dialog .two:last-child { margin-top: 12px; } dialog .two:last-child > * { height: 38px; justify-content: center; }
 /* hộp thoại "Earn boxes" (js/rewards.js): rộng hơn để chứa quiz, cuộn bên trong khi dài */
+dialog .stack-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+dialog .stack-actions > * { height: 38px; justify-content: center; }
 dialog.reward-dialog { width: min(560px, 92vw); max-height: 88vh; overflow-y: auto; }
 .reward-body { display: flex; flex-direction: column; gap: 10px; }
 .reward-body h3 { display: flex; align-items: center; gap: 8px; margin: 0; }

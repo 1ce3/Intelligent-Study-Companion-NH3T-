@@ -1,266 +1,289 @@
-# Intelligent Study Companion: design summary
+# Intelligent Study Companion: tóm tắt thiết kế
 
-*CSC10014 Computational Thinking, 2026 · Track A: "Turn deadlines, progress, learning resources, and available time into an adaptive study plan." Core ideas: scheduling, ranking, retrieval, learner modeling.*
+*CSC10014 Computational Thinking, 2026 · Track A: "Turn deadlines, progress, learning resources, and available time into an adaptive study plan." Ý cốt lõi: scheduling (xếp lịch), ranking (xếp hạng), retrieval (truy xuất), learner modeling (mô hình người học).*
 
-This document gathers the main design ideas, the reasoning behind them, and how the workflows run, for use in the engineering report. Detailed decision records are in [DECISIONS.md](DECISIONS.md) (ADR-01 to ADR-14), the user flows are in [WORKFLOW.md](../version2-dashboard/WORKFLOW.md), and the backend contract is in [shared/api.js](../shared/api.js).
+Tài liệu này gom các ý thiết kế chính, lý do chọn, và cách các luồng chạy, để dùng khi viết báo cáo. Lý do chi tiết của từng quyết định nằm ở [DECISIONS.md](DECISIONS.md) (ADR-01 → ADR-29), luồng sử dụng ở [WORKFLOW.md](../../Projek/AI_study_assistant/WORKFLOW.md), hợp đồng với backend ở [shared/api.js](../../Projek/shared/api.js).
 
 ---
 
-## 1. The problem we chose
+## 1. Bài toán nhóm chọn
 
-**User.** A university student (our persona: a 2nd-year Computer Science student) taking 4–6 courses at once, each with its own deadlines, slides and notes.
+**Người dùng.** Sinh viên đại học (persona: sinh viên năm 2 ngành Khoa học máy tính) học cùng lúc 4–6 môn, môn nào cũng có deadline, slide và ghi chú riêng.
 
-**Pain point.** The student does not lack information; they lack a starting point. Deadlines live in the LMS, materials in folders, and free time in their head. Our team's first notes framed it as *"không biết bắt đầu từ đâu để hiệu quả"*: not knowing where to start in order to be effective. Plans made by hand break the moment a session is missed.
+**Vấn đề.** Sinh viên không thiếu thông tin mà thiếu **điểm bắt đầu**. Deadline nằm trên LMS, tài liệu nằm trong thư mục, thời gian rảnh nằm trong đầu. Ghi chú đầu tiên của nhóm viết: *"không biết bắt đầu từ đâu để hiệu quả"*. Kế hoạch tự lập bằng tay hỏng ngay khi lỡ một buổi.
 
-**What the system must do.** Answer one question every day: ***"What should I study next, and is my week still on track?"*** To answer it, the system combines four inputs:
+**Hệ thống phải làm gì.** Mỗi ngày trả lời một câu: ***"Nên học gì tiếp, và tuần này còn kịp không?"*** Để trả lời, hệ thống ghép bốn đầu vào:
 
-| Input | Where it comes from in our system |
+| Đầu vào | Lấy từ đâu trong hệ thống |
 |---|---|
-| Deadlines | Calendar events of kind `deadline` |
-| Progress | Event status (todo / in progress / done), missed study sessions, quiz results (planned) |
-| Learning resources | Sources uploaded to each course notebook, and vetted recommendations |
-| Available time | Weekly free-time grid, daily limit and session length (Profile → Study plan) |
+| Deadline | Mục lịch loại `deadline` |
+| Tiến độ | Trạng thái mục lịch (todo / in progress / done), buổi học bị lỡ, kết quả quiz (dự kiến) |
+| Tài liệu học | Sources tải lên từng notebook môn, và gợi ý từ nguồn đã kiểm duyệt |
+| Thời gian rảnh | Lưới thời gian rảnh trong tuần, giới hạn mỗi ngày, độ dài buổi học (Profile → Study plan) |
 
-**Non-goals.**
-- The assistant never changes the calendar without approval.
-- It does not create or delete courses on its own.
-- It does not grade work.
-- It does not replace the LMS.
-- It does not give audio/video overviews or mind maps; these are costly and do not serve R1–R8.
+**Không làm.**
+- Không đổi lịch khi người dùng chưa duyệt (người dùng vẫn tự xóa được buổi học và hoạt động của mình).
+- Không tự tạo hay xóa môn học.
+- Không chấm bài.
+- Không thay LMS.
+- Không làm audio/video overview hay mind map: tốn kém và không phục vụ R1–R8.
 
 ---
 
-## 2. Computational-thinking map
+## 2. Ánh xạ tư duy máy tính (CT)
 
-The brief's pipeline is *understand → decompose → represent → decide → execute → verify → improve*. Each step maps to concrete parts of the product:
+Đề bài đưa ra chuỗi *understand → decompose → represent → decide → execute → verify → improve*. Mỗi bước ứng với một phần cụ thể của sản phẩm:
 
-| CT step | What we did | Where it lives |
+| Bước CT | Nhóm đã làm gì | Nằm ở đâu |
 |---|---|---|
-| **Understand** | Reduced a vague need ("help me study") to one daily question and four inputs (section 1) | Home: greeting line + Up next |
-| **Decompose** | Split the assistant into capabilities: answer from sources (retrieval), plan a week (scheduling), decide what is urgent (ranking), model the learner (confidence and progress), suggest resources (ranking with reasons) | One screen per job: Home, Notebook, Plan, Profile |
-| **Represent** | Explicit data models: course = notebook; event with `kind`; free time as a 7×3 grid; confidence as an integer 1–5; plan as a *draft* that differs from calendar events | `shared/api.js` contract |
-| **Decide** | Deterministic algorithms where correctness matters (scheduler, reminders, ranking); the LLM only where language is the problem (answers, summaries, tutor dialogue) | Section 4 |
-| **Execute** | Draft → human approval → calendar write. Chat answers carry route, model and citations | Plan step 3, notebook chat |
-| **Verify** | Client and server validation, "unplaced" report, clash warnings, citations you can open, source-mismatch warnings, refusal route | Section 6 |
-| **Improve** | Thumbs up/down logged with route and model; disliked recommendations hidden and learned from; missed sessions fed back into a new draft | Section 7 |
+| **Understand** | Thu nhu cầu mơ hồ ("giúp tôi học") về một câu hỏi mỗi ngày và bốn đầu vào (mục 1) | Home: dòng dưới lời chào + Up next |
+| **Decompose** | Tách trợ lý thành các năng lực: trả lời từ tài liệu (retrieval), lập kế hoạch tuần (scheduling), quyết định việc gấp (ranking), mô hình người học (độ tự tin, tiến độ), gợi ý tài liệu kèm lý do (ranking) | Mỗi việc một màn hình: Home, Notebook, Plan, Profile |
+| **Represent** | Mô hình dữ liệu rõ ràng: môn = notebook; mục lịch có `kind`; thời gian rảnh là lưới 7×3; độ tự tin là số nguyên 1–5; kế hoạch là *bản nháp*, khác với mục lịch thật | Hợp đồng trong `shared/api.js` |
+| **Decide** | Thuật toán tất định ở chỗ cần đúng (xếp lịch, nhắc việc, xếp hạng); LLM chỉ ở chỗ bài toán là ngôn ngữ (trả lời, tóm tắt, hỏi gợi mở) | Mục 4 |
+| **Execute** | Bản nháp → người dùng duyệt → ghi vào lịch. Câu trả lời kèm route, model, trích dẫn | Plan bước 3, chat trong notebook |
+| **Verify** | Kiểm tra hợp lệ ở client và server, danh sách "không xếp được", cảnh báo trùng giờ, trích dẫn mở được, cảnh báo nguồn lệch môn, hỏi lại khi tệp tải lên có vẻ sai môn, route từ chối | Mục 6 |
+| **Improve** | 👍/👎 lưu kèm route và model; gợi ý bị 👎 bị ẩn và dùng để gợi ý tốt hơn; buổi bị lỡ được đưa vào bản nháp mới | Mục 7 |
 
 ---
 
-## 3. Decomposition: what the system is made of
+## 3. Hệ thống gồm những gì
 
 ```
-Home ──────── "what next?"     Up next (ranking rules) · Today · Study rhythm · Progress · Suggested for you
-Notebook ──── "help me learn"  Sources (retrieval scope) | Chat (Answer / Tutor) | Studio (quiz, flashcards, notes, resources)
-Plan ──────── "fit it in"      Sources → AI draft → You approve → Calendar  ·  deadlines  ·  week calendar
-Profile ───── "who am I"       Profile (learner model) · Study plan (available time) · Appearance · Data & privacy
+Home ──────── "làm gì tiếp?"   Up next (quy tắc xếp hạng) · Notebooks · Today · Study rhythm
+                                (ẩn sẵn, bật lại được: Suggested for you · This week · Progress)
+Notebook ──── "giúp tôi học"   Sources (phạm vi truy xuất) | Chat (Answer / Tutor) | Studio (quiz, flashcards, notes, resources)
+  General ─── chatbot thường   không tài liệu, không quiz; chỉ đường sang notebook môn hoặc Plan
+Plan ──────── "xếp vào lịch"   Sources → AI draft → You approve → Calendar (7 ngày tới) · deadline · lịch tuần Thứ Hai–Chủ nhật dạng thanh thời gian
+Profile ───── "tôi là ai"      Profile (mô hình người học) · Study plan (thời gian rảnh) · Appearance · Data & privacy
                   │
                   ▼
-        shared/api.js   ← the ONLY file that talks to the backend (contract + mock)
+        shared/api.js   ← tệp DUY NHẤT nói chuyện với backend (hợp đồng + mock)
 ```
 
-**Why one notebook per course (ADR-04).** An earlier global course filter acted as hidden state ("where did my deadline go?"). Scoping by notebook makes the context visible. It also limits retrieval to that course's files, which reduces wrong-source answers before any model runs.
+**Vì sao mỗi môn một notebook (ADR-04).** Bản trước có bộ lọc môn chung ở sidebar, là một trạng thái ẩn ("deadline của tôi đâu rồi?"). Chia theo notebook thì ngữ cảnh luôn hiện rõ, và truy xuất chỉ chạy trên tệp của môn đó, nên ít trả lời nhầm nguồn ngay cả trước khi model chạy.
 
-**Why a separate Profile page.** Track A's inputs "available time" and "learner modeling" had no home in the interface. Before this change, free time was a free-text box the scheduler could not read reliably. Making these inputs explicit and structured turns an AI guess into a computable constraint.
+**Vì sao General không có tài liệu (ADR-23).** Nếu General cũng dùng tệp và tạo quiz thì có hai chỗ làm cùng một việc và câu trả lời trộn tài liệu nhiều môn. General chỉ trả lời câu hỏi chung; câu hỏi môn học được mời sang notebook môn, câu hỏi kế hoạch được chỉ sang Plan.
+
+**Vì sao có trang Profile riêng.** Hai đầu vào của Track A là "thời gian rảnh" và "mô hình người học" trước đây không có chỗ trong giao diện; thời gian rảnh chỉ là một ô chữ tự do mà bộ xếp lịch không đọc chắc chắn được. Biến chúng thành dữ liệu có cấu trúc thì "AI đoán" trở thành "ràng buộc tính được".
 
 ---
 
-## 4. Decide: algorithms and where AI is (and is not) used
+## 4. Decide: thuật toán, và chỗ nào dùng AI
 
-### 4.1 The scheduler (R2: deterministic, testable)
+### 4.1 Bộ xếp lịch (R2: tất định, test được)
 
-The scheduler lives in `mockDraft()` in `shared/api.js`, and the backend can port it unchanged.
+Bộ xếp lịch nằm ở `mockDraft()` trong `shared/api.js`; backend có thể chép nguyên.
 
 ```
-INPUT  deadlines D, selected sources S, prefs P = {availability[7][blocks], max_per_day, session_len, spaced_review},
-       confidence C[course] ∈ 1..5, horizon H days
-1  TASKS ← for each open deadline d in D: 1 session (2 if C[d.course] ≤ 2)
-           for each source s in S: 1 study session (due = end of horizon)
-2  RANK  ← sort TASKS by (due date ascending, then C[course] ascending)          -- EDF, weakest course breaks ties
-3  for task in RANK:                                                             -- greedy placement
-       for day in 1..H while day < task.due:
-           slot ← first free block on day with room for session_len,
-                  and day total + session_len ≤ max_per_day                     -- breaks of 5 or 10 min between sessions
-           if slot: place(task, day, slot); break
-       if task is a source study and spaced_review: try to place "Recall" at day+1 and day+3
-       if not placed: UNPLACED ← UNPLACED ∪ {task, reason}                       -- never drop silently
-4  place one 30-min review quiz in the last free slot of the horizon
-OUTPUT draft = {items (each with a human-readable reason), unplaced}
+INPUT  deadline D, nguồn đã chọn S, tùy chọn P = {availability[7][blocks], max_per_day, session_len, spaced_review},
+       độ tự tin C[môn] ∈ 1..5; kỳ kế hoạch cố định 7 ngày: day = 0 (hôm nay) … 6 (ADR-26)
+1  TASKS ← mỗi deadline d còn mở trong D: 1 buổi (2 buổi nếu C[d.môn] ≤ 2)
+           mỗi nguồn s trong S: 1 buổi học (hạn = cuối kỳ kế hoạch)
+2  RANK  ← sắp TASKS theo (hạn tăng dần, rồi C[môn] tăng dần)                    -- EDF, hòa thì môn yếu trước
+3  với mỗi task trong RANK:                                                      -- đặt tham lam
+       với day trong 0..6 khi day < task.hạn:
+           slot ← khung rảnh đầu tiên trong ngày còn đủ session_len,
+                  và tổng phút trong ngày + session_len ≤ max_per_day             -- nghỉ 5 hoặc 10 phút giữa các buổi
+                  (hôm nay: chỉ khung bắt đầu sau giờ hiện tại)
+           nếu có slot: đặt(task, day, slot); dừng
+       nếu task là buổi học từ nguồn và bật spaced_review: thử đặt "Recall" ở day+1 và day+3 (nếu còn trong 0..6)
+       nếu không đặt được: UNPLACED ← UNPLACED ∪ {task, lý do}                    -- không bao giờ bỏ qua im lặng
+4  đặt một buổi quiz ôn tập 30 phút vào khung rảnh cuối cùng của kỳ kế hoạch
+OUTPUT bản nháp = {items (mỗi mục có lý do đọc được), unplaced}
 ```
 
-**Why this design.**
-- **EDF (earliest deadline first)** is the classic rule for keeping lateness low on a single resource, and here the student's time is that resource. It is easy to explain: "this is first because it is due first."
-- **The confidence tie-break** is the simplest learner model that changes behaviour visibly: weak courses get earlier and extra sessions.
-- **Greedy placement** runs in about O(tasks × days × blocks), so it is instant at our scale. The result is the same for the same input, which makes it testable (R8). A full constraint solver would add complexity without a visible benefit for the user.
-- **An explicit `unplaced` list** is our verification step: when time is insufficient, the system says so and links to the setting that fixes it.
-- **Each item's `reason`** shows the rule that placed it (for example, "Due 2026-10-25 · you rated Discrete Math 2/5, so it gets an extra session"). The user can check the plan instead of trusting it blindly.
+**Vì sao thiết kế như vậy.**
+- **EDF (hạn sớm nhất trước)** là quy tắc kinh điển để giảm trễ hạn khi chỉ có một tài nguyên – ở đây là thời gian của sinh viên. Dễ giải thích: "việc này đứng đầu vì hạn sớm nhất."
+- **Hòa thì xét độ tự tin** là mô hình người học đơn giản nhất mà vẫn thấy rõ tác dụng: môn yếu được xếp sớm hơn và thêm buổi.
+- **Đặt tham lam** chạy khoảng O(số việc × số ngày × số khung), tức thì ở quy mô này. Cùng đầu vào cho cùng kết quả nên test được (R8). Một bộ giải ràng buộc đầy đủ sẽ phức tạp hơn mà người dùng không thấy khác biệt.
+- **Danh sách `unplaced`** là bước kiểm chứng: không đủ thời gian thì hệ thống nói rõ và dẫn tới cài đặt cần sửa.
+- **`reason` của từng mục** ghi đúng quy tắc đã đặt nó (vd "Due 2026-10-25 · you rated Discrete Math 2/5, so it gets an extra session"). Người dùng kiểm tra được kế hoạch thay vì tin mù quáng.
 
-### 4.2 Other deterministic rules
+### 4.2 Các quy tắc tất định khác
 
-| Capability | Rule |
+| Năng lực | Quy tắc |
 |---|---|
-| **Up next** (ranking) | Pending draft → missed study sessions → overdue deadlines → deadlines within *N* days (N set in Profile), soonest first |
-| **Clash check** | A draft item at the same date and time as an existing event shows a warning (does not block); past dates or empty titles block approval |
-| **Reschedule** | Each missed session moves to the next free slot in the student's availability and is marked "Moved from X to Y" |
-| **Validation** | Preferences are range-checked on the client *and* the server (session ∈ {25,45,60,90}, daily limit 30–480 min, confidence 1–5, …) |
+| **Up next** (xếp hạng) | Bản nháp chờ duyệt → buổi học bị lỡ → deadline quá hạn → deadline trong *N* ngày tới (N chỉnh ở Profile), hạn gần trước |
+| **Kiểm tra trùng giờ** | Mục nháp trùng ngày giờ với mục lịch đã có thì cảnh báo (không chặn); ngày quá khứ, ngày sau hôm nay+6 hoặc thiếu tiêu đề thì chặn duyệt |
+| **Kỳ kế hoạch** | Luôn 7 ngày: hôm nay tới hôm nay+6. Chặn ở bộ xếp lịch, khi mở bản nháp, khi sửa ngày và khi duyệt (ADR-26) |
+| **Xếp lại buổi lỡ** | Mỗi buổi lỡ dời sang khung rảnh gần nhất, ghi "Moved from X to Y" |
+| **Kiểm tra hợp lệ** | Tùy chọn được kiểm tra khoảng giá trị ở client *và* server (buổi ∈ {25,45,60,90}, giới hạn ngày 30–480 phút, độ tự tin 1–5, …) |
+| **Vẽ lịch tuần** | Tuần từ Thứ Hai tới Chủ nhật, khung cố định 00:00–24:00, cuộn tới 07:00 hoặc mục sớm nhất. Mỗi mục là một thanh: vị trí theo giờ bắt đầu, chiều cao theo số phút; mục chồng giờ chia làn, tối đa 2 làn mỗi ngày, phần dư gom thành "+N more" (ADR-22, ADR-27) |
+| **Xóa mục lịch** | Chỉ buổi học (`study`) và hoạt động (`activity`); deadline không xóa được. Luôn hỏi lại trước khi xóa (ADR-28) |
 
-### 4.3 Where the LLM is used, and why only there (R4)
+### 4.3 Chỗ dùng LLM, và vì sao chỉ ở đó (R4)
 
-| Job | Who does it | Why |
+| Việc | Ai làm | Vì sao |
 |---|---|---|
-| Answer questions from the student's sources | LLM + retrieval (RAG) with citations | Language understanding and synthesis are the problem itself |
-| Tutor mode (Socratic questions) | LLM | Generating guiding questions needs language |
-| Plan summary text, recommendation "why" text | LLM (optional) | Wording only; the *decision* is already made by rules |
-| Which slot a session goes in, what is urgent | **Rules** | Must be correct, repeatable and explainable |
-| Routing a request (retrieval / planner / deadline / quiz / clarify / refuse) | Router (rules plus a classifier) | Shown as a label on every answer so routing is observable |
+| Trả lời câu hỏi từ tài liệu của sinh viên | LLM + truy xuất (RAG) có trích dẫn | Hiểu và tổng hợp ngôn ngữ chính là bài toán |
+| Chế độ Tutor (hỏi gợi mở) | LLM | Đặt câu hỏi dẫn dắt cần ngôn ngữ |
+| Câu trả lời chung ở General | LLM, không truy xuất | Câu hỏi ngoài môn học, không có tài liệu để dựa vào |
+| Câu tóm tắt kế hoạch, câu "Why" của gợi ý | LLM (tùy chọn) | Chỉ là cách diễn đạt; *quyết định* đã do quy tắc đưa ra |
+| Buổi học vào khung nào, việc nào gấp | **Quy tắc** | Phải đúng, lặp lại được, giải thích được |
+| Định tuyến (retrieval / planner / deadline / quiz / clarify / refuse / chat / redirect) | Router (quy tắc + bộ phân loại) | Hiện thành nhãn trên mỗi câu trả lời để quan sát được |
+| Đoán môn của tệp tải lên | Bộ phân loại theo tên + nội dung | Chỉ để hỏi lại người dùng, không tự hành động (ADR-24) |
 
-This follows the brief's principle: *"AI is one computational component, not the architecture."*
+Đúng với nguyên tắc của đề bài: *"AI is one computational component, not the architecture."*
 
 ---
 
-## 5. Workflows
+## 5. Các luồng
 
-### 5.1 Ask a question
-1. The student asks from Home ("Any notebook") or inside a course notebook.
-2. The router picks a route.
-3. Retrieval runs only over the sources ticked in that notebook.
-4. The answer shows the route label, the model used, clickable citations, and a warning if the sources do not match the question.
-5. The student can save the answer to notes, rate it (thumbs up/down), or move a General chat to the suggested course notebook.
+### 5.1 Hỏi một câu
+1. Sinh viên hỏi ở Home ("Ask in": *Any notebook* = General, hoặc chọn một môn) hoặc ngay trong notebook môn.
+2. Router chọn route.
+3. **Trong notebook môn:** truy xuất chỉ chạy trên các nguồn đang tick của notebook đó. Câu trả lời hiện nhãn route, model đã dùng, trích dẫn bấm được, và cảnh báo nếu nguồn không khớp câu hỏi.
+4. **Trong General:** không dùng tài liệu. Câu hỏi môn học → banner mời chuyển chat sang notebook môn đó; câu hỏi kế hoạch/deadline → nút *Open Plan*; còn lại trả lời như trợ lý thường.
+5. Sinh viên có thể lưu câu trả lời vào ghi chú, đánh giá 👍/👎.
 
-### 5.2 Plan the week (human in the loop, ADR-03)
+### 5.2 Lập kế hoạch tuần (con người duyệt, ADR-03)
 ```mermaid
 flowchart LR
-    P["Profile<br/>free time · limits · confidence"] --> S
-    S["① Sources<br/>pick files"] --> A["② Draft<br/>scheduler + reasons"]
-    A --> R["③ You approve<br/>untick · edit · see 'did not fit'"]
-    R -->|Approve| C["④ Calendar<br/>create / move events"]
+    P["Profile<br/>thời gian rảnh · giới hạn · độ tự tin"] --> S
+    S["① Sources<br/>chọn tệp"] --> A["② Draft<br/>bộ xếp lịch + lý do"]
+    A --> R["③ You approve<br/>thanh viền đứt trên lịch · bỏ tick · sửa · xem 'không xếp được'"]
+    R -->|Approve| C["④ Calendar<br/>tạo / dời mục lịch, thanh thành nét liền"]
     R -->|Regenerate| A
     R -->|Discard| S
 ```
-The calendar changes **only** on Approve. Apps that silently reshuffle a calendar are a common complaint about auto-schedulers, so we made "draft first" the core interaction.
+Lịch **chỉ** đổi khi bấm Approve. Các app tự xếp lịch hay bị chê vì âm thầm xáo trộn lịch, nên "nháp trước" là thao tác cốt lõi. Ở bước ③ bản nháp hiện thẳng trên lịch tuần thành thanh viền đứt cạnh lịch thật, nên sinh viên thấy ngay ngày nào dày, buổi nào sát nhau, thay vì đọc một danh sách ngày giờ (ADR-22).
 
-### 5.3 Fall behind, then recover (the "adaptive" part)
-1. A study session's date passes and it is not marked done.
-2. Up next shows "1 missed study session".
-3. **Reschedule** creates a *draft* that moves the session to the next free slot.
-4. The student approves, and the old event is updated rather than duplicated.
+Bản nháp luôn cho 7 ngày tới, từ hôm nay tới hôm nay+6 (ADR-26). Lịch tuần chạy từ Thứ Hai tới Chủ nhật, nên trừ khi hôm nay là Thứ Hai, bản nháp vắt sang tuần sau; bước ③ ghi "Draft continues next week – use › to see the rest." (ADR-27).
 
-### 5.4 Set up once, plan better
-1. In Profile → Study plan, the student marks free time on a 7-day × 3-block grid. The page immediately shows "24 h free per week · the planner will use at most 14 h because of your daily limit".
-2. In Profile → Profile, the student rates confidence per course.
-3. Plan step 1 summarises these inputs ("Free on Mon–Sun · 45-min sessions, up to 2 h a day · Extra time for Discrete Math") with a link back to edit them.
+Sau khi duyệt, sinh viên vẫn tự gỡ được một buổi học hay hoạt động: bấm thanh trên lịch (hoặc nút thùng rác ở danh sách dưới lịch) → **Delete** → xác nhận. Deadline không gỡ được (ADR-28). Nút **Expand** mở lịch to hơn trong hộp thoại; **Close** hoặc Esc thu lại (ADR-29).
 
----
+### 5.3 Bị chậm rồi bắt kịp (phần "thích ứng")
+1. Một buổi học qua ngày mà chưa đánh dấu xong.
+2. Up next hiện "1 missed study session".
+3. **Reschedule** tạo một *bản nháp* dời buổi đó sang khung rảnh gần nhất.
+4. Sinh viên duyệt; mục lịch cũ được cập nhật, không bị nhân đôi.
 
-## 6. Reliability, privacy and responsible design (R7)
+### 5.4 Cài đặt một lần, kế hoạch tốt hơn
+1. Ở Profile → Study plan, sinh viên đánh dấu thời gian rảnh trên lưới 7 ngày × 3 khung. Trang hiện ngay "24 h free per week · the planner will use at most 14 h because of your daily limit".
+2. Ở Profile → Profile, sinh viên tự đánh giá độ tự tin từng môn.
+3. Plan bước 1 tóm tắt các đầu vào này ("Free on Mon–Sun · 45-min sessions, up to 2 h a day · Extra time for Discrete Math") kèm link để sửa, và ghi rõ kỳ kế hoạch: "Plans the next 7 days: today to <ngày>".
 
-- **Validation on both sides.** The frontend never trusts itself: preferences, attachments (max 5 files × 10 MB, allowed types) and draft items are checked, and the backend must check them again.
-- **No silent failure.** API errors show as messages, requests time out after 30 s, unplaced tasks are listed, and a missing excerpt says so instead of inventing one.
-- **Grounding.** Answers cite their sources. If no relevant passage is found, the backend must return no citations and say so. A course mismatch triggers a warning.
-- **Misuse.** Prompt-injection or credential-seeking messages route to `refuse`. Recommendations are https links from vetted domains only, open only on click, and always show their domain.
-- **Data rights.** Data & privacy lists what is stored, offers a one-click JSON export, and lets the student clear device settings. Appearance stays on the device and is never uploaded.
-- **Accessibility.**
-  - Text size scales every font size up to about 1.3×.
-  - A "Readable" font option uses Atkinson Hyperlegible, designed for low-vision readers.
-  - Light, dark and system themes are available.
-  - Reduce motion follows the OS setting and can also be forced on.
-  - All text meets 4.5:1 contrast.
+### 5.5 Tải tệp vào notebook
+1. Sinh viên bấm *Add file* trong notebook môn.
+2. Backend lưu tệp và, nếu thấy tệp thuộc một môn khác đang có, trả `suggested_course`.
+3. Giao diện hỏi: **Move to <môn>** / **Keep here** / **Cancel upload**. Không có gì bị chuyển hay xóa khi người dùng chưa bấm (ADR-24).
 
 ---
 
-## 7. Evaluation hooks (R8)
+## 6. Độ tin cậy, quyền riêng tư, thiết kế có trách nhiệm (R7)
 
-The design produces data that can be measured:
+- **Kiểm tra hai phía.** Frontend không tin chính nó: tùy chọn, tệp đính kèm (tối đa 5 tệp × 10 MB, đúng loại) và mục nháp đều được kiểm tra, backend phải kiểm tra lại.
+- **Không lỗi im lặng.** Lỗi API hiện thành thông báo, request quá 30 giây thì hủy, việc không xếp được được liệt kê, không có đoạn trích thì nói rõ thay vì bịa.
+- **Có căn cứ.** Câu trả lời trong notebook môn có trích dẫn. Không tìm thấy đoạn liên quan thì backend trả không trích dẫn và nói rõ. Câu hỏi lệch môn thì cảnh báo; tệp tải lên lệch môn thì hỏi lại. General không trích dẫn vì không dùng tài liệu.
+- **Chống lạm dụng.** Tin nhắn chèn lệnh (prompt injection) hoặc đòi thông tin đăng nhập đi vào route `refuse`. Gợi ý chỉ là link https từ tên miền đã kiểm duyệt, chỉ mở khi bấm, luôn hiện tên miền.
+- **Quyền dữ liệu.** Data & privacy liệt kê dữ liệu được lưu, cho tải JSON một lần bấm, và xóa cài đặt trên thiết bị. Cài đặt giao diện chỉ nằm trên thiết bị, không gửi lên server. Buổi học và hoạt động trên lịch xóa được từng mục, có hỏi lại trước (ADR-28).
+- **Trợ năng.**
+  - Cỡ chữ phóng to mọi chữ, tới khoảng 1,3 lần.
+  - Phông "Readable" dùng Atkinson Hyperlegible, thiết kế cho người thị lực kém.
+  - Có chủ đề sáng, tối, theo hệ thống.
+  - Giảm chuyển động theo cài đặt hệ điều hành, hoặc bật cứng trong app.
+  - Mọi chữ đạt tương phản 4,5:1.
 
-| Metric | Source |
+---
+
+## 7. Điểm đo lường (R8)
+
+Thiết kế tạo ra dữ liệu đo được:
+
+| Chỉ số | Lấy từ |
 |---|---|
-| Helpfulness rate by route and model | Thumbs up/down log (`POST /api/feedback`) |
-| Recommendation acceptance | Recommendation feedback; dislikes hide the item |
-| Plan feasibility: % of deadlines with at least one session before the due date; number of unplaced tasks | Scheduler output (deterministic, so it can be regression-tested) |
-| Plan acceptance: items kept vs unticked or edited before approval | Approve payload vs draft |
-| Recovery: missed sessions rescheduled and then completed | Event history |
+| Tỉ lệ hữu ích theo route và model | Log 👍/👎 (`POST /api/feedback`) |
+| Tỉ lệ chấp nhận gợi ý | Phản hồi gợi ý; 👎 thì ẩn |
+| Độ khả thi của kế hoạch: % deadline có ít nhất một buổi trước hạn; số việc không xếp được | Đầu ra bộ xếp lịch (tất định, test hồi quy được) |
+| Mức chấp nhận kế hoạch: mục giữ lại so với mục bị bỏ tick hoặc sửa trước khi duyệt | Dữ liệu gửi khi Approve so với bản nháp |
+| Bắt kịp: buổi lỡ được xếp lại rồi hoàn thành | Lịch sử mục lịch |
+| Độ chính xác đoán môn của tệp: số lần người dùng chọn Move so với Keep | Log lựa chọn trong hộp thoại tệp sai môn (cần backend lưu) |
 
-The scheduler gives the same result for the same input, so a fixed set of input scenarios (normal week, overloaded week, no free time, weak course) with expected outputs can serve as the planner's benchmark.
-
----
-
-## 8. Visual and interaction design: why it looks the way it does
-
-- **From "generic AI dashboard" to a calm study tool (ADR-12).** We audited the first design with three open-source design skill sets (Emil Kowalski's skills, Impeccable, Taste-skill). Their automated checker found the typical signs of generated UIs: violet gradients, gradient text, emoji as icons, glowing cards. We replaced them with a paper-and-ink look.
-- **One accent colour (teal), used only on study data**: the study-rhythm grid, progress, approved sessions and free-time slots. Red is reserved for overdue items.
-- **Each course has its own pale identity colour**, like coloured notebook covers, so a course is recognisable everywhere.
-- **The greeting answers the screen's question**, for example "Good evening, Nguyễn. Thursday, October 22, 1 missed study session." It is not a decorative welcome.
-- **Motion is feedback only** (button presses, menus, new messages), always under 300 ms. Opening Home has no animation, because it is opened many times a day.
-- **Settings tell you what they do.** Every Profile setting says what it affects ("Scheduling → …", "Learner model → …") and previews the result, so the link between interface and algorithm is visible.
+Bộ xếp lịch cho cùng kết quả với cùng đầu vào, nên một bộ kịch bản cố định (tuần bình thường, tuần quá tải, không có giờ rảnh, môn yếu) kèm kết quả mong đợi có thể làm bộ benchmark cho planner.
 
 ---
 
-## 9. Research: what we compared against, and gaps we found
+## 8. Thiết kế giao diện: vì sao trông như vậy
 
-### 9.1 Reference tools (patterns adopted or rejected)
+- **Từ "dashboard AI chung chung" sang công cụ học yên tĩnh (ADR-12).** Nhóm rà bản đầu bằng ba bộ skill thiết kế mã nguồn mở (skills của Emil Kowalski, Impeccable, Taste-skill). Bộ đo tự động tìm ra các dấu hiệu quen thuộc của giao diện do AI sinh: gradient tím, chữ gradient, emoji làm icon, thẻ phát sáng. Nhóm thay bằng phong cách giấy và mực.
+- **Một màu nhấn (teal), chỉ dùng cho dữ liệu học:** ma trận Study rhythm, tiến độ, khung giờ rảnh. Màu đỏ chỉ dành cho việc quá hạn.
+- **Mỗi môn có một màu nhạt riêng**, như bìa vở màu, để nhận ra môn ở mọi chỗ. Trên lịch Plan, thanh của mỗi mục mang màu môn, nên nhìn tuần là thấy thời gian chia cho môn nào (ADR-22).
+- **Lời chào trả lời câu hỏi của màn hình**, vd "Good evening, Nguyễn. Thursday, October 22, 1 missed study session." – không phải lời chào trang trí.
+- **Home lúc đầu chỉ có 4 panel** (Up next, Notebooks, Today, Study rhythm); phần còn lại bật bằng *＋ Panel* (ADR-25).
+- **Chuyển động chỉ để phản hồi** (bấm nút, menu, tin nhắn mới), luôn dưới 300 ms. Mở Home không có hiệu ứng vì trang này được mở nhiều lần mỗi ngày.
+- **Cài đặt nói rõ nó ảnh hưởng gì.** Mỗi cài đặt ở Profile ghi nó tác động tới đâu ("Scheduling → …", "Learner model → …") và xem trước kết quả, để thấy rõ liên hệ giữa giao diện và thuật toán.
 
-| Tool | What we learned | Our response |
+---
+
+## 9. Nghiên cứu: so sánh với sản phẩm khác, và các lỗ hổng
+
+### 9.1 Công cụ tham khảo (mẫu đã dùng hoặc bỏ)
+
+| Công cụ | Học được gì | Nhóm làm gì |
 |---|---|---|
-| NotebookLM, ChatGPT Projects | Per-project context and sources | One notebook per course; ticked sources = retrieval scope |
-| ChatGPT Study mode, Gemini Guided Learning | Socratic tutoring helps, but forcing it annoys | Tutor is a toggle; the default is set in Profile |
-| Motion, Reclaim | Auto-scheduling around deadlines; criticised for reshuffling calendars | Draft → approve |
-| MyStudyLife | Academic years, rotation timetables, reminders | Reminder window setting; a class timetable is a gap (below) |
-| Notion | Three page fonts (Default / Serif / Mono), "small text", full width | Default / Readable / Serif and 4 text sizes. We left out Mono; for us it would be decoration, not function |
-| Anki (FSRS) | Reviews scheduled around a target retention | Spaced "Recall" sessions now; real flashcard scheduling is a gap |
+| NotebookLM, ChatGPT Projects | Ngữ cảnh và nguồn theo dự án | Mỗi môn một notebook; nguồn đang tick = phạm vi truy xuất |
+| ChatGPT Study mode, Gemini Guided Learning | Hỏi gợi mở có ích, nhưng ép buộc thì gây khó chịu | Tutor là nút bật/tắt; mặc định chỉnh ở Profile |
+| Google Calendar | Xem tuần bằng thanh theo giờ, thấy ngay ngày nào dày | Lịch Plan dạng thanh; bản nháp là thanh viền đứt |
+| Motion, Reclaim | Tự xếp lịch quanh deadline; bị chê vì tự xáo trộn lịch | Nháp → duyệt |
+| MyStudyLife | Năm học, thời khóa biểu xoay vòng, nhắc nhở | Cài đặt khoảng nhắc; thời khóa biểu lớp học là lỗ hổng (bên dưới) |
+| Notion | Ba phông trang (Default / Serif / Mono), "small text", toàn chiều rộng | Default / Readable / Serif và 4 cỡ chữ. Bỏ Mono vì với app này nó chỉ để trang trí |
+| Anki (FSRS) | Ôn tập xếp theo tỉ lệ nhớ mục tiêu | Hiện có buổi "Recall" ngắt quãng; xếp lịch flashcard thật là lỗ hổng |
 
-### 9.2 Learning-science grounding
-- Dunlosky et al. (2013) rated **practice testing** and **distributed practice** as the only two "high-utility" techniques. Highlighting and rereading were rated low. This is why the planner adds Recall sessions and a weekly self-quiz instead of "re-read" sessions.
-- Buehler, Griffin & Ross (1994) found students finished their theses in about 55 days against a predicted 34. Only about 30% finished by their own estimate. Time estimates from students therefore need correction (gap 3).
+### 9.2 Cơ sở khoa học học tập
+- Dunlosky và cộng sự (2013) đánh giá **practice testing** (tự kiểm tra) và **distributed practice** (học ngắt quãng) là hai kỹ thuật duy nhất "high-utility". Tô đậm và đọc lại bị đánh giá thấp. Vì vậy bộ xếp lịch thêm buổi Recall và quiz tự kiểm tra hằng tuần thay vì buổi "đọc lại".
+- Buehler, Griffin & Ross (1994): sinh viên làm xong luận văn trung bình sau khoảng 55 ngày so với dự đoán 34 ngày; chỉ khoảng 30% xong đúng ước tính của mình. Ước lượng thời gian của sinh viên cần được hiệu chỉnh (lỗ hổng 3).
 
-### 9.3 Gaps: core concepts we cover only partly
+### 9.3 Lỗ hổng: các ý cốt lõi mới làm được một phần
 
-Ranked by value for Track A and the rubric:
+Xếp theo giá trị cho Track A và rubric:
 
-| # | Missing piece | Core idea | Why it matters | Suggested approach |
+| # | Còn thiếu | Ý cốt lõi | Vì sao quan trọng | Cách làm đề xuất |
 |---|---|---|---|---|
-| 1 | **Learner model from evidence**, not only self-rating | Learner modeling | Self-ratings drift; quiz results are real evidence | Store quiz results per course/topic and update a mastery estimate after each answer (simple moving average first; Bayesian Knowledge Tracing if time allows). Feed it into the tie-break instead of, or blended with, confidence |
-| 2 | **Flashcard spaced repetition** (Again / Good / Easy) | Scheduling + learner modeling | Distributed practice is high-utility; flashcards currently have no memory | Deterministic SM-2: interval grows with each "Good". A perfect R2 example with unit tests |
-| 3 | **Effort estimates and planning-fallacy correction** | Scheduling | Every deadline gets 1–2 sessions regardless of size | Ask "how many hours?" per deadline; track actual vs estimated; multiply future estimates by the student's personal ratio |
-| 4 | **Deadline weight / importance** (e.g. % of grade) | Ranking | A 5% quiz and a 40% project with the same due date are tied today | Keep EDF as the primary key; use weight as the secondary key before confidence. A pure weighted sum can push an urgent task below a distant important one |
-| 5 | **Progress check-in after each session** (done / partly / skipped) | Adaptive loop | "Adaptive" currently means only rescheduling missed sessions | A one-tap check-in; "partly" creates a follow-up task in the next draft |
-| 6 | **Fixed busy time** (class timetable, work) | Scheduling constraints | The free-time grid is coarse; classes recur | Recurring busy events subtracted from free blocks (MyStudyLife-style rotation optional) |
-| 7 | **Deadline import** (LMS / iCal) | Retrieval of structured data | Typing deadlines by hand is error-prone; the LMS is a stakeholder in our original notes | Import an `.ics` feed into `deadline` events, with provenance shown |
-| 8 | **Planner benchmark suite** | Evaluation (R8) | The rubric weights testing at 10% | 10–15 fixed scenarios with expected drafts; run on every change |
+| 1 | **Mô hình người học từ bằng chứng**, không chỉ tự đánh giá | Learner modeling | Tự đánh giá dễ lệch; kết quả quiz là bằng chứng thật | Lưu kết quả quiz theo môn/chủ đề, cập nhật mức thành thạo sau mỗi câu (trung bình trượt trước; Bayesian Knowledge Tracing nếu kịp). Dùng thay, hoặc trộn với, độ tự tin khi xét hòa |
+| 2 | **Flashcard lặp lại ngắt quãng** (Again / Good / Easy) | Scheduling + learner modeling | Học ngắt quãng là kỹ thuật high-utility; flashcard hiện không có "trí nhớ" | SM-2 tất định: khoảng cách tăng sau mỗi "Good". Ví dụ R2 rất tốt, có unit test |
+| 3 | **Ước lượng công sức và hiệu chỉnh "planning fallacy"** | Scheduling | Deadline nào cũng được 1–2 buổi bất kể lớn nhỏ | Hỏi "mất bao nhiêu giờ?" cho mỗi deadline; ghi thời gian thật so với ước tính; nhân ước tính sau với tỉ lệ riêng của sinh viên |
+| 4 | **Trọng số deadline** (vd % điểm) | Ranking | Quiz 5% và đồ án 40% cùng hạn hiện bị xếp ngang nhau | Giữ EDF làm khóa chính; trọng số làm khóa phụ trước độ tự tin. Tổng có trọng số thuần có thể đẩy việc gấp xuống dưới việc quan trọng nhưng còn xa |
+| 5 | **Điểm danh sau mỗi buổi** (xong / một phần / bỏ) | Vòng thích ứng | "Thích ứng" hiện chỉ là xếp lại buổi lỡ | Một chạm để điểm danh; "một phần" tạo việc tiếp theo trong bản nháp sau |
+| 6 | **Giờ bận cố định** (thời khóa biểu, đi làm) | Ràng buộc xếp lịch | Lưới thời gian rảnh còn thô; giờ học trên lớp lặp lại | Mục bận lặp lại, trừ khỏi khung rảnh (xoay vòng kiểu MyStudyLife là tùy chọn) |
+| 7 | **Nhập deadline** (LMS / iCal) | Truy xuất dữ liệu có cấu trúc | Gõ tay deadline dễ sai; LMS có trong ghi chú ban đầu của nhóm | Nhập tệp `.ics` thành mục `deadline`, hiện nguồn gốc |
+| 8 | **Bộ benchmark cho planner** | Đánh giá (R8) | Rubric dành 10% cho kiểm thử | 10–15 kịch bản cố định kèm bản nháp mong đợi; chạy sau mỗi thay đổi |
 
-Items 1–4 add the most "computational thinking" evidence for the least code, because each is a small, explainable algorithm with clear inputs and outputs.
+Mục 1–4 cho nhiều bằng chứng "tư duy máy tính" nhất với ít code nhất, vì mỗi mục là một thuật toán nhỏ, giải thích được, đầu vào đầu ra rõ ràng.
 
-### 9.4 Gamification (Giai đoạn 1)
-*Phần này viết bằng tiếng Việt theo yêu cầu của nhóm.*
+### 9.4 Gamification (giai đoạn 1)
 
 Đây là **phần mở rộng của nhóm**, đề bài không yêu cầu. Ý chính:
-- Xong một buổi học hoặc deadline → làm **quiz ôn tập ngắn** về môn đó → đạt ≥ 70% thì nhận hộp → mở hộp ra vật phẩm cho avatar.
-  Quiz là *practice testing* (§9.2) và là bằng chứng tiến độ thật, một phần lấp lỗ hổng §9.3 mục 5.
-- **Mọi quy tắc chạy ở server** (R7): đáp án không gửi về trình duyệt, server chấm, tính điểm, giữ hạn mức. — [ADR-15](DECISIONS.md)
+- Xong một buổi học hoặc deadline → làm **quiz ôn tập ngắn** về môn đó → đạt ≥ 70% thì được cộng điểm → đủ điểm thành hộp → mở hộp ra vật phẩm cho avatar.
+  Quiz là *practice testing* (§9.2) và là bằng chứng tiến độ thật, lấp một phần lỗ hổng §9.3 mục 5.
+- **Mọi quy tắc chạy ở server** (R7): đáp án không gửi về trình duyệt; server chấm, tính điểm, giữ hạn mức. — [ADR-15](DECISIONS.md)
 - **Điểm theo công thức tất định** (R2) từ thời lượng, độ gần hạn và lượng tài liệu, kèm lời giải thích `points_why`. — [ADR-16](DECISIONS.md)
-- **Điểm dồn thành hộp: 15 điểm (≈ 3 việc) = 1 hộp, tối đa 1 hộp/ngày; 2 lượt quiz mỗi việc; activity không được thưởng** (R7, chống lạm dụng). — [ADR-17](DECISIONS.md)
+- **15 điểm (≈ 3 việc) = 1 hộp, tối đa 1 hộp/ngày; 2 lượt quiz mỗi việc; activity không được thưởng** (R7, chống lạm dụng). — [ADR-17](DECISIONS.md)
 - **Hộp có độ hiếm, không ra đồ trùng; chưa có cửa hàng.** — [ADR-18](DECISIONS.md)
 
-### 9.5 Avatar và Community (Giai đoạn 2–3)
-*Phần này viết bằng tiếng Việt theo yêu cầu của nhóm.*
+### 9.5 Avatar và Community (giai đoạn 2–3)
 - **Avatar mèo** vẽ bằng SVG theo bản phác thảo nhân vật; người dùng mặc đồ lấy từ hộp. Server chỉ lưu id đồ đang mặc và kiểm tra sở hữu (R7). — [ADR-19](DECISIONS.md)
-- **Community**: chia sẻ **bản sao** tệp + ghi chú của một notebook (có tác giả, ngày, thẻ môn, loại – provenance theo R3),
+- **Community**: chia sẻ **bản sao** tệp + ghi chú của một notebook (có tác giả, ngày, thẻ môn, loại – nguồn gốc theo R3),
   không bao giờ kèm lịch/kế hoạch/chat. Người khác lưu về nhóm *Community notebooks* và hỏi đáp / làm quiz trên đó mà không phải tải lại tài liệu. — [ADR-20](DECISIONS.md)
-- **Top rated** dùng trung bình Bayes – một công thức xếp hạng tất định, test được (R2, ý "ranking" của Track A). — [ADR-21](DECISIONS.md)
+- **Top rated** dùng trung bình Bayes – công thức xếp hạng tất định, test được (R2, ý "ranking" của Track A). — [ADR-21](DECISIONS.md)
 
 ---
 
-## 10. Limitations
-- All data in the frontend comes from a mock backend (`shared/api.js`). The planner logic is real; the chat answers are canned.
-- The free-time grid has three fixed 3-hour blocks per day, which is coarse by design for the first version.
-- Confidence is self-reported (gap 1).
-- No notifications outside the app yet.
+## 10. Giới hạn
+- Mọi dữ liệu ở frontend đến từ backend giả (`shared/api.js`). Logic xếp lịch là thật; câu trả lời chat là câu viết sẵn; đoán môn của tệp chỉ dựa vào từ khóa.
+- Lưới thời gian rảnh có ba khung 3 giờ cố định mỗi ngày – cố ý làm thô cho bản đầu.
+- Độ tự tin là tự đánh giá (lỗ hổng 1).
+- Chưa có thông báo ngoài app.
+- Lịch Plan chỉ có chế độ xem tuần; trên màn hẹp chữ trên thanh bị cắt (bấm thanh để xem chi tiết, hoặc dùng *Expand*).
+- Kế hoạch chỉ 7 ngày; deadline xa hơn chỉ có buổi học khi lập kế hoạch lại tuần sau.
+- Mock lưu lịch ở localStorage (`mock.events`), cùng với tùy chọn học và layout Home; các dữ liệu khác của mock (chat, ghi chú, phần thưởng…) vẫn mất khi tải lại trang.
 
-## Sources
-- Dunlosky, J. et al. (2013). *Improving Students' Learning With Effective Learning Techniques.* Psychological Science in the Public Interest. DOI 10.1177/1529100612453266. Summary: [APS press release](https://www.psychologicalscience.org/news/releases/which-study-strategies-make-the-grade.html)
-- Buehler, R., Griffin, D., Ross, M. (1994). *Exploring the "planning fallacy".* [PDF](https://bear.warrington.ufl.edu/brenner/mar7588/Papers/buehler-et-al-1994.pdf) · [overview](https://en.wikipedia.org/wiki/Planning_fallacy)
+## Nguồn
+- Dunlosky, J. et al. (2013). *Improving Students' Learning With Effective Learning Techniques.* Psychological Science in the Public Interest. DOI 10.1177/1529100612453266. Tóm tắt: [APS press release](https://www.psychologicalscience.org/news/releases/which-study-strategies-make-the-grade.html)
+- Buehler, R., Griffin, D., Ross, M. (1994). *Exploring the "planning fallacy".* [PDF](https://bear.warrington.ufl.edu/brenner/mar7588/Papers/buehler-et-al-1994.pdf) · [tổng quan](https://en.wikipedia.org/wiki/Planning_fallacy)
 - Bayesian Knowledge Tracing: [pyBKT paper](https://arxiv.org/pdf/2105.00385)
-- FSRS / desired retention: [fsrs4anki wiki](https://github.com/open-spaced-repetition/fsrs4anki/wiki/The-optimal-retention)
-- Deadline-first vs weighted priority: [Taskwarrior urgency](https://taskwarrior.org/docs/urgency/)
+- FSRS / tỉ lệ nhớ mục tiêu: [fsrs4anki wiki](https://github.com/open-spaced-repetition/fsrs4anki/wiki/The-optimal-retention)
+- Hạn sớm trước so với ưu tiên có trọng số: [Taskwarrior urgency](https://taskwarrior.org/docs/urgency/)
 - Atkinson Hyperlegible: [Wikipedia](https://en.wikipedia.org/wiki/Atkinson_Hyperlegible)
-- Notion page font styles: [Notion help](https://www.notion.com/he/help/customize-and-style-your-content)
-- MyStudyLife rotation schedules: [help centre](https://care.mystudylife.com/en/articles/9502625-how-to-set-up-a-rotating-schedule-in-mystudylife)
+- Kiểu phông trang của Notion: [Notion help](https://www.notion.com/he/help/customize-and-style-your-content)
+- Thời khóa biểu xoay vòng của MyStudyLife: [help centre](https://care.mystudylife.com/en/articles/9502625-how-to-set-up-a-rotating-schedule-in-mystudylife)
 - WCAG 1.4.12 Text Spacing: [Deque](https://dequeuniversity.com/resources/wcag2.1/1.4.12-text-spacing)
