@@ -228,6 +228,24 @@ Ranked by value for Track A and the rubric:
 
 Items 1–4 add the most "computational thinking" evidence for the least code, because each is a small, explainable algorithm with clear inputs and outputs.
 
+### 9.4 Gamification (Giai đoạn 1)
+*Phần này viết bằng tiếng Việt theo yêu cầu của nhóm.*
+
+Đây là **phần mở rộng của nhóm**, đề bài không yêu cầu. Ý chính:
+- Xong một buổi học hoặc deadline → làm **quiz ôn tập ngắn** về môn đó → đạt ≥ 70% thì nhận hộp → mở hộp ra vật phẩm cho avatar.
+  Quiz là *practice testing* (§9.2) và là bằng chứng tiến độ thật, một phần lấp lỗ hổng §9.3 mục 5.
+- **Mọi quy tắc chạy ở server** (R7): đáp án không gửi về trình duyệt, server chấm, tính điểm, giữ hạn mức. — [ADR-15](DECISIONS.md)
+- **Điểm theo công thức tất định** (R2) từ thời lượng, độ gần hạn và lượng tài liệu, kèm lời giải thích `points_why`. — [ADR-16](DECISIONS.md)
+- **Điểm dồn thành hộp: 15 điểm (≈ 3 việc) = 1 hộp, tối đa 1 hộp/ngày; 2 lượt quiz mỗi việc; activity không được thưởng** (R7, chống lạm dụng). — [ADR-17](DECISIONS.md)
+- **Hộp có độ hiếm, không ra đồ trùng; chưa có cửa hàng.** — [ADR-18](DECISIONS.md)
+
+### 9.5 Avatar và Community (Giai đoạn 2–3)
+*Phần này viết bằng tiếng Việt theo yêu cầu của nhóm.*
+- **Avatar mèo** vẽ bằng SVG theo bản phác thảo nhân vật; người dùng mặc đồ lấy từ hộp. Server chỉ lưu id đồ đang mặc và kiểm tra sở hữu (R7). — [ADR-19](DECISIONS.md)
+- **Community**: chia sẻ **bản sao** tệp + ghi chú của một notebook (có tác giả, ngày, thẻ môn, loại – provenance theo R3),
+  không bao giờ kèm lịch/kế hoạch/chat. Người khác lưu về nhóm *Community notebooks* và hỏi đáp / làm quiz trên đó mà không phải tải lại tài liệu. — [ADR-20](DECISIONS.md)
+- **Top rated** dùng trung bình Bayes – một công thức xếp hạng tất định, test được (R2, ý "ranking" của Track A). — [ADR-21](DECISIONS.md)
+
 ---
 
 ## 10. Limitations

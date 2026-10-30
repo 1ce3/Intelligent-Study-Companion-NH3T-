@@ -29,7 +29,10 @@ version2-dashboard/
   js/home.js                  <- Home: landing, Up next, Suggested for you, Notebooks, ... + kéo-thả/ẩn widget
   js/notebook.js              <- Notebook: Sources | Chat | Studio, xem trích dẫn, 👍/👎, ẩn cột / chế độ tập trung
   js/plan.js                  <- Plan: tạo kế hoạch có xác nhận, xếp lại buổi bị lỡ, lịch, deadline
-  js/profile.js               <- Profile: hồ sơ + độ tự tin từng môn, thời gian rảnh & tùy chọn học, giao diện, dữ liệu
+  js/avatar.js                <- Avatar mèo vẽ bằng SVG theo id đồ đang mặc (sidebar, Profile, thẻ Community)
+  js/rewards.js               <- Phần thưởng: hộp thoại quiz ôn tập sau khi xong việc → điểm → hộp; tab Avatar & rewards nằm trong profile.js
+  js/community.js             <- Community: duyệt / lọc / đánh giá / lưu notebook người khác chia sẻ, hộp thoại "Share a notebook"
+  js/profile.js               <- Profile: hồ sơ + độ tự tin từng môn, thời gian rảnh & tùy chọn học, giao diện, dữ liệu, phần thưởng
   js/main.js                  <- khởi động
 docs/DECISIONS.md             <- nhật ký quyết định thiết kế (ADR) + ghi chú dùng công cụ AI
 docs/DESIGN_SUMMARY.md        <- tóm tắt ý tưởng thiết kế, thuật toán, luồng, nghiên cứu (tiếng Anh, dùng cho báo cáo)
@@ -69,6 +72,9 @@ Tìm (Ctrl+Shift+F) theo nhãn:
 | Lịch | `GET/POST/PATCH /api/events` | `kind`: `deadline` / `study` / `activity`. |
 | Layout widget | `GET/PUT /api/me/layout` | Tùy chọn – mặc định lưu localStorage. |
 | Hồ sơ & tùy chọn học | `GET/PUT /api/me/preferences`, `GET /api/me/export` | Thời gian rảnh, giới hạn/ngày, độ dài buổi, độ tự tin từng môn. **Bộ xếp lịch phải đọc** (xem `mockDraft`). Kiểm tra hợp lệ phía server. |
+| Phần thưởng (gamification) | `GET /api/rewards`, `POST /api/rewards/quiz`, `POST .../quiz/:id/submit`, `POST /api/rewards/boxes/open` | **Mọi quy tắc chạy ở server**: sinh câu hỏi (LLM), chấm điểm, tính điểm, đổi 15 điểm ra 1 hộp, tối đa 1 hộp/ngày, rút vật phẩm. Không gửi đáp án về client. Con số ở `REWARD_RULES`; chi tiết + mã lỗi trong khối "Phần thưởng" của hợp đồng. Lý do: ADR-15 → 18. |
+| Avatar | `GET/PUT /api/me/avatar` | Chỉ lưu id đồ đang mặc `{face, head, top}`; **kiểm tra người dùng có món đó và đúng loại**. Hình vẽ ở frontend. Lý do: ADR-19. |
+| Community | `/api/community/notebooks` (+ `/:id`, `/rating`, `/save`, `/report`), `/api/community/courses`, `/api/community/library` | Đăng = **bản sao** tệp + ghi chú, không bao giờ kèm lịch/kế hoạch/chat. `course = "community:<id>"` trong `/api/chat` và `/api/notes` = notebook cộng đồng. Xếp hạng Bayes (`COMMUNITY_RULES`). Kiểm tra quyền chia sẻ, chuẩn hóa thẻ môn, quét tệp, lưu báo cáo. Lý do: ADR-20, 21. |
 
 ## Đối chiếu yêu cầu đồ án
 Giao diện được thiết kế để **phơi bày** những gì rubric chấm, giúp nhóm có bằng chứng khi demo/viết báo cáo.
@@ -105,3 +111,5 @@ Giao diện được thiết kế để **phơi bày** những gì rubric chấm
 | 2 | Theo ghi chú nhóm frontend: Weekly Engagement sang phải, bỏ Recent chats, landing quanh ô hỏi, kéo-thả widget, kế hoạch có xác nhận, chọn model + đính kèm tệp/ảnh |
 | 3 | Học từ NotebookLM / ChatGPT / Gemini / Motion: Home + notebook theo môn + Plan; Answer/Tutor; trích dẫn bấm được; lưu ghi chú; Up next + xếp lại buổi lỡ; ẩn/hiện widget |
 | 4 | Tạo/xóa notebook; dùng toàn bộ chiều rộng, sidebar thu gọn, ẩn cột notebook + chế độ tập trung; widget *Suggested for you* (gợi ý chủ động) + tab Resources; 👍/👎 cho câu trả lời; hệ thống animation |
+| 5 | Gamification giai đoạn 1: xong buổi học/deadline → quiz ôn tập (server chấm) → hộp → vật phẩm cho avatar; hạn mức ngày/tuần; tab Profile › Rewards; nút *Claim reward* ở Plan (ADR-15 → 18) |
+| 6 | Theo phản hồi: điểm dồn ~3 việc = 1 hộp, tối đa 1 hộp/ngày (ADR-17 sửa). Giai đoạn 2: avatar mèo SVG + mặc đồ, hiện ở sidebar (ADR-19). Giai đoạn 3: trang **Community** (duyệt, lọc, đánh giá, lưu, báo cáo, đăng notebook), sidebar tách *My notebooks* / *Community notebooks* (ADR-20, 21) |
