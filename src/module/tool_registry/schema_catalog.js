@@ -1,0 +1,318 @@
+/**
+ * Module 5.1: Public Tool Schema Catalog & Argument Validator
+ * Path: src/modules/tool_registry/schema_catalog.js
+ *
+ * Responsibilities:
+ * 1. Define strict JSON Schemas for the 4 core blueprint tools + 3 extended brainstorm tools
+ *    (Obsidian Dot-Map, Study Roadmap, and Study Minigames).
+ * 2. Enforce Mandatory Security Rule #1: NEVER include `user_id` or `userId` in any LLM-facing
+ *    tool schema so the AI model cannot hallucinate or spoof another user's identity.
+ * 3. Perform lightweight runtime validation and default-filling on LLM-supplied tool arguments
+ *    before execution.
+ */
+
+export const CORE_TOOL_NAMES = Object.freeze({
+  SEARCH_STUDY_MATERIALS: 'search_study_materials',
+  CREATE_FLASHCARDS: 'create_flashcards',
+  GENERATE_PRACTICE_QUIZ: 'generate_practice_quiz',
+  MANAGE_FOCUS_SESSION: 'manage_focus_session',
+  EXPORT_DOT_MAP: 'export_dot_map',
+  GENERATE_STUDY_ROADMAP: 'generate_study_roadmap',
+  START_STUDY_MINIGAME: 'start_study_minigame',
+});
+
+/**
+ * Canonical LLM-facing tool definitions (OpenAI / Gemini / MCP compatible JSON Schema).
+ * Notice `user_id` is strictly omitted from all parameter schemas.
+ */
+export const DEFAULT_PUBLIC_TOOL_SCHEMAS = Object.freeze([
+  {
+    name: CORE_TOOL_NAMES.SEARCH_STUDY_MATERIALS,
+    description:
+      'Runs vector and keyword search on uploaded course lecture PDFs and study notes (`document_chunks` table) and returns page-cited excerpts.',
+    parameters: {
+      type: 'object',
+      properties: {
+        course_tag: {
+          type: 'string',
+          description: 'Course identifier tag (e.g. "CS301", "BIO102").',
+        },
+        query: {
+          type: 'string',
+          description: 'Search query or concept to look up in the lecture materials.',
+        },
+        top_k: {
+          type: 'integer',
+          description: 'Maximum number of relevant chunks to retrieve (1 to 10, default 4).',
+          default: 4,
+        },
+      },
+      required: ['course_tag', 'query'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: CORE_TOOL_NAMES.CREATE_FLASHCARDS,
+    description:
+      'Saves a deck of study flashcards into PostgreSQL and renders an interactive Flip-Card Deck widget in the chat stream.',
+    parameters: {
+      type: 'object',
+      properties: {
+        course_tag: {
+          type: 'string',
+          description: 'Course identifier tag (e.g. "CS301").',
+        },
+        topic: {
+          type: 'string',
+          description: 'Topic title for the flashcard deck (e.g. "OS Deadlocks").',
+        },
+        cards: {
+          type: 'array',
+          description: 'List of flashcards with front question, back answer, and difficulty.',
+          items: {
+            type: 'object',
+            properties: {
+              front: { type: 'string', description: 'Question or prompt on the front of the card.' },
+              back: { type: 'string', description: 'Answer or explanation on the back of the card.' },
+              difficulty: {
+                type: 'string',
+                enum: ['easy', 'medium', 'hard'],
+                default: 'medium',
+              },
+            },
+            required: ['front', 'back'],
+          },
+        },
+      },
+      required: ['course_tag', 'topic', 'cards'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: CORE_TOOL_NAMES.GENERATE_PRACTICE_QUIZ,
+    description:
+      'Saves a multiple-choice practice quiz to the database and renders an interactive Multiple-Choice Quiz widget in chat.',
+    parameters: {
+      type: 'object',
+      properties: {
+        topic: {
+          type: 'string',
+          description: 'Quiz topic title.',
+        },
+        questions: {
+          type: 'array',
+          description: 'Array of multiple-choice questions.',
+          items: {
+            type: 'object',
+            properties: {
+              question: { type: 'string' },
+              options: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'List of 2 to 6 answer choices.',
+              },
+              answer_index: {
+                type: 'integer',
+                description: '0-based index of the correct option in `options`.',
+              },
+              explanation: {
+                type: 'string',
+                description: 'Why the correct option is right and friendly clarification.',
+              },
+            },
+            required: ['question', 'options', 'answer_index', 'explanation'],
+          },
+        },
+      },
+      required: ['topic', 'questions'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: CORE_TOOL_NAMES.MANAGE_FOCUS_SESSION,
+    description:
+      'Starts or stops a live Pomodoro focus session in the database and triggers the Top-Bar Pomodoro Timer in the frontend.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['start', 'stop'],
+          description: 'Whether to start a new Pomodoro timer or stop the active one.',
+        },
+        duration_mins: {
+          type: 'integer',
+          description: 'Planned focus duration in minutes (default 25).',
+          default: 25,
+        },
+        task_label: {
+          type: 'string',
+          description: 'Short label describing what the student is focusing on.',
+        },
+      },
+      required: ['action', 'task_label'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: CORE_TOOL_NAMES.EXPORT_DOT_MAP,
+    description:
+      'Generates an Obsidian-style JSON Canvas dot-map graph linking notes, chats, flashcards, and study resources for a course.',
+    parameters: {
+      type: 'object',
+      properties: {
+        course_tag: {
+          type: 'string',
+          description: 'Course identifier tag (e.g. "CS301").',
+        },
+        include_external_resources: {
+          type: 'boolean',
+          default: true,
+        },
+      },
+      required: ['course_tag'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: CORE_TOOL_NAMES.GENERATE_STUDY_ROADMAP,
+    description:
+      'Builds a ranked prerequisite knowledge roadmap DAG for a subject and emits a study_roadmap widget.',
+    parameters: {
+      type: 'object',
+      properties: {
+        course_tag: { type: 'string' },
+        topic: { type: 'string' },
+        nodes: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              title: { type: 'string' },
+              priority_rank: { type: 'integer' },
+              prerequisite_ids: { type: 'array', items: { type: 'string' } },
+            },
+            required: ['id', 'title', 'priority_rank'],
+          },
+        },
+      },
+      required: ['course_tag', 'topic', 'nodes'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: CORE_TOOL_NAMES.START_STUDY_MINIGAME,
+    description:
+      'Launches a motivational quick-study minigame card (speed_match, boss_quiz, or streak_challenge) in the UI.',
+    parameters: {
+      type: 'object',
+      properties: {
+        course_tag: { type: 'string' },
+        topic: { type: 'string' },
+        game_type: {
+          type: 'string',
+          enum: ['speed_match', 'boss_quiz', 'streak_challenge'],
+          default: 'speed_match',
+        },
+      },
+      required: ['course_tag', 'topic'],
+      additionalProperties: false,
+    },
+  },
+]);
+
+/**
+ * Strips any forbidden identity keys (`user_id`, `userId`) from a tool schema definition
+ * to guarantee Mandatory Rule #1 even when custom tools are registered dynamically.
+ *
+ * @param {Object} schemaDef - { name, description, parameters }
+ * @returns {Object} Sanitized public tool schema
+ */
+export function sanitizePublicToolSchema(schemaDef) {
+  if (!schemaDef || typeof schemaDef !== 'object' || !schemaDef.name) {
+    throw new Error('Tool schema definition must include a valid `name` string.');
+  }
+
+  const rawParams = schemaDef.parameters || { type: 'object', properties: {}, required: [] };
+  const cleanProps = { ...(rawParams.properties || {}) };
+  delete cleanProps.user_id;
+  delete cleanProps.userId;
+
+  const cleanRequired = Array.isArray(rawParams.required)
+    ? rawParams.required.filter((key) => key !== 'user_id' && key !== 'userId')
+    : [];
+
+  return {
+    name: String(schemaDef.name),
+    description: String(schemaDef.description || ''),
+    parameters: {
+      type: 'object',
+      properties: cleanProps,
+      required: cleanRequired,
+      additionalProperties: Boolean(rawParams.additionalProperties ?? false),
+    },
+  };
+}
+
+/**
+ * Validates and normalizes LLM-supplied arguments against a tool's schema definition,
+ * stripping `user_id` / `userId` and filling schema defaults.
+ *
+ * @param {Object} schemaDef - Tool schema from catalog
+ * @param {Object} rawArgs - Arguments object parsed from LLM tool_call
+ * @returns {{ valid: boolean, sanitizedArgs: Object, errors: Array<string> }}
+ */
+export function validateAndSanitizeToolArgs(schemaDef, rawArgs = {}) {
+  const errors = [];
+  if (!schemaDef || !schemaDef.parameters) {
+    return { valid: false, sanitizedArgs: {}, errors: ['Unknown tool schema.'] };
+  }
+
+  const argsObj = rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs) ? { ...rawArgs } : {};
+
+  // Mandatory Rule #1: Strip any hallucinated user identity fields
+  delete argsObj.user_id;
+  delete argsObj.userId;
+
+  const { properties = {}, required = [] } = schemaDef.parameters;
+
+  // Apply defaults for omitted optional parameters
+  for (const [propName, propSpec] of Object.entries(properties)) {
+    if (argsObj[propName] === undefined && propSpec.default !== undefined) {
+      argsObj[propName] = propSpec.default;
+    }
+  }
+
+  // Check required fields
+  for (const reqKey of required) {
+    const val = argsObj[reqKey];
+    if (val === undefined || val === null || (typeof val === 'string' && val.trim() === '')) {
+      errors.push(`Missing required parameter: "${reqKey}".`);
+    }
+  }
+
+  // Check enum & basic type constraints
+  for (const [propName, propSpec] of Object.entries(properties)) {
+    const val = argsObj[propName];
+    if (val === undefined || val === null) continue;
+
+    if (propSpec.type === 'string' && typeof val !== 'string') {
+      errors.push(`Parameter "${propName}" must be a string.`);
+    } else if (propSpec.type === 'integer' && (!Number.isInteger(Number(val)) || typeof val === 'boolean')) {
+      errors.push(`Parameter "${propName}" must be an integer.`);
+    } else if (propSpec.type === 'array' && !Array.isArray(val)) {
+      errors.push(`Parameter "${propName}" must be an array.`);
+    }
+
+    if (Array.isArray(propSpec.enum) && !propSpec.enum.includes(val)) {
+      errors.push(`Parameter "${propName}" must be one of: ${propSpec.enum.join(', ')}.`);
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    sanitizedArgs: argsObj,
+    errors,
+  };
+}
