@@ -1,20 +1,7 @@
 /* =====================================================================
  * shared/api.js  --  TỆP DUY NHẤT GIAO TIẾP VỚI BACKEND
  * ---------------------------------------------------------------------
- * Giao diện KHÔNG BAO GIỜ gọi fetch() trực tiếp; mọi thứ đi qua đối tượng `API`.
- * Tệp này không chứa code giao diện (HTML/DOM) – phần đó nằm ở version2-dashboard/js/.
- *
- * [BACKEND] Cách nối với backend thật:
- *   1. Đặt CONFIG.USE_MOCK = false
- *   2. Đặt CONFIG.BASE_URL là địa chỉ server (FastAPI / Flask / Express ...)
- *   3. Cài đặt các endpoint trong "HỢP ĐỒNG" bên dưới, trả về đúng dạng JSON.
- *   4. Nếu khác origin: bật CORS. Khi lỗi: trả mã HTTP != 2xx và (tùy chọn)
- *      JSON {"error": "thông báo cho người dùng"} – giao diện sẽ hiện thông báo đó (R7).
- *   5. Khi backend đã chạy ổn, xóa toàn bộ phần "MOCK BACKEND" ở cuối tệp.
- *
- * Quy ước comment trong toàn bộ dự án:
- *   [BACKEND]  = chỗ bên backend cần đọc / nối code
- *   [FRONTEND] = giải thích phần giao diện làm gì và chỉnh ở đâu
+ *     chỉnh ở đâu
  * ===================================================================== */
 
 const CONFIG = {
