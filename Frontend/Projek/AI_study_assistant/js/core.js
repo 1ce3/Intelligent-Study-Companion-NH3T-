@@ -49,12 +49,21 @@ const state = {
   prefs: null,                  // hồ sơ + tùy chọn học từ GET /api/me/preferences (js/profile.js)
   rewards: null,                // điểm, hộp, hạn mức, kho đồ từ GET /api/rewards (js/rewards.js)
   avatar: null,                 // đồ đang mặc {face, head, top} từ GET /api/me/avatar (js/avatar.js)
+  account: null,                // tài khoản đang đăng nhập {id, display_name, email}; null = khách (js/auth.js)
   library: [],                  // notebook cộng đồng đã lưu [{id, title, course}] từ GET /api/community/library (js/community.js)
 };
 
 /* Hàng người dùng ở đáy sidebar: avatar mèo (hoặc chữ cái đầu nếu chưa tải được avatar) + tên */
 function renderUserRow() {
-  const name = state.prefs?.profile.display_name || "Profile";
+  const row = $(".user-row");
+  if (!state.account) {           // khách: hàng người dùng dẫn tới trang đăng ký
+    row.href = "#/welcome"; row.title = "Sign up or log in";
+    $("#userName").textContent = "Guest"; $("#userSub").textContent = "Sign up";
+    $("#userAvatar").classList.remove("has-cat"); $("#userAvatar").textContent = "G";
+    return;
+  }
+  row.href = "#/profile"; $("#userSub").textContent = "Profile & settings";
+  const name = state.prefs?.profile.display_name || state.account.display_name || "Profile";
   $("#userName").textContent = name;
   const a = $("#userAvatar");
   a.classList.toggle("has-cat", !!state.avatar);
@@ -95,13 +104,13 @@ function renderNotebookNav() {
   $("#notebookNav").innerHTML = state.notebooks.filter(n => !n.community).map(link).join("")
     // Nút "New notebook" ở cuối danh sách: CHỈ hiện trên điện thoại (style.css .nav-new), vì ở đó tiêu đề nhóm có nút ＋ bị ẩn
     + `<button type="button" class="nav-item nav-new" data-new-notebook>${ico("plus")}<span class="nav-label">New notebook</span></button>`;
-  markActiveNav();
+  markActiveNav(); markLocked();
   if (typeof composers !== "undefined") composers.forEach(c => c.renderNotebooks());   // cập nhật ô "Ask in" ở Home
 }
 
 /* ---------- tạo notebook (nút ＋ ở sidebar) ----------
    [BACKEND] POST /api/courses {name}. Lỗi trùng tên -> trả 409 + {"error": "..."} để hiện cho người dùng. */
-const openNewNotebook = () => { $("#nbName").value = ""; $("#notebookDialog").showModal(); $("#nbName").focus(); };
+const openNewNotebook = () => { if (isGuest()) return showLock("notebooks"); $("#nbName").value = ""; $("#notebookDialog").showModal(); $("#nbName").focus(); };
 $("#newNotebookBtn").onclick = openNewNotebook;
 $("#notebookNav").addEventListener("click", (e) => { if (e.target.closest("[data-new-notebook]")) openNewNotebook(); });   // bản điện thoại
 $("#nbCancel").onclick = () => $("#notebookDialog").close();
@@ -138,7 +147,7 @@ document.addEventListener("keydown", (e) => {
 
 /* =====================================================================
  * ROUTER (URL hash)
- *   #/home | #/plan | #/nb/<notebookId>[/<studioTab>] (notebook cộng đồng: c<id>) | #/profile[/<tab>] | #/community
+ *   #/home | #/plan | #/nb/<notebookId>[/chat | /<công cụ Studio>] (notebook cộng đồng: c<id>) | #/profile[/<tab>] | #/community
  * [FRONTEND] Chuyển trang: dùng <a href="#/..."> hoặc navigate("#/..."). Không gọi loader trực tiếp.
  * ===================================================================== */
 const loaders = {};             // loaders.home / loaders.notebook / loaders.plan được đăng ký ở file tương ứng
@@ -148,8 +157,10 @@ const ROUTES = [
   { re: /^#\/nb\/([\w-]+)(?:\/(\w+))?$/, view: "notebook" },
   { re: /^#\/profile(?:\/(\w+))?$/,  view: "profile" },
   { re: /^#\/community$/,            view: "community" },
+  { re: /^#\/welcome$/,              view: "welcome" },     // đăng ký / đăng nhập / dùng thử (js/auth.js)
 ];
 let current = { view: null, params: [] };
+let lastHash = null;   // trang hợp lệ gần nhất (khách bấm mục bị khóa thì quay về đây)
 
 function parseRoute(hash) {
   for (const r of ROUTES) { const m = hash.match(r.re); if (m) return { view: r.view, params: m.slice(1) }; }
@@ -158,12 +169,21 @@ function parseRoute(hash) {
 function route() {
   const r = parseRoute(location.hash);
   if (!r) { history.replaceState(null, "", "#/home"); return route(); }
+  // tài khoản / khách (js/auth.js): chuyển hướng, hoặc giữ nguyên trang hiện tại khi khách bấm vào mục bị khóa
+  const gate = authGate(r);
+  if (gate) { history.replaceState(null, "", gate); return route(); }
+  if (!state.account && lsGet(GUEST_KEY) === "1" && !guestAllowed(r)) {   // khách bấm mục bị khóa: hộp thoại đã mở, ở lại trang cũ
+    history.replaceState(null, "", lastHash || GUEST_HOME); return lastHash ? undefined : route();
+  }
+  lastHash = location.hash;
   const changed = current.view !== r.view;
   current = r;
   // đổi chế độ -> hiệu ứng chuyển trang (View Transitions, xem js/motion.js); cùng chế độ thì đổi ngay
   const swap = () => {
     $$(".view").forEach(v => (v.hidden = v.id !== "view-" + r.view));
-    $(".pagebar").classList.toggle("is-home", r.view === "home");   // Home: tiêu đề trang là lời chào (chữ serif lớn, căn giữa)
+    $(".pagebar").classList.toggle("is-home", r.view === "home");
+    document.body.classList.toggle("is-welcome", r.view === "welcome");   // welcome: ẩn sidebar, thẻ đăng ký ở giữa
+    document.body.classList.toggle("is-guest", !state.account);   // Home: tiêu đề trang là lời chào (chữ serif lớn, căn giữa)
     markActiveNav();
     $("#pageActions").innerHTML = "";
   };
@@ -201,6 +221,7 @@ const selectedIds = () => visibleSources().filter(s => state.selected.has(s.id))
 const selectAllVisible = () => { state.selected = new Set(visibleSources().map(s => s.id)); };
 
 async function loadSources() {
+  if (isGuest()) return renderSourcePickers();   // khách không có tài liệu (server trả 401)
   if (!state.sources.length) { state.sources = await API.listSources(); selectAllVisible(); }
   renderSourcePickers();
 }

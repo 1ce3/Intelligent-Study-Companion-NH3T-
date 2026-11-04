@@ -16,7 +16,7 @@ const homeComposer = createComposer($("#homeComposer"), {
   onSubmit: async ({ text, attachments, notebookId }) => {
     const nb = notebookId && notebookId !== "auto" ? notebookById(notebookId) : notebookById("general");
     startNewChat();
-    await navigate(`#/nb/${nb.id}`);
+    await navigate(`#/nb/${nb.id}/chat`);
     sendMessage(text, attachments);
   },
 });
@@ -30,9 +30,9 @@ function greeting() {
 /* ---------- tải trang ---------- */
 async function loadHome() {
   setTitle(`${greeting()}.`);
-  const [d, evs] = await Promise.all([API.dashboard(), API.listEvents(), applySavedLayout(),
+  const [d, evs, quest] = await Promise.all([API.dashboard(), API.listEvents(), API.quest(), applySavedLayout(),
     state.sources.length ? null : API.listSources().then(s => (state.sources = s))]);
-  state.user = state.prefs?.profile.display_name || d.user; state.events = evs;   // tên đặt ở Profile thắng
+  state.user = state.prefs?.profile.display_name || d.user; state.events = evs; state.quest = quest;   // tên đặt ở Profile thắng
   setTitle(`${greeting()}, ${state.user}.`);
   $("#landingLine").innerHTML = landingLine();
   homeComposer.renderNotebooks();
@@ -43,15 +43,18 @@ async function loadHome() {
   renderProgress(d.progress, d.streak);
   renderToday(d.goals);
   loadRecs();
-  // Không có hiệu ứng "trình diễn" khi mở Home: người dùng mở ra là để làm việc (ADR-12)
+  // Không có hiệu ứng "trình diễn" khi mở Home: người dùng mở ra là để làm việc (DESIGN.md › Chuyển động)
 }
 loaders.home = loadHome;
 
 /* Câu dưới lời chào: ngày hôm nay + việc gấp nhất (dùng chung quy tắc với Up next) */
+$("#landingLine").addEventListener("click", (e) => { if (e.target.closest("[data-quest]")) openQuest(); });
 function landingLine() {
   const date = fmtDate(today(), { weekday: "long", month: "long", day: "numeric" });
-  const top = reminders()[0];
-  return `${esc(date)} — ${top ? `<b>${esc(top.text)}</b>.` : "nothing urgent, a good day to get ahead."}`;
+  const top = reminders().find(r => !r.quest && !r.none);   // quest là tùy chọn, không phải "việc gấp nhất"
+  // panel Up next bị ẩn -> lời nhắc quest chuyển lên dòng này để không bị mất
+  const questLink = state.quest?.status === "open" && widgetEl("upnext")?.hidden ? ` <button type="button" class="text-link" data-quest>Today's review quest is ready</button>` : "";
+  return `${esc(date)} — ${top ? `<b>${esc(top.text)}</b>.` : "nothing urgent, a good day to get ahead."}${questLink}`;
 }
 
 /* ---------- Up next: nhắc nhở theo quy tắc TẤT ĐỊNH (dễ kiểm thử – R2) ----------
@@ -61,7 +64,10 @@ function landingLine() {
 const soonDays = () => state.prefs?.study.reminder_days ?? 3;
 function reminders() {
   const SOON_DAYS = soonDays();
-  const out = [], open = state.events.filter(e => e.status !== "done");
+  const out = [], open = state.events.filter(e => e.status !== "done"), q = state.quest;
+  // quest ôn tập hằng ngày: luôn đứng đầu khi còn làm được; xong / hết lượt thì biến mất; không có dữ liệu -> nói lý do
+  if (q?.status === "open") out.push({ level: "info", text: "Today's review quest", sub: `${q.courses.join(" & ")} · about 3 minutes · optional, ends at midnight`, quest: true, action: "Start" });
+  if (q === null) out.push({ level: "soon", text: "No review quest yet", sub: "Add a course with the ＋ next to Notebooks and the assistant will build one each day", none: true });
   // level -> chấm màu ở đầu hàng (style.css .remind.*): bad = đỏ (chỉ cho việc quá hạn), warn = cam, info = teal, soon = mực
   if (state.draft) out.push({ level: "info", text: `A draft plan is waiting for your approval`, sub: state.draft.summary, href: "#/plan", action: "Review" });
   const missed = open.filter(e => e.kind === "study" && e.date < today());
@@ -81,11 +87,13 @@ function renderUpNext() {
   $("#upnextList").innerHTML = list.map((r, i) => `
     <li class="remind ${r.level}">
       <div class="remind-body"><b>${esc(r.text)}</b><small class="muted">${esc(r.sub || "")}</small></div>
-      ${r.reschedule ? `<button class="pill-btn" data-reschedule="${i}">${r.action}</button>`
+      ${r.none ? "" : r.quest ? `<button class="pill-btn" data-quest>${ico("gift")}${r.action}</button>`
+        : r.reschedule ? `<button class="pill-btn" data-reschedule="${i}">${r.action}</button>`
         : r.href ? `<a class="pill-btn" href="${r.href}">${r.action}</a>`
         : `<button class="pill-btn" data-goto="${esc(r.date)}">Show on calendar</button>`}
     </li>`).join("") || `<li class="muted">All caught up. Nothing is due in the next ${soonDays()} days.</li>`;
   $("#upnextList").onclick = safe(async (e) => {
+    if (e.target.closest("[data-quest]")) return openQuest();
     const g = e.target.closest("[data-goto]");
     if (g) { state.calDate = g.dataset.goto; return navigate("#/plan"); }
     const b = e.target.closest("[data-reschedule]"); if (!b) return;
@@ -165,21 +173,32 @@ function renderNotebookTiles() {
       <a class="nb-tile-main" href="#/nb/${esc(n.id)}">${notebookDot(n, "big")}
         <span><b>${esc(n.name)}</b><small class="muted">${srcCount} source${srcCount === 1 ? "" : "s"}${next ? ` · next: ${esc(next.title)} (${fmtDate(next.date, { month: "short", day: "numeric" })})` : ""}</small></span></a>
       <div class="nb-tile-links">
-        <a href="#/nb/${esc(n.id)}" title="Chat" aria-label="Chat in ${esc(n.name)}">${ico("chat")}</a><a href="#/nb/${esc(n.id)}/quiz" title="Quiz" aria-label="${esc(n.name)} quiz">${ico("quiz")}</a><a href="#/nb/${esc(n.id)}/flashcards" title="Flashcards" aria-label="${esc(n.name)} flashcards">${ico("cards")}</a>
+        <a href="#/nb/${esc(n.id)}/chat" title="Chat" aria-label="Chat in ${esc(n.name)}">${ico("chat")}</a><a href="#/nb/${esc(n.id)}/recall" title="Active recall" aria-label="${esc(n.name)} active recall">${ico("recall")}</a><a href="#/nb/${esc(n.id)}/flashcards" title="Flashcards" aria-label="${esc(n.name)} flashcards">${ico("cards")}</a>
       </div></div>`;
   }).join("");
 }
 
 /* Study rhythm (Weekly Engagement) – cố ý KHÔNG lọc theo môn: luôn so sánh tất cả môn với nhau.
    Một sắc teal đậm dần (style.css --l0..--l3); chấm nhỏ trước tên = sắc độ nhận diện của môn. */
-function renderHeatmap(h) {
+/* Heatmap "Study rhythm": server gửi 28 ngày; panel rộng bao nhiêu thì hiện bấy nhiêu ngày GẦN NHẤT (mỗi ô ~26px),
+   tối thiểu 7, nên panel ở cột rộng có thêm lịch sử thay vì kéo giãn ô. Đổi cỡ panel (kéo sang cột khác) -> vẽ lại. */
+let heatData = null;
+const HEAT_CELL = 29;   // 26px ô + 3px khe
+function renderHeatmap(h = heatData) {
+  if (!h) return;
+  heatData = h;
   const el = $("#heatmap"), names = ["Low", "Medium", "High", "Best"];
-  // cột ngày rộng tối đa 26px = đúng bằng ô: nhãn ngày căn giữa cột sẽ nằm ngay dưới ô (cột rộng hơn ô thì nhãn bị lệch)
-  el.style.gridTemplateColumns = `minmax(64px, 104px) repeat(${h.columns.length}, minmax(0, 26px))`;
+  const labelW = el.clientWidth < 360 ? 96 : 112;
+  const n = Math.max(7, Math.min(h.columns.length, Math.floor((el.clientWidth - labelW) / HEAT_CELL)));
+  const from = h.columns.length - n;
+  $("#heatmapSpan").textContent = `last ${n} days`;
+  el.style.gridTemplateColumns = `${labelW}px repeat(${n}, minmax(0, 26px))`;
   el.innerHTML = h.rows.map(r => `<span class="lbl" title="${esc(r.label)}"><i class="course-dot" style="--h:${courseHue(r.label)}"></i><span>${esc(r.label)}</span></span>` +
-      r.levels.map((l, i) => `<div class="cell l${l}" title="${esc(r.label)} · ${esc(h.columns[i])}: ${names[l]}"></div>`).join("")).join("") +
-    `<span></span>` + h.columns.map((c, i) => `<span class="col">${i % 2 ? "" : esc(c)}</span>`).join("");
+      r.levels.slice(from).map((l, i) => `<div class="cell l${l}" title="${esc(r.label)} · ${esc(h.columns[from + i])}: ${names[l]}"></div>`).join("")).join("") +
+    `<span></span>` + h.columns.slice(from).map((c, i) => `<span class="col">${(n - 1 - i) % 2 ? "" : esc(c)}</span>`).join("");   // nhãn ngày cách một, luôn có hôm nay
 }
+// chỉ vẽ lại khi số ô vừa khung thay đổi (tránh vòng lặp đổi cỡ)
+new ResizeObserver(() => { const el = $("#heatmap"); if (heatData && el.clientWidth && el.dataset.w !== String(Math.floor(el.clientWidth / HEAT_CELL))) { el.dataset.w = Math.floor(el.clientWidth / HEAT_CELL); renderHeatmap(); } }).observe($("#heatmap"));
 
 /* This week: số ở độ đậm thường; màu chỉ nói tốt/xấu (mọi chỉ số ở đây: tăng = tốt) */
 function renderStats(stats) {
@@ -215,7 +234,6 @@ $("#todayList").addEventListener("change", safe(async (e) => {
   const d = e.target.dataset;
   if (d.goal) await API.setGoal(d.goal, e.target.checked);
   if (d.ev) await API.setEventStatus(d.ev, e.target.checked ? "done" : "todo");
-  if (d.ev && e.target.checked) offerReward({ ...state.events.find(x => x.id === +d.ev), status: "done" });   // mời làm quiz nhận thưởng
   loadHome();
 }));
 
@@ -269,7 +287,10 @@ board.addEventListener("click", (e) => {
 function renderAddMenu() {
   const hidden = $$(".widget[hidden]", board);
   $("#addWidgetBtn").disabled = !hidden.length;
-  $("#addWidgetMenu").innerHTML = hidden.map(w => `<button type="button" data-show-widget="${esc(w.dataset.widget)}">${esc(w.dataset.title)}</button>`).join("");
+  // mỗi panel ẩn: chọn đặt vào cột trái (rộng) hay phải (hẹp) – panel nào cũng tự co giãn theo cột
+  $("#addWidgetMenu").innerHTML = hidden.map(w => `<div class="menu-row"><span>${esc(w.dataset.title)}</span>
+      <button type="button" data-show-widget="${esc(w.dataset.widget)}" data-zone="main" aria-label="Add ${esc(w.dataset.title)} to the left column">Left</button>
+      <button type="button" data-show-widget="${esc(w.dataset.widget)}" data-zone="side" aria-label="Add ${esc(w.dataset.title)} to the right column">Right</button></div>`).join("");
 }
 $("#addWidgetBtn").onclick = (e) => {
   const m = $("#addWidgetMenu"); m.hidden = !m.hidden; e.currentTarget.setAttribute("aria-expanded", !m.hidden);
@@ -277,6 +298,7 @@ $("#addWidgetBtn").onclick = (e) => {
 $("#addWidgetMenu").onclick = (e) => {
   const b = e.target.closest("[data-show-widget]"); if (!b) return;
   const w = widgetEl(b.dataset.showWidget); w.hidden = false;
+  zoneEl(b.dataset.zone).appendChild(w);   // thêm vào cuối cột đã chọn
   $("#addWidgetMenu").hidden = true; renderAddMenu(); saveLayout();
   w.scrollIntoView({ behavior: reduceMotion() ? "auto" : "smooth", block: "center" }); stagger(w.parentElement, `[data-widget="${w.dataset.widget}"]`);
 };

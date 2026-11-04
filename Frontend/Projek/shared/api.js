@@ -34,7 +34,8 @@ const CONFIG = {
  *     user,                                   // tên hiển thị
  *     streak: {current},                      // số ngày học liên tiếp
  *     engagement: {                           // heatmap "Weekly Engagement" – LUÔN gồm TẤT CẢ môn học,
- *       columns: ["8","9",...],               //   không lọc theo môn đang chọn (theo yêu cầu bên frontend)
+ *       columns: ["8","9",...],               //   không lọc theo môn đang chọn. 28 ngày gần nhất, cũ -> mới;
+ *                                             //   frontend chỉ hiện số ngày gần nhất vừa với độ rộng panel
  *       rows: [{label:"Physics", levels:[0..3, ...]}]   // mỗi môn 1 hàng; levels[i] ứng với columns[i]
  *     },                                      //   mức: 0=Thấp 1=Vừa 2=Cao 3=Tốt nhất
  *     stats: [{id, label, value:"3.78", change:17.8}],  // value đã định dạng sẵn; change = % so với tuần trước
@@ -52,6 +53,19 @@ const CONFIG = {
  *        // null (người dùng mới) -> frontend dùng DEFAULT_LAYOUT trong js/home.js: chỉ hiện upnext, notebooks, today, engagement.
  *        // (Widget "Up next" tự tính nhắc nhở từ /api/events ở phía trình duyệt – không cần endpoint riêng.)
  *
+ * ── Tài khoản: đăng ký / đăng nhập / khách ───────────────────────────
+ * POST   /api/auth/signup {display_name, email, password} -> {user:{id, display_name, email}}
+ * POST   /api/auth/login  {email, password}               -> {user}
+ * POST   /api/auth/logout                                  -> {ok:true}
+ * GET    /api/auth/me                                      -> {user} | 401 "Not signed in"
+ *   // Lỗi: 400 "Enter a valid email" | "Password must be at least 8 characters" | "Enter your name"
+ *   //      409 "An account with this email already exists" · 401 "Wrong email or password"
+ *   // [BACKEND] BẮT BUỘC: băm mật khẩu ở server (bcrypt hoặc argon2), KHÔNG BAO GIỜ lưu / trả mật khẩu gốc.
+ *   //   Phiên đăng nhập = cookie HTTP-only, Secure, SameSite=Lax (frontend gửi credentials: "include").
+ *   //   KHÁCH (chưa đăng nhập) CHỈ được: POST /api/chat với course = null (không chat_id cũ), GET /api/models,
+ *   //   POST /api/attachments, POST /api/feedback, và /api/auth/*. Mọi endpoint khác trả 401. Việc khóa ở giao diện chỉ để dễ dùng – server phải tự chặn.
+ *   //   Đăng ký: tạo hồ sơ mặc định (/api/me/preferences) với display_name vừa nhập.
+ *
  * ── Hồ sơ & tùy chọn học (trang Profile) ──────────────────────────────
  * GET    /api/me/preferences     -> {
  *     profile:    {display_name, program, year},                // display_name dùng cho lời chào ở Home
@@ -66,8 +80,10 @@ const CONFIG = {
  *       spaced_review,                                          // true = thêm buổi ôn lại cách 1 và 3 ngày (học ngắt quãng)
  *       default_mode                                            // "answer" | "tutor" – chế độ mặc định của ô chat
  *     },
- *     confidence: {"<tên môn>": 1..5}                           // MÔ HÌNH NGƯỜI HỌC (bản đơn giản): người dùng tự đánh giá
- *   }                                                           //   độ tự tin từng môn; môn thấp được ưu tiên hơn khi xếp lịch
+ *     confidence: {"<tên môn>": 1..5},                          // MÔ HÌNH NGƯỜI HỌC (bản đơn giản): người dùng tự đánh giá
+ *                                                               //   độ tự tin từng môn; môn thấp được ưu tiên hơn khi xếp lịch
+ *     instructions: "..."                                        // MỚI: chỉ dẫn chung cho trợ lý (≤ 2000 ký tự), như custom instructions
+ *   }                                                           //   [BACKEND] đưa vào system prompt mọi cuộc chat; chỉ dẫn của notebook ưu tiên hơn khi mâu thuẫn
  * PUT    /api/me/preferences     {cùng dạng} -> {ok:true}
  *        // [BACKEND] Bộ xếp lịch (POST /api/plan/drafts) PHẢI đọc tùy chọn này: chỉ xếp buổi học vào khung rảnh,
  *        //   không vượt max_minutes_per_day, mỗi buổi dài session_minutes, môn tự tin thấp xếp trước (xem mockDraft).
@@ -171,6 +187,33 @@ const CONFIG = {
  * POST   /api/quiz              {source_ids, count} -> [{q, options:[..], answer:index}]   // answer bắt đầu từ 0
  * POST   /api/flashcards        {source_ids, count} -> [{front, back}]
  *
+ * ── Trang tổng quan notebook: chỉ dẫn, trí nhớ, tiến độ (:id = id môn trong /api/courses) ─────────
+ * GET    /api/courses/:id/instructions -> {text}        PUT {text} -> {ok:true}   // ≤ 2000 ký tự
+ *        // [BACKEND] Đưa vào system prompt mọi chat của notebook này; ưu tiên hơn chỉ dẫn chung (/api/me/preferences) khi mâu thuẫn.
+ * GET    /api/courses/:id/memory -> {enabled, items:[{id, kind:"concept"|"preference"|"milestone", text, created}]}
+ * PUT    /api/courses/:id/memory {enabled} -> {ok:true}   // tắt = không ghi nhớ thêm (mục cũ vẫn giữ tới khi xóa)
+ * DELETE /api/memory/:item_id -> {ok:true}
+ *        // [BACKEND] Trợ lý tự ghi mục nhớ từ chat và kết quả ôn tập; người dùng chỉ XEM và XÓA (không sửa).
+ * GET    /api/courses/:id/progress -> {
+ *     concepts:[{name, status:"not_started"|"learning"|"learned"}],
+ *     milestones:[{title, date, done}],            // deadline của môn trên lịch
+ *     next: {concept, why} | null                   // khái niệm yếu nhất nên ôn tiếp
+ *   }
+ *   // [BACKEND] status tính TẤT ĐỊNH từ kết quả Active recall + quest: đúng >= 2 lần -> learned, đã gặp -> learning.
+ *
+ * ── Studio › Active recall ───────────────────────────────────────────
+ * POST   /api/recall {course, source_ids, form:"quiz"|"short"|"connect"|"mix", count:5|10|15} -> {id, items:[
+ *     {type:"single",    q, options:[..], answer:index},
+ *     {type:"multi",     q, options:[..], answer:[index...]},       // chọn mọi đáp án đúng
+ *     {type:"truefalse", q, answer:true|false},
+ *     {type:"short",     q, concept},                              // tự luận ngắn, AI chấm (POST /api/recall/grade)
+ *     {type:"connect",   terms:[..], meanings:[..], answer:[meaningIndex...]}   // answer[i] = nghĩa đúng của terms[i]
+ *   ]}   // form "quiz" = single + multi + truefalse; "mix" = cả ba loại. concept = tên khái niệm để cập nhật tiến độ.
+ * POST   /api/recall/grade {recall_id, index, answer:"..."} -> {correct, feedback, model_answer}
+ *        // [BACKEND] LLM chấm theo đáp án mẫu. Chỉ dùng cho luyện tập – KHÔNG BAO GIỜ dùng cho phần thưởng.
+ * POST   /api/recall/:id/result {score, total, concepts:[{name, correct}]} -> {ok:true}
+ * GET    /api/recall?course= -> [{id, created, form, count, score, total}]   // lịch sử, mới nhất trước
+ *
  * ── Gợi ý tài liệu chủ động (widget "Suggested for you" ở Home + tab "Resources" trong Studio) ──
  * GET    /api/recommendations?course=Physics   (bỏ course = mọi môn)
  *        -> [{id, title, type:"video"|"article"|"method"|"site", source, url, course, reason, minutes?}]
@@ -181,68 +224,37 @@ const CONFIG = {
  * POST   /api/recommendations/:id/feedback  {useful:true|false} -> {ok:true}
  *        // 👍 = giữ lại / ưu tiên loại này; 👎 = ẩn và học để gợi ý tốt hơn (vòng cải thiện cho R8).
  *
- * ── Phần thưởng (Gamification – giai đoạn 1) ─────────────────────────
- * Luồng: xong một việc trên lịch -> làm quiz ôn tập ngắn về môn đó -> đạt >= PASS_PERCENT -> được cộng ĐIỂM
- *        -> điểm góp đủ BOX_POINTS (khoảng 3 việc; việc khó góp nhiều hơn) -> nhận 1 HỘP (tối đa DAILY_CAP hộp/ngày)
- *        -> mở hộp -> nhận 1 vật phẩm (biểu cảm / mũ / áo) để mặc cho avatar (giai đoạn 2, xem "Avatar" bên dưới).
- * [BACKEND] NGUYÊN TẮC: MỌI quy tắc phần thưởng chạy ở SERVER – tạo câu hỏi, chấm điểm, tính điểm, đổi điểm ra hộp,
- *   kiểm tra hạn mức, rút vật phẩm. Trình duyệt chỉ HIỂN THỊ kết quả server trả về; không bao giờ tự cộng điểm/hộp.
- *   Bản mock ở cuối tệp chỉ mô phỏng để demo giao diện – KHÔNG an toàn (ai cũng sửa được trong DevTools).
- *   Các con số (ngưỡng đạt, điểm/hộp, hạn mức, công thức điểm, tỉ lệ độ hiếm) nằm ở REWARD_RULES trong mock: chuyển sang server.
- * Điều kiện làm quiz nhận điểm (server PHẢI kiểm tra, không tin client):
- *   - event thuộc người dùng, kind là "study" hoặc "deadline" (KHÔNG BAO GIỜ thưởng cho "activity" – người dùng tự tạo được),
- *     có course, status = "done".
- *   - event chưa được thưởng và còn lượt làm quiz (tối đa MAX_ATTEMPTS lần; giữa 2 lần cách RETRY_COOLDOWN_MIN phút).
- * Đổi điểm ra hộp (hàm _settleBoxes trong mock):
- *   - box_progress.points >= BOX_POINTS và hôm nay còn hạn mức (DAILY_CAP, theo GIỜ ĐỊA PHƯƠNG) -> +1 hộp, trừ BOX_POINTS.
- *   - Hết hạn mức hôm nay: điểm vẫn được cộng nhưng box_progress dừng ở mức ĐẦY (= BOX_POINTS) – không "để dành" nhiều hộp.
- *     Hộp đầy được trao vào ngày hôm sau (mock: ở lần GET /api/rewards đầu tiên của ngày mới; server có thể dùng job hằng ngày).
+ * ── Phần thưởng: NHIỆM VỤ ÔN TẬP HẰNG NGÀY (quest) ───────────────────
+ * Luồng: mỗi ngày AI tạo 1 quest từ trí nhớ về tiến độ học (môn học hôm nay trước, không có thì khái niệm yếu nhất)
+ *        -> người dùng làm (tùy chọn, hết hạn lúc 24:00 giờ địa phương) -> đạt >= PASS_PERCENT -> +1 HỘP
+ *        -> mở hộp -> 1 vật phẩm cho avatar. Việc tự tạo / buổi học trên lịch KHÔNG còn cho thưởng.
+ * [BACKEND] MỌI quy tắc chạy ở SERVER (tạo câu hỏi, chấm, trao hộp, rút vật phẩm). Trình duyệt chỉ hiển thị.
+ *   Quest CHỈ gồm câu trắc nghiệm + nối ý (chấm tất định) – không có câu tự luận do AI chấm, để lỗi chấm của AI không ảnh hưởng phần thưởng.
+ *   Con số ở REWARD_RULES trong mock: chuyển sang cấu hình server.
  *
- * GET    /api/rewards -> {
- *     points_total,                         // tổng điểm tích lũy từ trước tới nay (chỉ để hiển thị)
- *     box_progress: {points, needed},       // điểm đang góp cho hộp tiếp theo; needed = BOX_POINTS
- *     boxes_unopened,                       // số hộp chưa mở
- *     allowance: {day_left, day_cap, day_resets:"YYYY-MM-DD"},   // số hộp còn được nhận hôm nay; ngày hạn mức làm mới
- *     claimed_event_ids: [id...],           // event đã nhận điểm HOẶC đã hết lượt quiz -> giao diện ẩn nút "Claim reward"
- *     inventory: [{id, category, name, rarity, acquired}],
- *                                           // id vd "head-beanie"; category "face"|"head"|"top";
- *                                           // rarity "common"|"rare"|"epic"; acquired = ngày nhận "YYYY-MM-DD"
- *     catalog_left                          // số vật phẩm người dùng CHƯA có (0 = đã có đủ, không mở hộp được nữa)
+ * GET    /api/rewards -> {boxes_unopened, inventory:[{id, category, name, rarity, acquired}], catalog_left}
+ *   // id vd "head-beanie"; category "face"|"head"|"top"; rarity "common"|"rare"|"epic"; catalog_left = số món chưa có
+ *
+ * GET    /api/rewards/quest -> null | {
+ *     id, date:"YYYY-MM-DD", expires:"YYYY-MM-DDT23:59",
+ *     courses:["CSC10014"], why:"Based on today's CSC10014 session",
+ *     status:"open"|"passed"|"failed",          // failed = hết lượt mà chưa đạt
+ *     attempts_left, pass_percent, quiz_questions, connection_pairs, best_percent?
  *   }
- *   ví dụ: {"points_total":13,"box_progress":{"points":13,"needed":15},"boxes_unopened":0,
- *           "allowance":{"day_left":1,"day_cap":1,"day_resets":"2026-10-30"},"claimed_event_ids":[3,7],
- *           "inventory":[{"id":"face-happy","category":"face","name":"Happy","rarity":"common","acquired":"2026-10-29"}],"catalog_left":11}
+ *   // null = không có dữ liệu học để tạo quest (người dùng mới) -> Home hiện lý do.
+ *   // [BACKEND] Tạo lười ở lần GET đầu tiên trong ngày; chọn môn: môn có buổi học xong hôm nay, không có thì môn tự tin thấp nhất.
  *
- * POST   /api/rewards/quiz      {event_id} -> {
- *     quiz_id, event_id, course,
- *     points,                               // điểm của việc này (công thức ở _rewardPoints trong mock)
- *     points_why,                           // chuỗi giải thích điểm, vd "45 min → 3 · deadline in 2 days → +2 · 18 pages → +0"
- *     box_progress: {points, needed},       // tiến độ hộp HIỆN TẠI (trước khi cộng điểm việc này)
- *     pass_percent, attempts_left,          // attempts_left = số lượt CÒN LẠI sau lượt này
- *     questions: [{q, options:[..]}]        // KHÔNG có trường answer – đáp án chỉ lưu ở server
- *   }
- *   // [BACKEND] Câu hỏi do LLM (R4) sinh từ Sources của môn đó (như /api/quiz), QUIZ_QUESTIONS câu, mỗi câu 4 lựa chọn.
- *   //   Lưu {quiz_id, user, event_id, đáp án, thời điểm tạo} ở server. Mỗi lượt làm lại phải sinh câu hỏi MỚI.
- *   //   Một LƯỢT được tính từ lúc BẮT ĐẦU (không phải lúc nộp) – để không thể mở quiz xem câu hỏi, tra đáp án rồi mở lại.
- *   // Lỗi (HTTP + {"error": "..."} – giao diện hiện nguyên văn trong hộp thoại):
- *   //   400 "Only study sessions and deadlines with a course can earn rewards" (activity / không có môn)
- *   //   400 "Mark this task as done first"
- *   //   409 "This task already earned its reward" | "No attempts left for this task"
- *   //   429 "You can retry in 7 min"   (đang trong thời gian chờ giữa 2 lượt)
+ * POST   /api/rewards/quest/start -> {attempt_id,
+ *     questions:[{q, options:[..]}],            // QUIZ_QUESTIONS câu trắc nghiệm, KHÔNG có đáp án
+ *     connections:{terms:[..], meanings:[..]}}  // CONNECTION_PAIRS cặp, meanings đã xáo trộn
+ *   // Một LƯỢT tính từ lúc bắt đầu (không xem trước câu hỏi rồi bỏ được). Lượt sau sinh câu hỏi MỚI.
+ *   // Lỗi: 404 "No quest today" · 409 "You already passed today's quest" | "No attempts left today" | "This quest has expired"
  *
- * POST   /api/rewards/quiz/:quiz_id/submit   {answers:[index...]}   // index bắt đầu từ 0, đúng thứ tự câu hỏi
- *        -> {correct:[index...], score, total, percent, passed,
- *            points_granted,                 // = points của việc nếu đạt, 0 nếu trượt
- *            boxes_granted,                  // 0 hoặc 1 – có hộp khi lần cộng điểm này làm đầy box_progress (và còn hạn mức)
- *            box_progress, allowance,        // trạng thái SAU khi cộng điểm
- *            reason?,                        // khi trượt, hoặc hộp đã đầy nhưng phải chờ ngày mai
- *            attempts_left, retry_after?}    // retry_after = "HH:MM" giờ được làm lại (nếu trượt và còn lượt)
- *   // [BACKEND] Chấm điểm TẤT ĐỊNH ở server (so với đáp án đã lưu). Mỗi quiz_id chỉ nộp MỘT lần.
- *   //   Đạt: cộng điểm vào points_total và box_progress, đổi ra hộp theo quy tắc ở trên, đánh dấu event đã thưởng.
- *   //   Trượt: trừ 1 lượt; hết lượt thì event vào claimed_event_ids (không thưởng nữa).
- *   //   Nên LƯU LOG điểm quiz theo môn – sau này dùng làm "learner model từ bằng chứng" (DESIGN_SUMMARY §9.3 mục 1).
- *   // Lỗi: 404 "This quiz has expired, start a new one" · 409 "This quiz was already submitted"
- *   //      400 "Answer every question before submitting"
+ * POST   /api/rewards/quest/submit {attempt_id, answers:[index...], pairs:[meaningIndex...]}
+ *        // pairs[i] = chỉ số meaning người dùng nối với terms[i]
+ *        -> {correct:[index...], correct_pairs:[meaningIndex...], score, total, percent, passed, boxes_granted, attempts_left, reason?}
+ *   // Chấm: mỗi câu trắc nghiệm 1 điểm; phần nối ý tính CONNECTION_WEIGHT điểm, chia đều cho các cặp.
+ *   // Lỗi: 404 "This attempt has expired" · 409 "This attempt was already submitted" · 400 "Answer every question before submitting"
  *
  * POST   /api/rewards/boxes/open -> {item:{id, category, name, rarity, acquired}, boxes_unopened}
  *   // [BACKEND] Rút ngẫu nhiên ở server: chọn độ hiếm theo RARITY_WEIGHTS rồi chọn 1 vật phẩm CHƯA CÓ thuộc độ hiếm đó
@@ -308,6 +320,10 @@ const API = {
   getLayout:      ()                => request("GET",    "/api/me/layout"),
   saveLayout:     (layout)          => request("PUT",    "/api/me/layout", layout),
   // hồ sơ & tùy chọn học
+  me:             ()                => request("GET",    "/api/auth/me"),
+  signup:         (body)            => request("POST",   "/api/auth/signup", body),
+  login:          (body)            => request("POST",   "/api/auth/login", body),
+  logout:         ()                => request("POST",   "/api/auth/logout"),
   getPrefs:       ()                => request("GET",    "/api/me/preferences"),
   savePrefs:      (prefs)           => request("PUT",    "/api/me/preferences", prefs),
   exportData:     ()                => request("GET",    "/api/me/export"),
@@ -347,12 +363,23 @@ const API = {
   // luyện tập
   quiz:           (source_ids, count = 5) => request("POST", "/api/quiz", { source_ids, count }),
   flashcards:     (source_ids, count = 6) => request("POST", "/api/flashcards", { source_ids, count }),
+  getInstructions: (id)            => request("GET",    `/api/courses/${id}/instructions`),
+  saveInstructions: (id, text)     => request("PUT",    `/api/courses/${id}/instructions`, { text }),
+  memory:         (id)              => request("GET",    `/api/courses/${id}/memory`),
+  setMemory:      (id, enabled)     => request("PUT",    `/api/courses/${id}/memory`, { enabled }),
+  deleteMemory:   (itemId)          => request("DELETE", `/api/memory/${itemId}`),
+  progress:       (id)              => request("GET",    `/api/courses/${id}/progress`),
+  recall:         (body)            => request("POST",   "/api/recall", body),
+  gradeShort:     (recall_id, index, answer) => request("POST", "/api/recall/grade", { recall_id, index, answer }),
+  recallResult:   (id, body)        => request("POST",   `/api/recall/${id}/result`, body),
+  recallHistory:  (course)          => request("GET",    `/api/recall?course=${encodeURIComponent(course)}`),
   recommendations: (course)         => request("GET",    "/api/recommendations" + (course ? `?course=${encodeURIComponent(course)}` : "")),
   recFeedback:    (id, useful)      => request("POST",   `/api/recommendations/${id}/feedback`, { useful }),
   // phần thưởng (gamification)
   rewards:          ()              => request("GET",    "/api/rewards"),
-  startRewardQuiz:  (event_id)      => request("POST",   "/api/rewards/quiz", { event_id }),
-  submitRewardQuiz: (quizId, answers) => request("POST", `/api/rewards/quiz/${quizId}/submit`, { answers }),
+  quest:            ()              => request("GET",    "/api/rewards/quest"),
+  startQuest:       ()              => request("POST",   "/api/rewards/quest/start"),
+  submitQuest:      (attempt_id, answers, pairs) => request("POST", "/api/rewards/quest/submit", { attempt_id, answers, pairs }),
   openBox:          ()              => request("POST",   "/api/rewards/boxes/open"),
   // avatar
   getAvatar:        ()              => request("GET",    "/api/me/avatar"),
@@ -384,7 +411,7 @@ async function request(method, path, body) {
       method, signal: ctrl.signal,
       headers: body && !isForm ? { "Content-Type": "application/json" } : undefined,
       body: body ? (isForm ? body : JSON.stringify(body)) : undefined,
-      // [BACKEND] nếu dùng cookie đăng nhập, thêm: credentials: "include"
+      credentials: "include",   // gửi cookie phiên đăng nhập (HTTP-only) – backend bật CORS kèm Access-Control-Allow-Credentials
     });
     if (!res.ok) {
       const msg = await res.json().then(j => j.error).catch(() => null);
@@ -445,7 +472,9 @@ const _db = {
   // phần thưởng: grants = các lần nhận hộp {date, boxes} (để tính hạn mức ngày/tuần);
   // tries = theo event_id {used, last, claimed, seen}; quizzes = quiz đang mở kèm ĐÁP ÁN (chỉ server được biết)
   // progress = điểm đang góp cho hộp tiếp theo
-  rewards: { points_total: 0, progress: 0, boxes: 0, inventory: [], grants: [], tries: {}, quizzes: {} },
+  rewards: { boxes: 0, inventory: [], quest: null },
+  instructions: {}, memory: {},          // theo id môn: chỉ dẫn riêng của notebook, trí nhớ của trợ lý
+  recallSets: {}, recallLog: {}, mastery: {},   // bộ Active recall đang mở; lịch sử theo môn; số lần đúng theo khái niệm   // quest = quest hôm nay (_todayQuest)
   avatar: { face: null, head: null, top: null },
   // community: xem _COMMUNITY_SEED ở cuối tệp. reports = báo cáo nội dung chờ kiểm duyệt.
   community: [], library: new Set(), reports: [],
@@ -478,12 +507,14 @@ const DEFAULT_PREFS = {
     max_minutes_per_day: 120, session_minutes: 45, horizon_days: 7, reminder_days: 3, spaced_review: true, default_mode: "answer",
   },
   confidence: { "CSC10014": 3, "Discrete Math": 2, "Physics": 3, "English": 4 },
+  instructions: "",
 };
 function _loadPrefs() {
   let saved = null; try { saved = JSON.parse(localStorage.getItem(PREFS_KEY)); } catch {}
   return { profile: { ...DEFAULT_PREFS.profile, ...saved?.profile },
            study: { ...DEFAULT_PREFS.study, ...saved?.study, horizon_days: PLAN_DAYS },   // giá trị 14 lưu từ trước được đọc thành 7
-           confidence: { ...DEFAULT_PREFS.confidence, ...saved?.confidence } };
+           confidence: { ...DEFAULT_PREFS.confidence, ...saved?.confidence },
+           instructions: typeof saved?.instructions === "string" ? saved.instructions : "" };
 }
 /* Kiểm tra hợp lệ – backend thật cũng phải làm đúng như vậy (R7): không tin dữ liệu từ trình duyệt. */
 function _validatePrefs(p) {
@@ -497,7 +528,50 @@ function _validatePrefs(p) {
   if (!(s.reminder_days >= 1 && s.reminder_days <= 7)) bad("Reminder window must be 1–7 days");
   if (!["answer", "tutor"].includes(s.default_mode)) bad("Unknown answer style");
   if (Object.values(p.confidence).some(v => !(v >= 1 && v <= 5))) bad("Confidence must be 1–5");
+  if (p.instructions != null && (typeof p.instructions !== "string" || p.instructions.length > 2000)) bad("Instructions must be 2000 characters or fewer");
   return p;
+}
+
+
+/* ---------- Tài khoản giả ----------
+   KHÔNG BAO GIỜ lưu mật khẩu: chỉ lưu muối + băm PBKDF2-SHA256 (Web Crypto) trong "mock.users" để đăng nhập lại được sau khi tải trang.
+   Phiên = "mock.session" chỉ chứa thông tin công khai {id, display_name, email}.
+   [BACKEND] Bản thật: bcrypt/argon2 ở server, phiên bằng cookie HTTP-only – trình duyệt không giữ gì liên quan mật khẩu. */
+const SESSION_KEY = "mock.session", USERS_KEY = "mock.users";
+const _session = () => { try { return JSON.parse(localStorage.getItem(SESSION_KEY)); } catch { return null; } };
+const _usersLoad = () => { try { return JSON.parse(localStorage.getItem(USERS_KEY)) || {}; } catch { return {}; } };
+const _usersSave = (u) => { try { localStorage.setItem(USERS_KEY, JSON.stringify(u)); } catch {} };
+const _hex = (buf) => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+async function _hashPw(password, saltHex) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const salt = new Uint8Array(saltHex.match(/../g).map(h => parseInt(h, 16)));
+  return _hex(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 100000 }, key, 256));
+}
+function _checkCreds(email, password) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || "").trim())) throw new Error("Enter a valid email");
+  if (String(password || "").length < 8) throw new Error("Password must be at least 8 characters");
+}
+function _startSession(user) { try { localStorage.setItem(SESSION_KEY, JSON.stringify({ user })); } catch {} return { user }; }
+async function mockSignup({ display_name, email, password } = {}) {
+  const name = String(display_name || "").trim();
+  if (!name || name.length > 40) throw new Error("Enter your name");
+  _checkCreds(email, password);
+  const key = email.trim().toLowerCase(), users = _usersLoad();
+  if (users[key]) throw new Error("An account with this email already exists");
+  const user = { id: Date.now(), display_name: name, email: key };
+  const salt = _hex(crypto.getRandomValues(new Uint8Array(16)));
+  users[key] = { user, salt, hash: await _hashPw(password, salt) };
+  _usersSave(users);
+  // hồ sơ mặc định mang tên vừa đăng ký (như backend thật làm khi tạo tài khoản)
+  const prefs = _loadPrefs(); prefs.profile.display_name = name;
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {}
+  return _startSession(user);
+}
+async function mockLogin({ email, password } = {}) {
+  _checkCreds(email, password);
+  const acc = _usersLoad()[email.trim().toLowerCase()];
+  if (!acc || acc.hash !== await _hashPw(password, acc.salt)) throw new Error("Wrong email or password");
+  return _startSession(acc.user);
 }
 
 /* Bảng định tuyến giả – mỗi dòng tương ứng 1 endpoint trong HỢP ĐỒNG ở trên. */
@@ -506,11 +580,11 @@ const _routes = [
     const ev = _db.events;
     return {
       user: _loadPrefs().profile.display_name || "there", streak: { current: 5 },
-      engagement: { columns: Array.from({ length: 12 }, (_, i) => _d(i - 11).slice(8).replace(/^0/, "")), rows: [
-        { label: "CSC10014",      levels: [0,1,2,0,1,3,1,0,2,1,3,0] },
-        { label: "Discrete Math", levels: [1,1,3,0,1,3,2,1,0,2,1,1] },
-        { label: "Physics",       levels: [0,0,2,1,2,3,1,2,2,0,3,0] },
-        { label: "English",       levels: [1,0,3,2,2,2,1,1,2,3,0,1] }] },
+      // 28 ngày gần nhất; mức giả lặp theo mẫu cố định để ảnh chụp màn hình ổn định
+      engagement: { columns: Array.from({ length: 28 }, (_, i) => _d(i - 27).slice(8).replace(/^0/, "")), rows: [
+        ["CSC10014",      [0,1,2,0,1,3,1]], ["Discrete Math", [1,1,3,0,1,3,2]],
+        ["Physics",       [0,0,2,1,2,3,1]], ["English",       [1,0,3,2,2,2,1]],
+      ].map(([label, p], r) => ({ label, levels: Array.from({ length: 28 }, (_, i) => p[(i + r * 2 + Math.floor(i / 7)) % 7]) })) },
       stats: [
         { id: "session", label: "Session",    value: "4.8h", change: 28.3 },
         { id: "gpa",     label: "GPA",        value: "3.78", change: 17.8 },
@@ -523,6 +597,10 @@ const _routes = [
   ["PATCH",  /^\/api\/goals\/(\d+)$/, (b, id) => { _db.goals.find(g => g.id == id).done = b.done; return { ok: true }; }],
   ["GET",    /^\/api\/me\/layout$/, () => { try { return JSON.parse(localStorage.getItem(LAYOUT_KEY)); } catch { return _db.layout; } }],
   ["PUT",    /^\/api\/me\/layout$/, (b) => { _db.layout = b; try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(b)); } catch {} return { ok: true }; }],
+  ["GET",    /^\/api\/auth\/me$/, () => { const s = _session(); if (!s?.user) throw new Error("Not signed in"); return s; }],
+  ["POST",   /^\/api\/auth\/signup$/, (b) => mockSignup(b)],
+  ["POST",   /^\/api\/auth\/login$/, (b) => mockLogin(b)],
+  ["POST",   /^\/api\/auth\/logout$/, () => { try { localStorage.removeItem(SESSION_KEY); } catch {} return { ok: true }; }],
   ["GET",    /^\/api\/me\/preferences$/, () => _loadPrefs()],
   ["PUT",    /^\/api\/me\/preferences$/, (b) => { _validatePrefs(b); try { localStorage.setItem(PREFS_KEY, JSON.stringify(b)); } catch {} return { ok: true }; }],
   ["GET",    /^\/api\/me\/export$/, () => ({ exported: new Date().toISOString(), preferences: _loadPrefs(), courses: _db.courses, sources: _db.sources,
@@ -595,6 +673,16 @@ const _routes = [
     { q: "Which is NOT a step of the CT pipeline?", options: ["Decompose", "Represent", "Memorize", "Verify"], answer: 2 },
     { q: "When should deterministic logic be preferred over an LLM?", options: ["When correctness must be repeatable", "Always use an LLM", "Never", "For poetry"], answer: 0 },
     { q: "What does 'routing' decide?", options: ["Colors", "Which capability handles a request", "File names", "Database size"], answer: 1 }]],
+  ["GET",    /^\/api\/courses\/(\d+)\/instructions$/, (b, id) => ({ text: _db.instructions[id] || "" })],
+  ["PUT",    /^\/api\/courses\/(\d+)\/instructions$/, (b, id) => { const t = String(b?.text ?? ""); if (t.length > 2000) throw new Error("Instructions must be 2000 characters or fewer"); _db.instructions[id] = t; return { ok: true }; }],
+  ["GET",    /^\/api\/courses\/(\d+)\/memory$/, (b, id) => _memoryOf(id)],
+  ["PUT",    /^\/api\/courses\/(\d+)\/memory$/, (b, id) => { _memoryOf(id).enabled = !!b?.enabled; return { ok: true }; }],
+  ["DELETE", /^\/api\/memory\/(\d+)$/, (b, itemId) => { Object.values(_db.memory).forEach(m => (m.items = m.items.filter(x => x.id != itemId))); return { ok: true }; }],
+  ["GET",    /^\/api\/courses\/(\d+)\/progress$/, (b, id) => mockProgress(id)],
+  ["POST",   /^\/api\/recall$/, (b) => mockRecall(b)],
+  ["POST",   /^\/api\/recall\/grade$/, (b) => mockGradeShort(b)],
+  ["POST",   /^\/api\/recall\/(\d+)\/result$/, (b, id) => mockRecallResult(id, b)],
+  ["GET",    /^\/api\/recall\?course=(.*)$/, (b, c) => _db.recallLog[decodeURIComponent(c)] || []],
   ["POST",   /^\/api\/flashcards$/, () => [
     { front: "Decomposition", back: "Breaking a complex problem into smaller, manageable parts." },
     { front: "Abstraction", back: "Hiding irrelevant detail to focus on what matters." },
@@ -604,8 +692,9 @@ const _routes = [
   ["POST",   /^\/api\/recommendations\/(\d+)\/feedback$/, (b, id) => { if (!b.useful) _db.dismissedRecs.add(+id); _db.feedback.push({ rec: +id, useful: b.useful, at: Date.now() }); return { ok: true }; }],
 
   ["GET",    /^\/api\/rewards$/, () => _rewardSummary()],
-  ["POST",   /^\/api\/rewards\/quiz$/, (b) => mockRewardQuiz(b)],
-  ["POST",   /^\/api\/rewards\/quiz\/(\d+)\/submit$/, (b, id) => mockRewardSubmit(id, b)],
+  ["GET",    /^\/api\/rewards\/quest$/, () => _questView(_todayQuest())],
+  ["POST",   /^\/api\/rewards\/quest\/start$/, () => mockQuestStart()],
+  ["POST",   /^\/api\/rewards\/quest\/submit$/, (b) => mockQuestSubmit(b)],
   ["POST",   /^\/api\/rewards\/boxes\/open$/, () => mockOpenBox()],
 
   ["GET",    /^\/api\/me\/avatar$/, () => _db.avatar],
@@ -840,34 +929,21 @@ function mockChat({ message, chat_id, course, source_ids = [], model = "auto", m
 
 
 /* =====================================================================
- * PHẦN THƯỞNG GIẢ (gamification giai đoạn 1) – KHÔNG AN TOÀN, CHỈ ĐỂ DEMO GIAO DIỆN
- * [BACKEND] Toàn bộ khối này PHẢI chạy ở server: ở đây người dùng mở DevTools là sửa được điểm, hộp, đáp án.
- *   Giữ nguyên quy tắc và con số trong REWARD_RULES (hoặc đưa vào cấu hình server), giữ nguyên dạng JSON trả về.
- *   Dữ liệu chỉ nằm trong bộ nhớ như phần còn lại của _db: tải lại trang là mất.
- * Công thức điểm là TẤT ĐỊNH (R2): cùng event + cùng nguồn + cùng ngày -> cùng điểm, giải thích được bằng points_why.
- *   minutes = buổi học: ev.minutes (không có thì session_minutes trong preferences); deadline: DEADLINE_MINUTES
- *   effort  = round(minutes / 15)
- *   urgency = số ngày tới hạn (deadline: chính nó; buổi học: deadline chưa xong gần nhất cùng môn)
- *             ≤1 ngày -> +3, ≤3 -> +2, ≤7 -> +1, còn lại / đã quá hạn -> 0
- *   density = min(3, floor(tổng số trang Sources của môn / 20))     // môn nhiều tài liệu = việc nặng hơn
- *   points  = kẹp(effort + urgency + density, MIN_POINTS, MAX_POINTS)
- * Điểm góp vào box_progress; đủ BOX_POINTS -> 1 hộp (xem _settleBoxes). Việc thường 4–6 điểm, deadline 7–9 điểm
- *   -> khoảng 3 việc thường hoặc 2 deadline thì được 1 hộp.
+ * PHẦN THƯỞNG GIẢ (quest hằng ngày) – KHÔNG AN TOÀN, CHỈ ĐỂ DEMO GIAO DIỆN
+ * [BACKEND] Toàn bộ khối này PHẢI chạy ở server (ở đây sửa được bằng DevTools). Giữ quy tắc và dạng JSON trả về.
+ * Chấm TẤT ĐỊNH (R2): so với đáp án đã lưu. 4 câu trắc nghiệm + 1 bộ nối ý 4 cặp (tính 2 điểm) = 6 điểm; đạt >= 80%.
  * ===================================================================== */
 const REWARD_RULES = {
-  PASS_PERCENT: 70,          // điểm quiz tối thiểu (%) để được cộng điểm
-  BOX_POINTS: 15,            // số điểm đổi được 1 hộp (≈ 3 việc; việc khó góp nhiều điểm hơn nên nhanh hơn)
-  DAILY_CAP: 1,              // tối đa số hộp nhận trong 1 ngày (giờ địa phương)
-  MAX_ATTEMPTS: 2,           // số lượt quiz cho mỗi việc (lần đầu + 1 lần làm lại); lượt tính từ lúc BẮT ĐẦU
-  RETRY_COOLDOWN_MIN: 10,    // số phút phải chờ trước khi làm lại
-  QUIZ_QUESTIONS: 5,         // số câu mỗi quiz
-  DEADLINE_MINUTES: 90,      // thời lượng ước tính cho một deadline (event deadline chưa có trường minutes)
-  MIN_POINTS: 2, MAX_POINTS: 15,
+  PASS_PERCENT: 80,          // điểm tối thiểu (%) để nhận hộp
+  QUIZ_QUESTIONS: 4,         // số câu trắc nghiệm mỗi lượt
+  CONNECTION_PAIRS: 4,       // số cặp nối ý mỗi lượt
+  CONNECTION_WEIGHT: 2,      // cả bộ nối ý tính bằng 2 câu
+  MAX_ATTEMPTS: 2,           // số lượt mỗi ngày (lần đầu + 1 lần làm lại với câu hỏi mới)
+  QUEST_COURSES: 2,          // tối đa số môn trong một quest
   RARITY_WEIGHTS: { common: 70, rare: 25, epic: 5 },   // tỉ lệ (%) độ hiếm khi mở hộp
 };
 
-/* Danh mục vật phẩm cho avatar mèo. id cố định – backend dùng y nguyên; hình vẽ theo id ở js/avatar.js.
-   Không có vật phẩm face = mặt mặc định "cute small mouth" của bản phác thảo nhân vật. */
+/* Danh mục vật phẩm cho avatar mèo. id cố định – backend dùng y nguyên; hình vẽ theo id ở js/avatar.js. */
 const REWARD_CATALOG = [
   { id: "face-happy",      category: "face", name: "Happy",          rarity: "common" },
   { id: "face-laugh",      category: "face", name: "Laughing",       rarity: "common" },
@@ -883,7 +959,7 @@ const REWARD_CATALOG = [
   { id: "top-robe",        category: "top",  name: "Wizard robe",    rarity: "epic" },
 ];
 
-/* Ngân hàng câu hỏi giả theo môn. [BACKEND] Bản thật: LLM sinh câu hỏi từ Sources của môn (R4), như POST /api/quiz. */
+/* Ngân hàng câu hỏi giả theo môn. [BACKEND] Bản thật: LLM sinh từ Sources + trí nhớ của notebook (R4). */
 const _REWARD_BANK = {
   "CSC10014": [
     { q: "Which is NOT a step of the CT pipeline?", options: ["Decompose", "Represent", "Memorize", "Verify"], answer: 2 },
@@ -910,7 +986,7 @@ const _REWARD_BANK = {
     { q: "Momentum is…", options: ["mass × velocity", "mass × acceleration", "force × time²", "velocity ÷ mass"], answer: 0 },
     { q: "On a frictionless incline the acceleration along the slope is…", options: ["g", "g·sinθ", "g·cosθ", "0"], answer: 1 },
   ],
-  // môn chưa có ngân hàng câu hỏi trong mock -> câu hỏi về phương pháp học
+  // môn chưa có ngân hàng câu hỏi -> câu hỏi về phương pháp học
   "*": [
     { q: "Which technique has strong evidence for long-term memory?", options: ["Rereading", "Highlighting", "Practice testing", "Cramming"], answer: 2 },
     { q: "Spacing your study sessions means…", options: ["One long session", "Several shorter sessions over days", "Studying only at night", "Skipping breaks"], answer: 1 },
@@ -920,97 +996,80 @@ const _REWARD_BANK = {
     { q: "Explaining an idea in your own words is called…", options: ["Elaboration", "Highlighting", "Skimming", "Copying"], answer: 0 },
   ],
 };
+/* Cặp thuật ngữ – nghĩa cho phần nối ý (dùng chung với Active recall). */
+const _PAIR_BANK = {
+  "CSC10014": [["Decomposition", "Split a problem into smaller parts"], ["Abstraction", "Hide detail that does not matter"], ["Routing", "Pick which capability handles a request"],
+    ["Fallback", "Safe path when a step fails"], ["Pattern recognition", "Spot what problems have in common"], ["Algorithm", "Exact steps that solve a problem"]],
+  "Discrete Math": [["Tree", "Connected graph with no cycles"], ["Bijection", "One-to-one and onto function"], ["Contrapositive", "¬q → ¬p"],
+    ["Power set", "Set of all subsets"], ["Degree", "Number of edges at a vertex"], ["Induction", "Prove a base case, then n → n+1"]],
+  "Physics": [["Inertia", "Resistance to change in motion"], ["Momentum", "Mass times velocity"], ["Newton", "Unit of force"],
+    ["Equilibrium", "Net force is zero"], ["Friction", "Force opposing sliding"], ["Acceleration", "Rate of change of velocity"]],
+  "*": [["Spacing", "Study spread over several days"], ["Retrieval practice", "Recall without looking"], ["Interleaving", "Mix topics in one session"],
+    ["Elaboration", "Explain in your own words"], ["Pomodoro", "Focused block, then a short break"], ["Dual coding", "Combine words and pictures"]],
+};
+const _shuffle = (a) => [...a].sort(() => Math.random() - 0.5);
 
-const _daysUntil = (date) => Math.round((new Date(date + "T00:00:00") - new Date(_d(0) + "T00:00:00")) / 864e5);
-
-function _rewardPoints(ev) {
-  const R = REWARD_RULES;
-  const minutes = ev.kind === "deadline" ? R.DEADLINE_MINUTES : (ev.minutes || _loadPrefs().study.session_minutes);
-  const effort = Math.round(minutes / 15);
-  const due = ev.kind === "deadline" ? ev.date
-    : _db.events.filter(e => e.kind === "deadline" && e.status !== "done" && e.course === ev.course && e.date >= _d(0)).map(e => e.date).sort()[0];
-  const days = due ? _daysUntil(due) : -1;
-  const urgency = days < 0 ? 0 : days <= 1 ? 3 : days <= 3 ? 2 : days <= 7 ? 1 : 0;
-  const pages = _db.sources.filter(s => s.course === ev.course).reduce((n, s) => n + (s.pages || 0), 0);
-  const density = Math.min(3, Math.floor(pages / 20));
-  const points = Math.min(R.MAX_POINTS, Math.max(R.MIN_POINTS, effort + urgency + density));
-  const why = `${minutes} min → ${effort} · ${due && days >= 0 ? `deadline in ${days} day${days === 1 ? "" : "s"}` : "no upcoming deadline"} → +${urgency} · ${pages} pages of sources → +${density}`;
-  return { points, why };
+/* Quest của hôm nay: tạo lười ở lần GET đầu tiên của ngày. Không có môn nào -> null. */
+function _todayQuest() {
+  const r = _db.rewards, today = _d(0);
+  if (r.quest?.date === today) return r.quest;
+  const conf = _loadPrefs().confidence;
+  const studied = [...new Set(_db.events.filter(e => e.date === today && e.kind === "study" && e.status === "done" && e.course).map(e => e.course))];
+  const weakest = _db.courses.map(c => c.name).sort((a, b) => (conf[a] ?? 3) - (conf[b] ?? 3));
+  const courses = (studied.length ? studied : weakest).slice(0, REWARD_RULES.QUEST_COURSES);
+  if (!courses.length) return (r.quest = null);
+  const why = studied.length ? `Based on today's ${courses.join(" and ")} session${courses.length > 1 ? "s" : ""}`
+    : `You rated ${courses.join(" and ")} lowest, so today's review starts there`;
+  return (r.quest = { id: _db.nextId++, date: today, courses, why, used: 0, passed: false, best: null, seen: [], attempts: {} });
 }
-
-/* Hạn mức còn lại hôm nay (giờ địa phương). */
-function _allowance() {
-  const used = _db.rewards.grants.filter(g => g.date === _d(0)).reduce((n, g) => n + g.boxes, 0);
-  return { day_left: Math.max(0, REWARD_RULES.DAILY_CAP - used), day_cap: REWARD_RULES.DAILY_CAP, day_resets: _d(1) };
+function _questView(q) {
+  if (!q) return null;
+  const R = REWARD_RULES, left = R.MAX_ATTEMPTS - q.used;
+  return { id: q.id, date: q.date, expires: `${q.date}T23:59`, courses: q.courses, why: q.why,
+    status: q.passed ? "passed" : left ? "open" : "failed", attempts_left: left, pass_percent: R.PASS_PERCENT,
+    quiz_questions: R.QUIZ_QUESTIONS, connection_pairs: R.CONNECTION_PAIRS, best_percent: q.best };
 }
-
-/* Đổi điểm ra hộp: đủ BOX_POINTS và hôm nay còn hạn mức -> 1 hộp, trừ BOX_POINTS (điểm dư giữ lại).
-   Sau đó progress không vượt quá 1 hộp đầy -> không "để dành" để nhận nhiều hộp liền nhau.
-   Gọi sau mỗi lần cộng điểm VÀ ở GET /api/rewards (hộp đầy từ hôm qua -> trao hôm nay). Trả về số hộp vừa trao (0/1). */
-function _settleBoxes() {
-  const r = _db.rewards, R = REWARD_RULES;
-  let granted = 0;
-  if (r.progress >= R.BOX_POINTS && _allowance().day_left) {
-    r.progress -= R.BOX_POINTS; r.boxes++; r.grants.push({ date: _d(0), boxes: 1 }); granted = 1;
-  }
-  r.progress = Math.min(r.progress, R.BOX_POINTS);
-  return granted;
-}
-const _boxProgress = () => ({ points: _db.rewards.progress, needed: REWARD_RULES.BOX_POINTS });
 
 function _rewardSummary() {
   const r = _db.rewards;
-  _settleBoxes();
-  return {
-    points_total: r.points_total, box_progress: _boxProgress(), boxes_unopened: r.boxes, allowance: _allowance(),
-    claimed_event_ids: Object.entries(r.tries).filter(([, t]) => t.claimed || t.used >= REWARD_RULES.MAX_ATTEMPTS).map(([id]) => +id),
-    inventory: r.inventory, catalog_left: REWARD_CATALOG.length - r.inventory.length,
-  };
+  return { boxes_unopened: r.boxes, inventory: r.inventory, catalog_left: REWARD_CATALOG.length - r.inventory.length };
 }
 
-function mockRewardQuiz({ event_id }) {
-  const R = REWARD_RULES, ev = _db.events.find(e => e.id == event_id);
-  if (!ev) throw new Error("This task no longer exists");
-  if (!["study", "deadline"].includes(ev.kind) || !ev.course) throw new Error("Only study sessions and deadlines with a course can earn rewards");
-  if (ev.status !== "done") throw new Error("Mark this task as done first");
-  const t = (_db.rewards.tries[ev.id] ||= { used: 0, last: 0, claimed: false, seen: [] });
-  if (t.claimed) throw new Error("This task already earned its reward");
-  if (t.used >= R.MAX_ATTEMPTS) throw new Error("No attempts left for this task");
-  const wait = Math.ceil((t.last + R.RETRY_COOLDOWN_MIN * 60000 - Date.now()) / 60000);
-  if (t.used && wait > 0) throw new Error(`You can retry in ${wait} min`);
-  // làm lại thì ưu tiên câu CHƯA gặp (bản thật: LLM sinh câu mới)
-  const bank = [...(_REWARD_BANK[ev.course] || _REWARD_BANK["*"])].sort(() => Math.random() - 0.5)
-    .sort((x, y) => t.seen.includes(x.q) - t.seen.includes(y.q)).slice(0, R.QUIZ_QUESTIONS);
-  t.seen.push(...bank.map(x => x.q)); t.used++; t.last = Date.now();   // lượt tính từ lúc bắt đầu: không xem trước câu hỏi rồi bỏ được
-  const { points, why } = _rewardPoints(ev);
-  const id = _db.nextId++;
-  _db.rewards.quizzes[id] = { event_id: ev.id, answers: bank.map(x => x.answer), points, submitted: false };
-  return { quiz_id: id, event_id: ev.id, course: ev.course, points, points_why: why, box_progress: _boxProgress(),
-    pass_percent: R.PASS_PERCENT, attempts_left: R.MAX_ATTEMPTS - t.used, questions: bank.map(({ q, options }) => ({ q, options })) };
+function mockQuestStart() {
+  const R = REWARD_RULES, q = _todayQuest();
+  if (!q) throw new Error("No quest today");
+  if (q.date !== _d(0)) throw new Error("This quest has expired");
+  if (q.passed) throw new Error("You already passed today's quest");
+  if (q.used >= R.MAX_ATTEMPTS) throw new Error("No attempts left today");
+  // câu CHƯA gặp được ưu tiên (bản thật: LLM sinh câu mới cho mỗi lượt)
+  const bank = _shuffle(q.courses.flatMap(c => _REWARD_BANK[c] || _REWARD_BANK["*"])).sort((x, y) => q.seen.includes(x.q) - q.seen.includes(y.q)).slice(0, R.QUIZ_QUESTIONS);
+  const pairs = _shuffle(_PAIR_BANK[q.courses[0]] || _PAIR_BANK["*"]).sort((x, y) => q.seen.includes(x[0]) - q.seen.includes(y[0])).slice(0, R.CONNECTION_PAIRS);
+  const order = _shuffle(pairs.map((_, i) => i));            // order[k] = cặp nào đứng ở vị trí meaning k
+  q.seen.push(...bank.map(x => x.q), ...pairs.map(p => p[0])); q.used++;   // lượt tính từ lúc bắt đầu
+  const attempt_id = _db.nextId++;
+  q.attempts[attempt_id] = { answers: bank.map(x => x.answer), pairs: pairs.map((_, i) => order.indexOf(i)), submitted: false };
+  return { attempt_id, questions: bank.map(({ q, options }) => ({ q, options })),
+    connections: { terms: pairs.map(p => p[0]), meanings: order.map(i => pairs[i][1]) } };
 }
 
-function mockRewardSubmit(id, { answers } = {}) {
-  const R = REWARD_RULES, r = _db.rewards, qz = r.quizzes[id];
-  if (!qz) throw new Error("This quiz has expired, start a new one");
-  if (qz.submitted) throw new Error("This quiz was already submitted");
-  if (!Array.isArray(answers) || answers.length !== qz.answers.length) throw new Error("Answer every question before submitting");
-  qz.submitted = true;
-  const t = r.tries[qz.event_id]; t.last = Date.now();
-  const score = answers.filter((a, i) => a === qz.answers[i]).length, total = qz.answers.length;
+function mockQuestSubmit({ attempt_id, answers, pairs } = {}) {
+  const R = REWARD_RULES, q = _db.rewards.quest, a = q?.attempts[attempt_id];
+  if (!a || q.date !== _d(0)) throw new Error("This attempt has expired");
+  if (a.submitted) throw new Error("This attempt was already submitted");
+  if (!Array.isArray(answers) || answers.length !== a.answers.length || !Array.isArray(pairs) || pairs.length !== a.pairs.length)
+    throw new Error("Answer every question before submitting");
+  a.submitted = true;
+  const quizScore = answers.filter((x, i) => x === a.answers[i]).length;
+  const pairScore = pairs.filter((x, i) => x === a.pairs[i]).length / a.pairs.length * R.CONNECTION_WEIGHT;
+  const total = a.answers.length + R.CONNECTION_WEIGHT, score = quizScore + pairScore;
   const percent = Math.round(score / total * 100), passed = percent >= R.PASS_PERCENT;
-  const attempts_left = R.MAX_ATTEMPTS - t.used;
-  let boxes = 0, points = 0, reason, retry_after;
-  if (passed) {
-    points = qz.points; t.claimed = true;
-    r.points_total += points; r.progress += points;
-    boxes = _settleBoxes();
-    if (!boxes && r.progress >= R.BOX_POINTS) reason = `Your next box is full. You can get ${R.DAILY_CAP} box a day, so it arrives tomorrow.`;
-  } else if (attempts_left) {
-    retry_after = new Date(t.last + R.RETRY_COOLDOWN_MIN * 60000).toTimeString().slice(0, 5);
-    reason = `You need ${R.PASS_PERCENT}% to earn points. You can try once more from ${retry_after}, with new questions.`;
-  } else reason = `You need ${R.PASS_PERCENT}% to earn points. That was your last attempt for this task.`;
-  return { correct: qz.answers, score, total, percent, passed, points_granted: points, boxes_granted: boxes,
-    box_progress: _boxProgress(), allowance: _allowance(), reason, attempts_left, retry_after };
+  q.best = Math.max(q.best ?? 0, percent);
+  let boxes_granted = 0, reason;
+  if (passed) { q.passed = true; _db.rewards.boxes++; boxes_granted = 1; }
+  else reason = q.used < R.MAX_ATTEMPTS ? `You need ${R.PASS_PERCENT}% for a box. You have one more try today, with new questions.`
+    : `You need ${R.PASS_PERCENT}% for a box. That was your last try today – a new quest comes tomorrow.`;
+  return { correct: a.answers, correct_pairs: a.pairs, score: Math.round(score * 10) / 10, total, percent, passed, boxes_granted,
+    attempts_left: R.MAX_ATTEMPTS - q.used, reason };
 }
 
 function mockOpenBox() {
@@ -1026,6 +1085,85 @@ function mockOpenBox() {
   const item = { ...pool[Math.floor(Math.random() * pool.length)], acquired: _d(0) };
   r.boxes--; r.inventory.push(item);
   return { item, boxes_unopened: r.boxes };
+}
+
+
+/* =====================================================================
+ * NOTEBOOK: chỉ dẫn, trí nhớ, tiến độ, Active recall (giả lập – xem hợp đồng ở đầu tệp)
+ * ===================================================================== */
+const _courseName = (id) => _db.courses.find(c => c.id == id)?.name;
+function _memoryOf(id) {
+  return (_db.memory[id] ||= { enabled: true, items: [] });
+}
+// trí nhớ mẫu: điều trợ lý "đã biết" về người học ở từng môn
+const _SEED_MEMORY = {
+  1: [["preference", "Prefers a short example before the definition"], ["concept", "Understands decomposition; mixes up abstraction and pattern recognition"],
+      ["milestone", "Finished Lecture 3 on the CT pipeline"]],
+  2: [["concept", "Can count edges in complete graphs; unsure about contrapositive proofs"], ["preference", "Wants step-by-step proofs, not just answers"]],
+  3: [["concept", "Applies F = ma correctly; forgets friction direction on inclines"]],
+};
+Object.entries(_SEED_MEMORY).forEach(([id, rows]) => (_memoryOf(id).items = rows.map(([kind, text], i) => ({ id: _db.nextId++, kind, text, created: _d(-6 + i) }))));
+
+function _conceptsOf(course) { return (_PAIR_BANK[course] || _PAIR_BANK["*"]).map(p => p[0]); }
+function mockProgress(id) {
+  const course = _courseName(id); if (!course) throw new Error("Notebook not found");
+  const m = _db.mastery[course] || {};
+  const concepts = _conceptsOf(course).map(name => ({ name, status: (m[name] || 0) >= 2 ? "learned" : name in m ? "learning" : "not_started" }));
+  const milestones = _db.events.filter(e => e.course === course && e.kind === "deadline").sort((a, b) => a.date.localeCompare(b.date))
+    .map(e => ({ title: e.title, date: e.date, done: e.status === "done" }));
+  const weak = concepts.find(c => c.status === "learning") || concepts.find(c => c.status === "not_started");
+  return { concepts, milestones, next: weak ? { concept: weak.name, why: weak.status === "learning" ? "You missed it last time" : "Not practised yet" } : null };
+}
+
+/* Active recall: dựng câu hỏi từ ngân hàng giả theo môn. [BACKEND] Bản thật: LLM sinh từ source_ids (R4). */
+function mockRecall({ course, form = "mix", count = 5 } = {}) {
+  if (![5, 10, 15].includes(+count)) throw new Error("Pick 5, 10 or 15 questions");
+  if (!["quiz", "short", "connect", "mix"].includes(form)) throw new Error("Unknown question form");
+  const bank = _REWARD_BANK[course] || _REWARD_BANK["*"], pairs = _PAIR_BANK[course] || _PAIR_BANK["*"];
+  const others = _PAIR_BANK["*"].map(p => p[0]);
+  const make = {
+    single: (i) => { const x = bank[i % bank.length]; return { type: "single", q: x.q, options: x.options, answer: x.answer }; },
+    truefalse: (i) => { const p = pairs[i % pairs.length], wrong = pairs[(i + 1) % pairs.length], t = i % 2 === 0;
+      return { type: "truefalse", q: `“${p[0]}” means: ${t ? p[1] : wrong[1]}`, answer: t, concept: p[0] }; },
+    multi: (i) => { const mine = _shuffle(pairs).slice(0, 2).map(p => p[0]), opts = _shuffle([...mine, ..._shuffle(others).slice(0, 2)]);
+      return { type: "multi", q: `Which of these are ideas from ${course || "this course"}? Pick all that apply.`, options: opts, answer: opts.map((o, k) => mine.includes(o) ? k : -1).filter(k => k >= 0) }; },
+    short: (i) => { const p = pairs[i % pairs.length]; return { type: "short", q: `In your own words, what is ${p[0].toLowerCase()}?`, concept: p[0] }; },
+  };
+  const kinds = { quiz: ["single", "truefalse", "multi"], short: ["short"], connect: [], mix: ["single", "short", "truefalse", "multi"] }[form];
+  const items = [];
+  // nối ý: một bộ 4 cặp tính bằng 2 câu (form "connect" = toàn bộ là các bộ nối ý)
+  const sets = form === "connect" ? Math.ceil(count / 4) : form === "mix" ? 1 : 0;
+  for (let s = 0; s < sets; s++) {
+    const pick = _shuffle(pairs).slice(0, 4), order = _shuffle([0, 1, 2, 3]);
+    items.push({ type: "connect", terms: pick.map(p => p[0]), meanings: order.map(k => pick[k][1]), answer: pick.map((_, k) => order.indexOf(k)) });
+  }
+  const left = form === "connect" ? 0 : count - sets * 2;
+  for (let i = 0; i < left; i++) items.push(make[kinds[i % kinds.length]](i + Math.floor(Math.random() * 7)));
+  const id = _db.nextId++;
+  _db.recallSets[id] = { course, items };
+  return { id, items };
+}
+// chấm tự luận giả: đủ từ khóa của đáp án mẫu là đúng. [BACKEND] LLM chấm theo đáp án mẫu + giải thích.
+function mockGradeShort({ recall_id, index, answer = "" } = {}) {
+  const it = _db.recallSets[recall_id]?.items[index];
+  if (!it || it.type !== "short") throw new Error("This question has expired");
+  const pairs = _PAIR_BANK[_db.recallSets[recall_id].course] || _PAIR_BANK["*"];
+  const model = (pairs.find(p => p[0] === it.concept) || [it.concept, ""])[1];
+  const keys = model.toLowerCase().match(/[a-z]{4,}/g) || [], words = answer.toLowerCase();
+  const hit = keys.filter(k => words.includes(k)).length;
+  const correct = String(answer).trim().length >= 3 && hit >= Math.max(1, Math.ceil(keys.length / 2));
+  return { correct, model_answer: model, feedback: correct ? "You covered the key idea." : `Missing the key idea: ${model.toLowerCase()}.` };
+}
+function mockRecallResult(id, { score, total, concepts = [] } = {}) {
+  const set = _db.recallSets[id]; if (!set) throw new Error("This set has expired");
+  if (!(score >= 0 && total > 0 && score <= total)) throw new Error("Invalid score");
+  const m = (_db.mastery[set.course] ||= {});
+  concepts.forEach(c => { m[c.name] = (m[c.name] || 0) + (c.correct ? 1 : 0); });
+  const forms = new Set(set.items.map(x => x.type));
+  // count = số câu người dùng chọn (bộ nối ý tính 2) = total; giờ theo GIỜ ĐỊA PHƯƠNG như mọi ngày giờ khác
+  (_db.recallLog[set.course] ||= []).unshift({ id: +id, created: `${_d(0)} ${new Date().toTimeString().slice(0, 5)}`,
+    form: forms.size > 2 ? "mix" : forms.has("short") ? "short" : forms.has("connect") ? "connect" : "quiz", count: total, score, total });
+  return { ok: true };
 }
 
 /* ---------- Avatar (giai đoạn 2): chỉ lưu id đang mặc; kiểm tra sở hữu + đúng loại (R7) ---------- */

@@ -7,12 +7,13 @@
  *   data-font="default|readable|serif"  -> biến --font
  *   style="--ts: 1.143"          -> hệ số cỡ chữ; mọi font-size trong style.css nhân với --ts
  *   class="reduce-motion"        -> tắt chuyển động (giống cài đặt "Reduce motion" của hệ điều hành)
+ *   class="reduce-transparency"  -> bề mặt kính thành màu đặc, tắt blur (giống "Reduce transparency" của hệ điều hành)
  *   Chủ đề "system" = theo hệ điều hành (prefers-color-scheme) và tự đổi khi người dùng đổi cài đặt máy.
  * [BACKEND] Không cần endpoint: giao diện là lựa chọn của TỪNG THIẾT BỊ (điện thoại tối, laptop sáng...),
  *   giống cách Notion / hệ điều hành làm. Tùy chọn học tập thì lưu ở server (/api/me/preferences).
  * ===================================================================== */
 const APPEARANCE_KEY = "sc.appearance";
-const APPEARANCE_DEFAULT = { theme: "system", font: "default", text_size: "default", reduce_motion: false };
+const APPEARANCE_DEFAULT = { theme: "system", font: "default", text_size: "default", reduce_motion: false, reduce_transparency: false };
 const TEXT_SIZES = { small: 0.93, default: 1, large: 1.143, larger: 1.286 };   // 13 / 14 / 16 / 18px cho chữ thường
 // Phông thêm chỉ tải khi người dùng chọn (Google Fonts). Không có mạng -> dùng phông dự phòng trong style.css.
 const FONT_FILES = {
@@ -36,12 +37,13 @@ function applyAppearance(a = loadAppearance()) {
   root.dataset.font = a.font in FONT_FILES ? a.font : "default";
   root.style.setProperty("--ts", TEXT_SIZES[a.text_size] || 1);
   root.classList.toggle("reduce-motion", !!a.reduce_motion);
+  root.classList.toggle("reduce-transparency", !!a.reduce_transparency);
   if (FONT_FILES[a.font] && !document.querySelector(`link[data-font-file="${a.font}"]`)) {
     const l = document.createElement("link");
     l.rel = "stylesheet"; l.href = FONT_FILES[a.font]; l.dataset.fontFile = a.font;
     document.head.appendChild(l);
   }
-  document.querySelectorAll('meta[name="theme-color"]').forEach(m => (m.content = dark ? "#121211" : "#f2f2ef"));
+  document.querySelectorAll('meta[name="theme-color"]').forEach(m => (m.content = dark ? "#0d0c1f" : "#eef0fb"));
 }
 // "system": đổi theo hệ điều hành ngay khi người dùng đổi cài đặt máy
 systemDark.addEventListener?.("change", () => { if (loadAppearance().theme === "system") applyAppearance(); });

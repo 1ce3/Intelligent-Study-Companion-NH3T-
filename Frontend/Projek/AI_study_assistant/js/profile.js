@@ -1,19 +1,16 @@
 /* =====================================================================
- * js/profile.js – chế độ PROFILE & SETTINGS (#/profile[/<tab>])
- *   Profile       : tên hiển thị, ngành, năm học • ĐỘ TỰ TIN từng môn (mô hình người học đơn giản)
- *   Study plan    : THỜI GIAN RẢNH theo tuần • giới hạn/ngày • độ dài buổi • độ dài kế hoạch • ôn ngắt quãng
- *                   • nhắc deadline trước N ngày • chế độ trả lời mặc định (Answer/Tutor)
- *   Appearance    : chủ đề (System/Light/Dark) • phông chữ • cỡ chữ • giảm chuyển động  (theo thiết bị – js/appearance.js)
- *   Data & privacy: dữ liệu nào được lưu • tải toàn bộ dữ liệu (JSON) • xóa dữ liệu trên thiết bị này
- *   Rewards       : điểm • hạn mức hộp ngày/tuần • mở hộp • kho đồ cho avatar (gamification giai đoạn 1, xem js/rewards.js)
- *
- * Vì sao trang này quan trọng với đề tài: "available time" và "learner modeling" là ĐẦU VÀO của bộ xếp lịch.
- * Mỗi tùy chọn đều ghi rõ nó ảnh hưởng gì ("Used for …") và hiện kết quả ngay bên cạnh (vd tổng giờ rảnh/tuần).
- * Một kiểu lưu cho cả trang: mỗi điều khiển TỰ LƯU khi đổi và hiện dấu "Saved" – không có nút Save.
- * [BACKEND] GET/PUT /api/me/preferences, GET /api/me/export (xem shared/api.js). Appearance không gửi lên server.
+ * js/profile.js – PROFILE & SETTINGS (#/profile[/<tab>]), 4 tab:
+ *   Profile       : tên, ngành, năm học • avatar mèo (mặc đồ) • hộp thưởng và kho đồ (js/rewards.js)
+ *   Personalize   : chỉ dẫn chung cho trợ lý • độ tự tin từng môn • thời gian rảnh, độ dài buổi, giới hạn/ngày, nhắc deadline, chế độ trả lời
+ *   Appearance    : chủ đề, phông, cỡ chữ, giảm chuyển động, giảm trong suốt (theo thiết bị – js/appearance.js)
+ *   Data & privacy: dữ liệu được lưu • tải JSON • xóa cài đặt trên thiết bị
+ * URL cũ vẫn chạy: #/profile/study -> Personalize, #/profile/rewards -> Profile (TAB_ALIAS).
+ * Mỗi điều khiển TỰ LƯU khi đổi và hiện "Saved" – không có nút Save.
+ * [BACKEND] GET/PUT /api/me/preferences, GET /api/me/export, GET /api/rewards, PUT /api/me/avatar (xem shared/api.js).
  * ===================================================================== */
 
-const PROFILE_TABS = { profile: "Profile", study: "Study plan", appearance: "Appearance", data: "Data & privacy", rewards: "Avatar & rewards" };
+const PROFILE_TABS = { profile: "Profile", personalize: "Personalize", appearance: "Appearance", data: "Data & privacy" };
+const TAB_ALIAS = { study: "personalize", rewards: "profile" };   // giữ link cũ
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 // Khớp với hợp đồng /api/me/preferences: mỗi khung dài 3 giờ, bắt đầu lúc 08:00 / 14:00 / 19:00
@@ -28,13 +25,17 @@ async function loadPrefs() {
 }
 
 async function loadProfile(tab) {
+  tab = TAB_ALIAS[tab] || tab;
   profileTab = tab in PROFILE_TABS ? tab : "profile";
   setTitle("Profile & settings");
   $("#pageActions").innerHTML = `<span class="save-stamp" id="saveStamp" aria-live="polite"></span>`;
-  if (!state.prefs) await loadPrefs();
-  if (!state.events.length) state.events = await API.listEvents();   // để xem trước "Up next" ở tab Study plan
+  if (isGuest()) profileTab = "appearance";   // khách: chỉ Appearance (lưu theo thiết bị, không cần server)
+  else {
+    if (!state.prefs) await loadPrefs();
+    if (!state.events.length) state.events = await API.listEvents();
+  }   // để xem trước "Up next" ở tab Personalize
   if (profileTab === "appearance") Object.keys(FONT_FILES).forEach(f => applyFontFile(f));   // để xem trước được mọi phông
-  if (profileTab === "rewards") { state.rewards = await API.rewards(); lastOpened = null; }
+  if (profileTab === "profile") { [state.rewards, state.quest] = await Promise.all([API.rewards(), API.quest()]); lastOpened = null; }
   renderProfile();
 }
 loaders.profile = loadProfile;
@@ -49,6 +50,7 @@ function applyFontFile(f) {
 $("#profileTabs").addEventListener("click", (e) => {
   const t = e.target.closest("[data-profile-tab]"); if (!t) return;
   e.preventDefault();
+  if (isGuest() && t.dataset.profileTab !== "appearance") return showLock("your profile");   // khách chỉ có Appearance
   history.replaceState(null, "", `#/profile/${t.dataset.profileTab}`);
   loadProfile(t.dataset.profileTab);
 });
@@ -59,7 +61,7 @@ function renderProfile() {
   const focusKey = document.activeElement?.dataset?.k;
   $$("[data-profile-tab]").forEach(t => { const on = t.dataset.profileTab === profileTab; t.classList.toggle("active", on); t.setAttribute("aria-selected", on); });
   const body = $("#profileBody");
-  body.innerHTML = { profile: profileTabHTML, study: studyTabHTML, appearance: appearanceTabHTML, data: dataTabHTML, rewards: rewardsTabHTML }[profileTab]();
+  body.innerHTML = { profile: () => profileTabHTML() + rewardsTabHTML(), personalize: personalizeTabHTML, appearance: appearanceTabHTML, data: dataTabHTML }[profileTab]();
   if (focusKey) $(`[data-k="${focusKey}"]`, body)?.focus();
 }
 
@@ -77,6 +79,19 @@ const toggle = (key, on, label) => `<button type="button" class="switch" role="s
 function profileTabHTML() {
   const p = state.prefs.profile, name = p.display_name || "there";
   const years = ["1st year", "2nd year", "3rd year", "4th year", "Graduate"];
+  return setRow("About you", "How the assistant addresses you and what you study.",
+      `<label class="field"><span>Display name</span><input data-k="display_name" data-text="profile.display_name" value="${esc(p.display_name)}" maxlength="40" autocomplete="nickname"></label>
+       <div class="two-col">
+         <label class="field"><span>Program</span><input data-k="program" data-text="profile.program" value="${esc(p.program)}" maxlength="60" placeholder="e.g. Computer Science"></label>
+         <label class="field"><span>Year</span><select data-k="year" data-text="profile.year">${years.map(y => `<option ${y === p.year ? "selected" : ""}>${y}</option>`).join("")}</select></label>
+       </div>
+       <div class="preview-line">${ico("home")}<span>Home will greet you with “<b>${esc(greeting())}, ${esc(name)}.</b>”</span></div>`)
+    + setRow("Account", "The email you log in with.",
+      `<div class="box-row"><span>${esc(state.account?.email || "")}</span><button type="button" class="pill-btn" data-logout>Log out</button></div>`);
+}
+
+/* ---------- tab Personalize: chỉ dẫn cho trợ lý + đầu vào của bộ xếp lịch ---------- */
+function confidenceRowHTML() {
   const courses = state.courses.map(c => {
     const v = state.prefs.confidence[c.name] ?? 3;
     return `<div class="conf-row">
@@ -86,22 +101,14 @@ function profileTabHTML() {
         <span class="conf-word num">${CONFIDENCE_LABELS[v]}</span>
       </div>`;
   }).join("") || `<p class="empty-note">No courses yet. Add one with the ＋ next to Notebooks in the sidebar.</p>`;
-  return setRow("About you", "How the assistant addresses you and what you study.",
-      `<label class="field"><span>Display name</span><input data-k="display_name" data-text="profile.display_name" value="${esc(p.display_name)}" maxlength="40" autocomplete="nickname"></label>
-       <div class="two-col">
-         <label class="field"><span>Program</span><input data-k="program" data-text="profile.program" value="${esc(p.program)}" maxlength="60" placeholder="e.g. Computer Science"></label>
-         <label class="field"><span>Year</span><select data-k="year" data-text="profile.year">${years.map(y => `<option ${y === p.year ? "selected" : ""}>${y}</option>`).join("")}</select></label>
-       </div>
-       <div class="preview-line">${ico("home")}<span>Home will greet you with “<b>${esc(greeting())}, ${esc(name)}.</b>”</span></div>`)
-    + setRow("How confident are you in each course?",
+  return setRow("How confident are you in each course?",
       "Be honest – this is only used to share out your study time. Lower confidence means more and earlier sessions for that course.",
       `<div class="conf-list">${courses}</div>
        <p class="muted small conf-legend">1 Lost · 2 Shaky · 3 Okay · 4 Good · 5 Confident</p>`,
       "Learner model → the planner ranks courses rated 1–2 first and gives their deadlines an extra session.");
 }
 
-/* ---------- tab Study plan ---------- */
-function studyTabHTML() {
+function personalizeTabHTML() {
   const s = state.prefs.study;
   const freeBlocks = s.availability.reduce((n, d) => n + d.length, 0);
   const freeHours = freeBlocks * BLOCK_HOURS;
@@ -116,7 +123,13 @@ function studyTabHTML() {
     </div>
     <p class="preview-line">${ico("clock")}<span><b class="num">${freeHours} h</b> free per week · the planner will use at most <b class="num">${fmtHours(usable)}</b> because of your daily limit.</span></p>`;
   const soonList = (state.events || []).filter(e => e.kind === "deadline" && e.status !== "done" && e.date >= today() && daysFromToday(e.date) <= s.reminder_days);
-  return setRow("When are you free to study?", "Tap the times you can usually study. Sessions are only ever placed inside these slots.",
+  // chỉ dẫn chung: lưu khi rời ô (data-text), giới hạn 2000 ký tự khớp kiểm tra phía server
+  const instructions = setRow("Instructions for the assistant", "Tell the assistant how you like to learn. It follows this in every chat. A notebook's own instructions win if the two disagree.",
+      `<label class="field"><span class="sr">Instructions</span><textarea data-k="instructions" data-text="instructions" rows="6" maxlength="2000"
+         placeholder="e.g. Explain with a small example first. Use Vietnamese for hard terms. Keep answers under 200 words.">${esc(state.prefs.instructions || "")}</textarea></label>
+       <p class="muted small">Up to 2000 characters. Saved when you click outside the box.</p>`,
+      "Every chat → added to what the assistant reads before answering.");
+  return instructions + confidenceRowHTML() + setRow("When are you free to study?", "Tap the times you can usually study. Sessions are only ever placed inside these slots.",
       grid, "Scheduling → the planner fills these slots, earliest deadline first.")
     + setRow("Session length and daily limit", "Shorter sessions are easier to start; the daily limit stops the plan from overloading a day.",
       `<div class="field"><span>Session length</span>${seg("session_minutes", [[25, "25 min"], [45, "45 min"], [60, "60 min"], [90, "90 min"]], s.session_minutes)}</div>
@@ -149,7 +162,7 @@ function appearanceTabHTML() {
       <span class="font-sample" style="font-family:${family}" aria-hidden="true">Aa 1Il</span><b>${label}</b><small class="muted">${desc}</small></button>`;
   return `<p class="device-note">${ico("cpu")}Appearance is saved on this device only, so your phone and laptop can look different.</p>`
     + setRow("Theme", "Light, dark, or follow your device.",
-      `<div class="choices">${themeCard("system", "System", "Matches your device")}${themeCard("light", "Light", "Paper and ink")}${themeCard("dark", "Dark", "Easier at night")}</div>`)
+      `<div class="choices">${themeCard("system", "System", "Matches your device")}${themeCard("light", "Light", "Frosted glass on soft color")}${themeCard("dark", "Dark", "Easier at night")}</div>`)
     + setRow("Font", "Pick the one that is easiest for you to read for a long time.",
       // tên phông dùng nháy đơn vì nằm trong thuộc tính style="…"
       `<div class="choices">${fontCard("default", "Default", "'Instrument Sans', sans-serif", "Clean and compact")}
@@ -161,6 +174,9 @@ function appearanceTabHTML() {
     + setRow("Motion", "Animations are already short. Turn this on to remove them completely.",
       `<div class="switch-row">${toggle("reduce_motion", !!a.reduce_motion, "Reduce motion").replace(/data-set=/g, "data-look-switch=")}
         <div><b>Reduce motion</b><p class="muted small">Your device's “reduce motion” setting is always respected, even with this off.</p></div></div>`)
+    + setRow("Transparency", "Glass panels show a soft blur of the background. Turn this on for solid panels.",
+      `<div class="switch-row">${toggle("reduce_transparency", !!a.reduce_transparency, "Reduce transparency").replace(/data-set=/g, "data-look-switch=")}
+        <div><b>Reduce transparency</b><p class="muted small">Your device's “reduce transparency” setting is always respected, even with this off.</p></div></div>`)
     + `<div class="set-foot"><button type="button" class="pill-btn" data-look-reset>Reset appearance</button></div>`;
 }
 
@@ -172,7 +188,7 @@ function dataTabHTML() {
         <li><b>Courses and source files</b><span class="muted">used to answer questions and plan your week</span></li>
         <li><b>Chats, notes and calendar</b><span class="muted">including plans you approved</span></li>
         <li><b>Feedback</b><span class="muted">your thumbs up/down, used to measure which answers help</span></li>
-        <li><b>Rewards</b><span class="muted">points, boxes, items you own and your reward quiz scores</span></li>
+        <li><b>Rewards</b><span class="muted">boxes, items you own and your daily quest scores</span></li>
         <li><b>On this device only</b><span class="muted">appearance, home layout, panel and sidebar state</span></li>
       </ul>`)
     + setRow("Download your data", "A copy of everything above in one JSON file.",
@@ -187,8 +203,17 @@ function dataTabHTML() {
 const ITEM_CATEGORIES = [["face", "Face"], ["head", "Head"], ["top", "Top"]];
 let lastOpened = null;   // vật phẩm vừa mở, hiện ngay dưới nút "Open a box"
 const rarityChip = (r) => `<em class="rarity r-${esc(r)}">${esc(r)}</em>`;
+// trạng thái quest hôm nay (GET /api/rewards/quest) + nút mở (js/rewards.js -> openQuest)
+function questStatusHTML() {
+  const q = state.quest;
+  if (!q) return `<p class="muted">No quest yet. Add a course with the ＋ next to Notebooks and the assistant will build one each day.</p>`;
+  const line = { open: `Ready: ${esc(q.why)}. About 3 minutes, ${q.attempts_left} ${q.attempts_left === 1 ? "try" : "tries"} left.`,
+    passed: `Done for today – you scored ${q.best_percent}%. A new quest comes tomorrow.`,
+    failed: `No tries left today (best ${q.best_percent}%). A new quest comes tomorrow.` }[q.status];
+  return `<div class="box-row"><span>${line}</span>${q.status === "open" ? `<button type="button" class="send" data-open-quest>${ico("gift")}Start quest</button>` : ""}</div>`;
+}
 function rewardsTabHTML() {
-  const r = state.rewards, a = r.allowance, eq = state.avatar || {};
+  const r = state.rewards, eq = state.avatar || {};
   // mỗi loại: "Default"/"None" + các món đã có; bấm để mặc
   const picker = ([cat, label]) => {
     const own = r.inventory.filter(i => i.category === cat);
@@ -199,27 +224,19 @@ function rewardsTabHTML() {
     return `<div class="inv-group"><h3>${label} <span class="count">${own.length}</span></h3>
       <div class="inv-items">${opt(null, cat === "face" ? "Default" : "None")}${own.map(i => opt(i.id, esc(i.name), i.rarity)).join("")}</div></div>`;
   };
-  const full = r.catalog_left === 0, usedToday = a.day_cap - a.day_left;
+  const full = r.catalog_left === 0;
   return setRow("Your avatar", "Dress your cat with items from your boxes. It shows next to your name and on notebooks you share with the community.",
       `<div class="avatar-stage"><div class="avatar-big">${avatarSVG(eq, { label: "Your avatar" })}</div>
          <div class="avatar-pick">${ITEM_CATEGORIES.map(picker).join("")}</div></div>
        <p class="muted small">${r.catalog_left ? `${r.catalog_left} more item${r.catalog_left === 1 ? "" : "s"} to find in boxes.` : "You have every item."}</p>`)
-    + setRow("How rewards work", "Finish a study session or a deadline, then pass a short quiz on that course. Each pass adds points; harder tasks add more. Fill the bar to get a box – about one box every three tasks.",
-      `<p class="reward-total"><b class="num">${r.points_total}</b> points earned</p>
-       ${boxMeterHTML(r.box_progress)}
-       <div class="meter-row">
-         <span>Today</span>
-         <span class="meter" role="meter" aria-label="Boxes received today" aria-valuemin="0" aria-valuemax="${a.day_cap}" aria-valuenow="${usedToday}"><i style="width:${usedToday / a.day_cap * 100}%"></i></span>
-         <span class="num">${usedToday} / ${a.day_cap}</span>
-         <small class="muted">resets ${fmtDate(a.day_resets, { weekday: "short", day: "numeric", month: "short" })}</small></div>
-       <p class="muted small">You can get ${a.day_cap} box a day, so rewards can't be farmed with tiny tasks. A full bar waits for tomorrow.</p>`,
-      "Practice testing → each quiz is a quick recall check on what you just studied.")
+    + setRow("Daily review quest", "Each day the assistant builds a short test from what you studied. Score 80% to earn a box. It's optional and ends at midnight.",
+      questStatusHTML(), "Practice testing → a quick recall check on today's courses.")
     + setRow("Boxes", "Each box holds one face, hat or top for your avatar. You never get the same item twice.",
       `<div class="box-row"><span><b class="num">${r.boxes_unopened}</b> unopened</span>
          <button type="button" class="send" data-open-box ${!r.boxes_unopened || full ? "disabled" : ""}>${ico("gift")}Open a box</button></div>
        ${lastOpened ? `<div class="success box-reveal">${ico("gift")}<span>You got <b>${esc(lastOpened.name)}</b> ${rarityChip(lastOpened.rarity)} – try it on above.</span></div>` : ""}
        ${full ? `<p class="muted small">You own every item. New items will come in later updates.</p>`
-         : !r.boxes_unopened ? `<p class="muted small">No unopened boxes. Finish study sessions in Plan and pass their quizzes to fill the bar.</p>` : ""}`);
+         : !r.boxes_unopened ? `<p class="muted small">No unopened boxes. Pass a daily review quest to earn one.</p>` : ""}`);
 }
 
 /* ---------- lưu ----------
@@ -250,6 +267,8 @@ profileBody.addEventListener("click", safe(async (e) => {
     state.avatar = await API.saveAvatar({ ...(state.avatar || {}), [d.wear]: d.val || null });
     renderUserRow(); return renderProfile();
   }
+  if ("openQuest" in d) return openQuest();
+  if ("logout" in d) return logout();
   if ("openBox" in d) {                                  // mở hộp: server rút vật phẩm, giao diện chỉ hiện kết quả
     b.disabled = true;
     try { lastOpened = (await API.openBox()).item; } finally { state.rewards = await API.rewards(); renderProfile(); }
@@ -263,7 +282,7 @@ profileBody.addEventListener("click", safe(async (e) => {
   const look = (patch) => { saveAppearance({ ...loadAppearance(), ...patch }); stamp("Saved"); renderProfile(); };
   if (d.look) return look({ [d.look]: d.val });
   if (d.lookSeg) return look({ text_size: d.val });
-  if (d.lookSwitch) return look({ reduce_motion: d.val === "true" });
+  if (d.lookSwitch) return look({ [d.lookSwitch]: d.val === "true" });   // data-look-switch = tên khóa (reduce_motion | reduce_transparency)
   if ("lookReset" in d) return look({ ...APPEARANCE_DEFAULT });
   if ("export" in d) {
     const data = await API.exportData();
