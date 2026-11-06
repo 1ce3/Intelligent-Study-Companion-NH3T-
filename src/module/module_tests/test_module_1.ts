@@ -12,7 +12,7 @@ import {
   DeterministicMockAIAdapter,
   SSEWireSerializer,
   QuotaExceededError,
-} from "./core_contracts/index.ts"; // (Remove .js if your tsconfig doesn't use it)
+} from "../core_contracts/index.ts"; // (Remove .js if your tsconfig doesn't use it)
 
 async function testModule1() {
   console.log("=== STARTING MODULE 1 TEST ===\n");
