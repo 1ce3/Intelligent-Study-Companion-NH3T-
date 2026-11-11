@@ -21,7 +21,8 @@ const CONFIG = {
  *     user,                                   // tên hiển thị
  *     streak: {current},                      // số ngày học liên tiếp
  *     engagement: {                           // heatmap "Weekly Engagement" – LUÔN gồm TẤT CẢ môn học,
- *       columns: ["8","9",...],               //   không lọc theo môn đang chọn (theo yêu cầu bên frontend)
+ *       columns: ["8","9",...],               //   không lọc theo môn đang chọn. 28 ngày gần nhất, cũ -> mới;
+ *                                             //   frontend chỉ hiện số ngày gần nhất vừa với độ rộng panel
  *       rows: [{label:"Physics", levels:[0..3, ...]}]   // mỗi môn 1 hàng; levels[i] ứng với columns[i]
  *     },                                      //   mức: 0=Thấp 1=Vừa 2=Cao 3=Tốt nhất
  *     stats: [{id, label, value:"3.78", change:17.8}],  // value đã định dạng sẵn; change = % so với tuần trước
@@ -35,8 +36,22 @@ const CONFIG = {
  * PUT    /api/me/layout          {main, side, hidden} -> {ok:true}
  *        // Thứ tự widget kéo-thả trên Home + các widget người dùng đã ẩn.
  *        // TÙY CHỌN: nếu backend chưa làm, mock lưu ở localStorage.
- *        // widgetId hiện có: upnext | notebooks | today | stats | engagement | progress
+ *        // widgetId hiện có: upnext | notebooks | resources | today | stats | engagement | progress
+ *        // null (người dùng mới) -> frontend dùng DEFAULT_LAYOUT trong js/home.js: chỉ hiện upnext, notebooks, today, engagement.
  *        // (Widget "Up next" tự tính nhắc nhở từ /api/events ở phía trình duyệt – không cần endpoint riêng.)
+ *
+ * ── Tài khoản: đăng ký / đăng nhập / khách ───────────────────────────
+ * POST   /api/auth/signup {display_name, email, password} -> {user:{id, display_name, email}}
+ * POST   /api/auth/login  {email, password}               -> {user}
+ * POST   /api/auth/logout                                  -> {ok:true}
+ * GET    /api/auth/me                                      -> {user} | 401 "Not signed in"
+ *   // Lỗi: 400 "Enter a valid email" | "Password must be at least 8 characters" | "Enter your name"
+ *   //      409 "An account with this email already exists" · 401 "Wrong email or password"
+ *   // [BACKEND] BẮT BUỘC: băm mật khẩu ở server (bcrypt hoặc argon2), KHÔNG BAO GIỜ lưu / trả mật khẩu gốc.
+ *   //   Phiên đăng nhập = cookie HTTP-only, Secure, SameSite=Lax (frontend gửi credentials: "include").
+ *   //   KHÁCH (chưa đăng nhập) CHỈ được: POST /api/chat với course = null (không chat_id cũ), GET /api/models,
+ *   //   POST /api/attachments, POST /api/feedback, và /api/auth/*. Mọi endpoint khác trả 401. Việc khóa ở giao diện chỉ để dễ dùng – server phải tự chặn.
+ *   //   Đăng ký: tạo hồ sơ mặc định (/api/me/preferences) với display_name vừa nhập.
  *
  * ── Hồ sơ & tùy chọn học (trang Profile) ──────────────────────────────
  * GET    /api/me/preferences     -> {
@@ -47,13 +62,15 @@ const CONFIG = {
  *                                                               //   (giờ bắt đầu khung: xem PREF_BLOCKS bên dưới)
  *       max_minutes_per_day,                                    // tổng thời gian học tối đa mỗi ngày (60–360)
  *       session_minutes,                                        // độ dài một buổi học (25 | 45 | 60 | 90)
- *       horizon_days,                                           // số ngày lập kế hoạch mặc định (7 | 14)
+ *       horizon_days,                                           // CŨ: luôn là 7 (kế hoạch chỉ 7 ngày). Vẫn nhận 14 để dữ liệu đã lưu không lỗi
  *       reminder_days,                                          // "Up next" báo deadline trong N ngày tới (1–7)
  *       spaced_review,                                          // true = thêm buổi ôn lại cách 1 và 3 ngày (học ngắt quãng)
  *       default_mode                                            // "answer" | "tutor" – chế độ mặc định của ô chat
  *     },
- *     confidence: {"<tên môn>": 1..5}                           // MÔ HÌNH NGƯỜI HỌC (bản đơn giản): người dùng tự đánh giá
- *   }                                                           //   độ tự tin từng môn; môn thấp được ưu tiên hơn khi xếp lịch
+ *     confidence: {"<tên môn>": 1..5},                          // MÔ HÌNH NGƯỜI HỌC (bản đơn giản): người dùng tự đánh giá
+ *                                                               //   độ tự tin từng môn; môn thấp được ưu tiên hơn khi xếp lịch
+ *     instructions: "..."                                        // MỚI: chỉ dẫn chung cho trợ lý (≤ 2000 ký tự), như custom instructions
+ *   }                                                           //   [BACKEND] đưa vào system prompt mọi cuộc chat; chỉ dẫn của notebook ưu tiên hơn khi mâu thuẫn
  * PUT    /api/me/preferences     {cùng dạng} -> {ok:true}
  *        // [BACKEND] Bộ xếp lịch (POST /api/plan/drafts) PHẢI đọc tùy chọn này: chỉ xếp buổi học vào khung rảnh,
  *        //   không vượt max_minutes_per_day, mỗi buổi dài session_minutes, môn tự tin thấp xếp trước (xem mockDraft).
@@ -71,7 +88,11 @@ const CONFIG = {
  * DELETE /api/courses/:id       -> {ok:true}
  *        // Xóa notebook. Backend tự quyết xử lý dữ liệu con (nguồn, chat, ghi chú): xóa hẳn hoặc chuyển về General.
  * GET    /api/sources           -> [{id, name, type, pages, course}]   // course = một name trong /api/courses
- * POST   /api/sources           multipart "file" + "course" -> {id, name, type, pages, course}
+ * POST   /api/sources           multipart "file" + "course" -> {id, name, type, pages, course, suggested_course?}
+ *        // suggested_course = backend đọc tên + nội dung tệp và thấy tệp thuộc MÔN KHÁC (phải là một môn có trong /api/courses).
+ *        //   Tệp vẫn được lưu vào môn đã gửi; giao diện hỏi người dùng: chuyển sang môn gợi ý / giữ lại / hủy (xóa tệp).
+ *        //   Không chắc thì bỏ trống – hỏi sai còn phiền hơn không hỏi.
+ * PATCH  /api/sources/:id       {course} -> {ok:true}                  // chuyển tệp sang môn khác (chỉ khi người dùng bấm "Move")
  * DELETE /api/sources/:id       -> {ok:true}
  *        // "Sources" = thư viện tài liệu LÂU DÀI của môn học (dùng cho RAG, quiz, lập kế hoạch).
  *
@@ -87,7 +108,12 @@ const CONFIG = {
  *        -> {chat_id, reply, route, model?, course?, citations:[{source, page, snippet, source_id?, url?}], warning?, plan_draft?}
  *        // course = tên môn của notebook đang mở; null = notebook General. chat_id = null -> tạo chat mới.
  *        // mode  = "answer" (trả lời thẳng) | "tutor" (hỏi gợi mở từng bước, KHÔNG đưa đáp án ngay – kiểu Socratic)
- *        // route ∈ retrieval | planner | deadline | quiz | clarify | refuse  (hiện thành nhãn trên câu trả lời)
+ *        // route ∈ retrieval | planner | deadline | quiz | clarify | refuse | chat | redirect  (hiện thành nhãn trên câu trả lời)
+ *        // GENERAL (course = null) là chatbot thường, KHÔNG dùng tài liệu, KHÔNG tạo quiz hay bản nháp kế hoạch:
+ *        //   - câu hỏi thuộc một môn      -> route "redirect" + course = môn đó (giao diện đề nghị mở notebook môn)
+ *        //   - hỏi về kế hoạch / lịch / deadline -> route "redirect" + redirect = "plan" (giao diện hiện nút mở trang Plan)
+ *        //   - còn lại                     -> route "chat", trả lời như trợ lý bình thường, không citations
+ *        //   Frontend gửi source_ids = [] khi ở General.
  *        // model  = model THỰC SỰ đã dùng (hữu ích khi người dùng chọn "auto")
  *        // course (trong response) = khi request gửi course:null mà router nhận ra câu hỏi thuộc một môn,
  *        //   trả tên môn đó -> giao diện đề nghị "chuyển chat sang notebook <môn>" (PATCH /api/chats/:id).
@@ -116,16 +142,23 @@ const CONFIG = {
  *        // activity (người dùng tự tạo bằng nút "Create Activity").
  * POST   /api/events            {title, course, date, time, description, kind:"activity"} -> event
  * PATCH  /api/events/:id        {status} -> {ok:true}
+ * DELETE /api/events/:id        -> {ok:true}
+ *        // Người dùng tự xóa mục của mình: CHỈ kind "study" hoặc "activity".
+ *        // Deadline đến từ môn học -> 400 "Deadlines can't be deleted". Không có id -> 404 "Event not found".
+ *        // Mock lưu toàn bộ events ở localStorage (khóa "mock.events") để tải lại trang vẫn còn.
  *
  * ── Tạo kế hoạch có xác nhận: SOURCES -> AI -> BẢN NHÁP -> NGƯỜI DÙNG DUYỆT -> CẬP NHẬT LỊCH ──
- * POST   /api/plan/drafts       {source_ids:[], course, note, horizon_days, reschedule_event_ids?:[]}
+ * POST   /api/plan/drafts       {source_ids:[], course, note, reschedule_event_ids?:[]}
  *        // Thời gian rảnh, độ dài buổi, giới hạn/ngày, độ tự tin từng môn: backend lấy từ /api/me/preferences.
  *        -> {id, summary, items:[{tmp_id, title, course, date, time, minutes, reason, source?, event_id?, from_date?}],
  *            unplaced?:[{title, course, reason}]}
  *        // unplaced = việc KHÔNG xếp được trước hạn (thiếu thời gian rảnh) – giao diện hiện cho người dùng, không bỏ im lặng.
  *        // Chỉ TẠO BẢN NHÁP, lưu tạm phía server. TUYỆT ĐỐI KHÔNG ghi vào /api/events ở bước này.
  *        // course = null -> lập kế hoạch cho mọi môn; có tên môn -> chỉ môn đó (nút "Plan this course" trong notebook).
- *        // note = ràng buộc người dùng gõ (vd "rảnh sau 18h, tối đa 2h/ngày"); horizon_days = số ngày lập kế hoạch.
+ *        // note = ràng buộc người dùng gõ (vd "rảnh sau 18h, tối đa 2h/ngày").
+ *        // KỲ KẾ HOẠCH CỐ ĐỊNH 7 NGÀY: mọi mục có date từ hôm nay tới hôm nay+6 (tính cả hai đầu); hôm nay chỉ
+ *        //   dùng khung rảnh còn ở phía trước. horizon_days là tham số cũ và bị bỏ qua.
+ *        // Approve cũng kiểm tra lại: mục ngoài kỳ 7 ngày -> 400 "Only the next 7 days can be planned".
  *        // reason = vì sao AI đề xuất mục này (hiện cho người dùng để họ quyết định – minh bạch).
  *        // reschedule_event_ids = XẾP LẠI các buổi học bị lỡ (từ widget "Up next"). Khi đó mỗi mục nháp có
  *        //   event_id (event cũ) + from_date (ngày cũ) và date/time MỚI đề xuất.
@@ -141,6 +174,33 @@ const CONFIG = {
  * POST   /api/quiz              {source_ids, count} -> [{q, options:[..], answer:index}]   // answer bắt đầu từ 0
  * POST   /api/flashcards        {source_ids, count} -> [{front, back}]
  *
+ * ── Trang tổng quan notebook: chỉ dẫn, trí nhớ, tiến độ (:id = id môn trong /api/courses) ─────────
+ * GET    /api/courses/:id/instructions -> {text}        PUT {text} -> {ok:true}   // ≤ 2000 ký tự
+ *        // [BACKEND] Đưa vào system prompt mọi chat của notebook này; ưu tiên hơn chỉ dẫn chung (/api/me/preferences) khi mâu thuẫn.
+ * GET    /api/courses/:id/memory -> {enabled, items:[{id, kind:"concept"|"preference"|"milestone", text, created}]}
+ * PUT    /api/courses/:id/memory {enabled} -> {ok:true}   // tắt = không ghi nhớ thêm (mục cũ vẫn giữ tới khi xóa)
+ * DELETE /api/memory/:item_id -> {ok:true}
+ *        // [BACKEND] Trợ lý tự ghi mục nhớ từ chat và kết quả ôn tập; người dùng chỉ XEM và XÓA (không sửa).
+ * GET    /api/courses/:id/progress -> {
+ *     concepts:[{name, status:"not_started"|"learning"|"learned"}],
+ *     milestones:[{title, date, done}],            // deadline của môn trên lịch
+ *     next: {concept, why} | null                   // khái niệm yếu nhất nên ôn tiếp
+ *   }
+ *   // [BACKEND] status tính TẤT ĐỊNH từ kết quả Active recall + quest: đúng >= 2 lần -> learned, đã gặp -> learning.
+ *
+ * ── Studio › Active recall ───────────────────────────────────────────
+ * POST   /api/recall {course, source_ids, form:"quiz"|"short"|"connect"|"mix", count:5|10|15} -> {id, items:[
+ *     {type:"single",    q, options:[..], answer:index},
+ *     {type:"multi",     q, options:[..], answer:[index...]},       // chọn mọi đáp án đúng
+ *     {type:"truefalse", q, answer:true|false},
+ *     {type:"short",     q, concept},                              // tự luận ngắn, AI chấm (POST /api/recall/grade)
+ *     {type:"connect",   terms:[..], meanings:[..], answer:[meaningIndex...]}   // answer[i] = nghĩa đúng của terms[i]
+ *   ]}   // form "quiz" = single + multi + truefalse; "mix" = cả ba loại. concept = tên khái niệm để cập nhật tiến độ.
+ * POST   /api/recall/grade {recall_id, index, answer:"..."} -> {correct, feedback, model_answer}
+ *        // [BACKEND] LLM chấm theo đáp án mẫu. Chỉ dùng cho luyện tập – KHÔNG BAO GIỜ dùng cho phần thưởng.
+ * POST   /api/recall/:id/result {score, total, concepts:[{name, correct}]} -> {ok:true}
+ * GET    /api/recall?course= -> [{id, created, form, count, score, total}]   // lịch sử, mới nhất trước
+ *
  * ── Gợi ý tài liệu chủ động (widget "Suggested for you" ở Home + tab "Resources" trong Studio) ──
  * GET    /api/recommendations?course=Physics   (bỏ course = mọi môn)
  *        -> [{id, title, type:"video"|"article"|"method"|"site", source, url, course, reason, minutes?}]
@@ -150,6 +210,94 @@ const CONFIG = {
  *        // Frontend chỉ mở link khi người dùng bấm, luôn kèm rel="noopener" và hiển thị tên miền.
  * POST   /api/recommendations/:id/feedback  {useful:true|false} -> {ok:true}
  *        // 👍 = giữ lại / ưu tiên loại này; 👎 = ẩn và học để gợi ý tốt hơn (vòng cải thiện cho R8).
+ *
+ * ── Phần thưởng: NHIỆM VỤ ÔN TẬP HẰNG NGÀY (quest) ───────────────────
+ * Luồng: mỗi ngày AI tạo 1 quest từ trí nhớ về tiến độ học (môn học hôm nay trước, không có thì khái niệm yếu nhất)
+ *        -> người dùng làm (tùy chọn, hết hạn lúc 24:00 giờ địa phương) -> đạt >= PASS_PERCENT -> +1 HỘP
+ *        -> mở hộp -> 1 vật phẩm cho avatar. Việc tự tạo / buổi học trên lịch KHÔNG còn cho thưởng.
+ * [BACKEND] MỌI quy tắc chạy ở SERVER (tạo câu hỏi, chấm, trao hộp, rút vật phẩm). Trình duyệt chỉ hiển thị.
+ *   Quest CHỈ gồm câu trắc nghiệm + nối ý (chấm tất định) – không có câu tự luận do AI chấm, để lỗi chấm của AI không ảnh hưởng phần thưởng.
+ *   Con số ở REWARD_RULES trong mock: chuyển sang cấu hình server.
+ *
+ * GET    /api/rewards -> {boxes_unopened, inventory:[{id, category, name, rarity, acquired}], catalog_left}
+ *   // id vd "head-beanie"; category "face"|"head"|"top"; rarity "common"|"rare"|"epic"; catalog_left = số món chưa có
+ *
+ * GET    /api/rewards/quest -> null | {
+ *     id, date:"YYYY-MM-DD", expires:"YYYY-MM-DDT23:59",
+ *     courses:["CSC10014"], why:"Based on today's CSC10014 session",
+ *     status:"open"|"passed"|"failed",          // failed = hết lượt mà chưa đạt
+ *     attempts_left, pass_percent, quiz_questions, connection_pairs, best_percent?
+ *   }
+ *   // null = không có dữ liệu học để tạo quest (người dùng mới) -> Home hiện lý do.
+ *   // [BACKEND] Tạo lười ở lần GET đầu tiên trong ngày; chọn môn: môn có buổi học xong hôm nay, không có thì môn tự tin thấp nhất.
+ *
+ * POST   /api/rewards/quest/start -> {attempt_id,
+ *     questions:[{q, options:[..]}],            // QUIZ_QUESTIONS câu trắc nghiệm, KHÔNG có đáp án
+ *     connections:{terms:[..], meanings:[..]}}  // CONNECTION_PAIRS cặp, meanings đã xáo trộn
+ *   // Một LƯỢT tính từ lúc bắt đầu (không xem trước câu hỏi rồi bỏ được). Lượt sau sinh câu hỏi MỚI.
+ *   // Lỗi: 404 "No quest today" · 409 "You already passed today's quest" | "No attempts left today" | "This quest has expired"
+ *
+ * POST   /api/rewards/quest/submit {attempt_id, answers:[index...], pairs:[meaningIndex...]}
+ *        // pairs[i] = chỉ số meaning người dùng nối với terms[i]
+ *        -> {correct:[index...], correct_pairs:[meaningIndex...], score, total, percent, passed, boxes_granted, attempts_left, reason?}
+ *   // Chấm: mỗi câu trắc nghiệm 1 điểm; phần nối ý tính CONNECTION_WEIGHT điểm, chia đều cho các cặp.
+ *   // Lỗi: 404 "This attempt has expired" · 409 "This attempt was already submitted" · 400 "Answer every question before submitting"
+ *
+ * POST   /api/rewards/boxes/open -> {item:{id, category, name, rarity, acquired}, boxes_unopened}
+ *   // [BACKEND] Rút ngẫu nhiên ở server: chọn độ hiếm theo RARITY_WEIGHTS rồi chọn 1 vật phẩm CHƯA CÓ thuộc độ hiếm đó
+ *   //   (độ hiếm đó hết đồ thì rút ở độ hiếm còn đồ). Không bao giờ ra đồ trùng.
+ *   // Lỗi: 409 "You have no boxes to open" · 409 "You already own every item"
+ *
+ * ── Avatar (giai đoạn 2) ───────────────────────────────────────────────
+ * Avatar là chú mèo theo bản phác thảo nhân vật (projekdocs/avatar). HÌNH VẼ nằm ở frontend (js/avatar.js) và chọn theo
+ * id vật phẩm; backend CHỈ lưu id đang mặc. Avatar hiện ở hàng người dùng (sidebar), Profile › Rewards và thẻ Community.
+ * GET    /api/me/avatar         -> {face, head, top}   // id vật phẩm đang mặc; null = không mặc (face null = mặt mặc định)
+ * PUT    /api/me/avatar         {face, head, top} -> {face, head, top}
+ *   // [BACKEND] Mỗi id phải (1) thuộc kho đồ của người dùng và (2) đúng loại (face cho face, …); null luôn hợp lệ.
+ *   //   Sai -> 400 "You don't own that item" / "That item doesn't go there". Không tin client (R7).
+ *
+ * ── Community: chia sẻ notebook (giai đoạn 3) ──────────────────────────
+ * Notebook cộng đồng = BẢN SAO NGỮ CẢNH của một notebook: các tệp Sources + ghi chú (Notes) người đăng chọn,
+ * kèm thẻ môn, loại và tags. KHÔNG BAO GIỜ gồm: lịch (events), bản nháp kế hoạch, chat, tùy chọn học, phản hồi 👍/👎.
+ * Người khác lưu vào thư viện để hỏi đáp / làm quiz trên tài liệu đó mà không phải tự tải lên và giải thích lại môn học.
+ * Ở sidebar: "My notebooks" (của mình) tách riêng với "Community notebooks" (đã lưu từ cộng đồng).
+ *
+ * GET    /api/community/notebooks?course=&category=&q=&sort=top|new
+ *        -> [{id, title, course, category, tags:[..], description, author, author_avatar:{face, head, top},
+ *             published:"YYYY-MM-DD", source_count, note_count,
+ *             rating:{avg, count, score},       // score = điểm xếp hạng (trung bình Bayes, xem _bayesScore trong mock)
+ *             my_rating,                         // 1..5 | null
+ *             saved, mine}]                      // saved = đã ở thư viện của tôi; mine = tôi là người đăng
+ *   // course: thẻ môn, so khớp KHÔNG phân biệt hoa thường, bỏ khoảng trắng thừa. category ∈ COMMUNITY_CATEGORIES.
+ *   // q: tìm trong title / description / tags / course. sort=top: theo rating.score giảm dần; new: theo published.
+ *   // [BACKEND] Xếp hạng tất định (R2, "ranking" của Track A): trung bình Bayes kéo các notebook ít đánh giá về
+ *   //   mức trung bình chung, để 1 đánh giá 5★ không vượt 40 đánh giá 4.6★.
+ * GET    /api/community/courses -> ["CSC10014", ...]   // thẻ môn đang có (ô lọc + gợi ý khi đăng)
+ * GET    /api/community/notebooks/:id
+ *        -> {...cùng trường như trên, sources:[{id, name, type, pages}], notes:[{id, text, citations}]}
+ *   // sources[].id là id của BẢN SAO tệp – dùng được trong source_ids của /api/chat, /api/quiz, /api/flashcards.
+ * POST   /api/community/notebooks
+ *        {title, course, category, tags:[..], description, source_ids:[..], note_ids:[..], rights_confirmed:true}
+ *        -> {id, ...cùng trường như GET danh sách}
+ *   // [BACKEND] Chụp BẢN SAO tệp + ghi chú tại thời điểm đăng (sửa/xóa notebook gốc sau đó không ảnh hưởng bản đã đăng).
+ *   //   Kiểm tra (R7): source_ids / note_ids thuộc người đăng; rights_confirmed === true; title 3–80 ký tự;
+ *   //   description ≤ 500; tối đa 5 tags, mỗi tag ≤ 24 ký tự; có ít nhất 1 tệp hoặc 1 ghi chú; quét mã độc trong tệp;
+ *   //   chỉ công khai display_name + avatar của người đăng, không gì khác.
+ *   //   Lỗi: 400 + error (vd "Add a title of at least 3 characters", "Confirm you're allowed to share these files").
+ * DELETE /api/community/notebooks/:id -> {ok:true}
+ *   // Chỉ người đăng (403 nếu không). Gỡ cho MỌI người: các thư viện đã lưu cũng mất mục này.
+ * PUT    /api/community/notebooks/:id/rating   {stars: 1..5} -> {rating:{avg, count, score}, my_rating}
+ *   // Mỗi người 1 đánh giá (gửi lại = sửa). Không tự đánh giá notebook của mình (403 "You can't rate your own notebook").
+ * POST   /api/community/notebooks/:id/save -> {ok:true}     // thêm vào "Community notebooks" ở sidebar
+ * DELETE /api/community/notebooks/:id/save -> {ok:true}     // bỏ khỏi thư viện (không ảnh hưởng bản gốc)
+ * GET    /api/community/library -> [{id, title, course}]     // các notebook cộng đồng tôi đã lưu (cho sidebar)
+ * POST   /api/community/notebooks/:id/report   {reason} -> {ok:true}
+ *   // Báo cáo nội dung (vi phạm bản quyền, sai môn, nội dung không phù hợp). Server lưu để kiểm duyệt (R7).
+ * Dùng notebook cộng đồng: giao diện mở nó như một notebook (#/nb/c<id>) với giá trị course = "community:<id>":
+ *   - POST /api/chat {course:"community:<id>", source_ids:[id bản sao…]} -> [BACKEND] nhận ra tiền tố "community:",
+ *     chỉ truy xuất trong các tệp bản sao của notebook đó; chat lưu với folder = "community:<id>".
+ *   - GET/POST /api/notes với course = "community:<id>" = ghi chú RIÊNG của tôi trên notebook đó (không sửa bản đăng).
+ *   - Không có "Plan this course": notebook cộng đồng không tạo lịch.
  * --------------------------------------------------------------------- */
 
 const API = {
@@ -159,6 +307,10 @@ const API = {
   getLayout:      ()                => request("GET",    "/api/me/layout"),
   saveLayout:     (layout)          => request("PUT",    "/api/me/layout", layout),
   // hồ sơ & tùy chọn học
+  me:             ()                => request("GET",    "/api/auth/me"),
+  signup:         (body)            => request("POST",   "/api/auth/signup", body),
+  login:          (body)            => request("POST",   "/api/auth/login", body),
+  logout:         ()                => request("POST",   "/api/auth/logout"),
   getPrefs:       ()                => request("GET",    "/api/me/preferences"),
   savePrefs:      (prefs)           => request("PUT",    "/api/me/preferences", prefs),
   exportData:     ()                => request("GET",    "/api/me/export"),
@@ -168,6 +320,7 @@ const API = {
   deleteCourse:   (id)              => request("DELETE", `/api/courses/${id}`),
   listSources:    ()                => request("GET",    "/api/sources"),
   uploadSource:   (file, course)    => request("POST",   "/api/sources", formData({ file, course })),
+  moveSource:     (id, course)      => request("PATCH",  `/api/sources/${id}`, { course }),
   deleteSource:   (id)              => request("DELETE", `/api/sources/${id}`),
   // chat
   models:         ()                => request("GET",    "/api/models"),
@@ -189,6 +342,7 @@ const API = {
   listEvents:     ()                => request("GET",    "/api/events"),
   addEvent:       (ev)              => request("POST",   "/api/events", ev),
   setEventStatus: (id, status)      => request("PATCH",  `/api/events/${id}`, { status }),
+  deleteEvent:    (id)              => request("DELETE", `/api/events/${id}`),
   // kế hoạch có xác nhận
   draftPlan:      (p)               => request("POST",   "/api/plan/drafts", p),
   approvePlan:    (draftId, items)  => request("POST",   `/api/plan/drafts/${draftId}/approve`, { items }),
@@ -196,8 +350,39 @@ const API = {
   // luyện tập
   quiz:           (source_ids, count = 5) => request("POST", "/api/quiz", { source_ids, count }),
   flashcards:     (source_ids, count = 6) => request("POST", "/api/flashcards", { source_ids, count }),
+  getInstructions: (id)            => request("GET",    `/api/courses/${id}/instructions`),
+  saveInstructions: (id, text)     => request("PUT",    `/api/courses/${id}/instructions`, { text }),
+  memory:         (id)              => request("GET",    `/api/courses/${id}/memory`),
+  setMemory:      (id, enabled)     => request("PUT",    `/api/courses/${id}/memory`, { enabled }),
+  deleteMemory:   (itemId)          => request("DELETE", `/api/memory/${itemId}`),
+  progress:       (id)              => request("GET",    `/api/courses/${id}/progress`),
+  recall:         (body)            => request("POST",   "/api/recall", body),
+  gradeShort:     (recall_id, index, answer) => request("POST", "/api/recall/grade", { recall_id, index, answer }),
+  recallResult:   (id, body)        => request("POST",   `/api/recall/${id}/result`, body),
+  recallHistory:  (course)          => request("GET",    `/api/recall?course=${encodeURIComponent(course)}`),
   recommendations: (course)         => request("GET",    "/api/recommendations" + (course ? `?course=${encodeURIComponent(course)}` : "")),
   recFeedback:    (id, useful)      => request("POST",   `/api/recommendations/${id}/feedback`, { useful }),
+  // phần thưởng (gamification)
+  rewards:          ()              => request("GET",    "/api/rewards"),
+  quest:            ()              => request("GET",    "/api/rewards/quest"),
+  startQuest:       ()              => request("POST",   "/api/rewards/quest/start"),
+  submitQuest:      (attempt_id, answers, pairs) => request("POST", "/api/rewards/quest/submit", { attempt_id, answers, pairs }),
+  openBox:          ()              => request("POST",   "/api/rewards/boxes/open"),
+  // avatar
+  getAvatar:        ()              => request("GET",    "/api/me/avatar"),
+  saveAvatar:       (a)             => request("PUT",    "/api/me/avatar", a),
+  // community
+  /** @param {{course?:string, category?:string, q?:string, sort?:"top"|"new"}} f */
+  communityList:    (f = {})        => request("GET",    "/api/community/notebooks?" + new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString()),
+  communityCourses: ()              => request("GET",    "/api/community/courses"),
+  communityGet:     (id)            => request("GET",    `/api/community/notebooks/${id}`),
+  publishNotebook:  (p)             => request("POST",   "/api/community/notebooks", p),
+  unpublishNotebook: (id)           => request("DELETE", `/api/community/notebooks/${id}`),
+  rateNotebook:     (id, stars)     => request("PUT",    `/api/community/notebooks/${id}/rating`, { stars }),
+  saveCommunity:    (id)            => request("POST",   `/api/community/notebooks/${id}/save`),
+  unsaveCommunity:  (id)            => request("DELETE", `/api/community/notebooks/${id}/save`),
+  communityLibrary: ()              => request("GET",    "/api/community/library"),
+  reportNotebook:   (id, reason)    => request("POST",   `/api/community/notebooks/${id}/report`, { reason }),
 };
 
 function formData(fields) { const f = new FormData(); for (const k in fields) f.append(k, fields[k]); return f; }
@@ -213,7 +398,7 @@ async function request(method, path, body) {
       method, signal: ctrl.signal,
       headers: body && !isForm ? { "Content-Type": "application/json" } : undefined,
       body: body ? (isForm ? body : JSON.stringify(body)) : undefined,
-      // [BACKEND] nếu dùng cookie đăng nhập, thêm: credentials: "include"
+      credentials: "include",   // gửi cookie phiên đăng nhập (HTTP-only) – backend bật CORS kèm Access-Control-Allow-Credentials
     });
     if (!res.ok) {
       const msg = await res.json().then(j => j.error).catch(() => null);
@@ -229,7 +414,7 @@ async function request(method, path, body) {
 
 /* =====================================================================
  * MOCK BACKEND = BACKEND GIẢ  (xóa toàn bộ phần này khi backend thật đã chạy ổn)
- * Dữ liệu chỉ nằm trong bộ nhớ, tải lại trang là mất (trừ layout lưu ở localStorage).
+ * Dữ liệu chỉ nằm trong bộ nhớ, tải lại trang là mất – trừ layout, preferences và lịch (events) lưu ở localStorage.
  * Ngày được tính tương đối so với hôm nay để demo lúc nào cũng có dữ liệu.
  * ===================================================================== */
 const _d = (n) => { const t = new Date(); t.setDate(t.getDate() + n); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; };
@@ -271,10 +456,31 @@ const _db = {
   courses: [{ id: 1, name: "CSC10014" }, { id: 2, name: "Discrete Math" }, { id: 3, name: "Physics" }, { id: 4, name: "English" }],
   dismissedRecs: new Set(),
   feedback: [],          // log 👍/👎 – backend thật nên lưu DB để đánh giá (R8)
+  // phần thưởng: grants = các lần nhận hộp {date, boxes} (để tính hạn mức ngày/tuần);
+  // tries = theo event_id {used, last, claimed, seen}; quizzes = quiz đang mở kèm ĐÁP ÁN (chỉ server được biết)
+  // progress = điểm đang góp cho hộp tiếp theo
+  rewards: { boxes: 0, inventory: [], quest: null },
+  instructions: {}, memory: {},          // theo id môn: chỉ dẫn riêng của notebook, trí nhớ của trợ lý
+  recallSets: {}, recallLog: {}, mastery: {},   // bộ Active recall đang mở; lịch sử theo môn; số lần đúng theo khái niệm   // quest = quest hôm nay (_todayQuest)
+  avatar: { face: null, head: null, top: null },
+  // community: xem _COMMUNITY_SEED ở cuối tệp. reports = báo cáo nội dung chờ kiểm duyệt.
+  community: [], library: new Set(), reports: [],
   nextId: 1000,
 };
 const _sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const LAYOUT_KEY = "sc.dashboardLayout";
+
+/* Lịch (events) lưu localStorage để xóa / duyệt kế hoạch còn sau khi tải lại trang.
+   Khóa "mock." (không phải "sc.") vì đây là dữ liệu "server": nút "Clear settings on this device" không được xóa nó.
+   shortcut: ngày của dữ liệu mẫu cố định từ lần chạy đầu; xóa khóa "mock.events" để có lại dữ liệu mẫu mới. */
+const EVENTS_KEY = "mock.events";
+try { const saved = JSON.parse(localStorage.getItem(EVENTS_KEY)); if (Array.isArray(saved)) _db.events = saved; } catch {}
+_db.nextId = Math.max(_db.nextId, ..._db.events.map(e => e.id + 1));   // id mới không trùng event đã lưu
+const _saveEvents = () => { try { localStorage.setItem(EVENTS_KEY, JSON.stringify(_db.events)); } catch {} };
+
+/* Kỳ kế hoạch cố định: hôm nay … hôm nay+6 */
+const PLAN_DAYS = 7;
+const _inPlanWindow = (date) => date >= _d(0) && date <= _d(PLAN_DAYS - 1);
 
 /* Hồ sơ & tùy chọn học (mock: lưu localStorage để tải lại trang không mất). */
 const PREFS_KEY = "sc.preferences";
@@ -288,11 +494,14 @@ const DEFAULT_PREFS = {
     max_minutes_per_day: 120, session_minutes: 45, horizon_days: 7, reminder_days: 3, spaced_review: true, default_mode: "answer",
   },
   confidence: { "CSC10014": 3, "Discrete Math": 2, "Physics": 3, "English": 4 },
+  instructions: "",
 };
 function _loadPrefs() {
   let saved = null; try { saved = JSON.parse(localStorage.getItem(PREFS_KEY)); } catch {}
-  return { profile: { ...DEFAULT_PREFS.profile, ...saved?.profile }, study: { ...DEFAULT_PREFS.study, ...saved?.study },
-           confidence: { ...DEFAULT_PREFS.confidence, ...saved?.confidence } };
+  return { profile: { ...DEFAULT_PREFS.profile, ...saved?.profile },
+           study: { ...DEFAULT_PREFS.study, ...saved?.study, horizon_days: PLAN_DAYS },   // giá trị 14 lưu từ trước được đọc thành 7
+           confidence: { ...DEFAULT_PREFS.confidence, ...saved?.confidence },
+           instructions: typeof saved?.instructions === "string" ? saved.instructions : "" };
 }
 /* Kiểm tra hợp lệ – backend thật cũng phải làm đúng như vậy (R7): không tin dữ liệu từ trình duyệt. */
 function _validatePrefs(p) {
@@ -306,7 +515,50 @@ function _validatePrefs(p) {
   if (!(s.reminder_days >= 1 && s.reminder_days <= 7)) bad("Reminder window must be 1–7 days");
   if (!["answer", "tutor"].includes(s.default_mode)) bad("Unknown answer style");
   if (Object.values(p.confidence).some(v => !(v >= 1 && v <= 5))) bad("Confidence must be 1–5");
+  if (p.instructions != null && (typeof p.instructions !== "string" || p.instructions.length > 2000)) bad("Instructions must be 2000 characters or fewer");
   return p;
+}
+
+
+/* ---------- Tài khoản giả ----------
+   KHÔNG BAO GIỜ lưu mật khẩu: chỉ lưu muối + băm PBKDF2-SHA256 (Web Crypto) trong "mock.users" để đăng nhập lại được sau khi tải trang.
+   Phiên = "mock.session" chỉ chứa thông tin công khai {id, display_name, email}.
+   [BACKEND] Bản thật: bcrypt/argon2 ở server, phiên bằng cookie HTTP-only – trình duyệt không giữ gì liên quan mật khẩu. */
+const SESSION_KEY = "mock.session", USERS_KEY = "mock.users";
+const _session = () => { try { return JSON.parse(localStorage.getItem(SESSION_KEY)); } catch { return null; } };
+const _usersLoad = () => { try { return JSON.parse(localStorage.getItem(USERS_KEY)) || {}; } catch { return {}; } };
+const _usersSave = (u) => { try { localStorage.setItem(USERS_KEY, JSON.stringify(u)); } catch {} };
+const _hex = (buf) => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
+async function _hashPw(password, saltHex) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const salt = new Uint8Array(saltHex.match(/../g).map(h => parseInt(h, 16)));
+  return _hex(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: 100000 }, key, 256));
+}
+function _checkCreds(email, password) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email || "").trim())) throw new Error("Enter a valid email");
+  if (String(password || "").length < 8) throw new Error("Password must be at least 8 characters");
+}
+function _startSession(user) { try { localStorage.setItem(SESSION_KEY, JSON.stringify({ user })); } catch {} return { user }; }
+async function mockSignup({ display_name, email, password } = {}) {
+  const name = String(display_name || "").trim();
+  if (!name || name.length > 40) throw new Error("Enter your name");
+  _checkCreds(email, password);
+  const key = email.trim().toLowerCase(), users = _usersLoad();
+  if (users[key]) throw new Error("An account with this email already exists");
+  const user = { id: Date.now(), display_name: name, email: key };
+  const salt = _hex(crypto.getRandomValues(new Uint8Array(16)));
+  users[key] = { user, salt, hash: await _hashPw(password, salt) };
+  _usersSave(users);
+  // hồ sơ mặc định mang tên vừa đăng ký (như backend thật làm khi tạo tài khoản)
+  const prefs = _loadPrefs(); prefs.profile.display_name = name;
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {}
+  return _startSession(user);
+}
+async function mockLogin({ email, password } = {}) {
+  _checkCreds(email, password);
+  const acc = _usersLoad()[email.trim().toLowerCase()];
+  if (!acc || acc.hash !== await _hashPw(password, acc.salt)) throw new Error("Wrong email or password");
+  return _startSession(acc.user);
 }
 
 /* Bảng định tuyến giả – mỗi dòng tương ứng 1 endpoint trong HỢP ĐỒNG ở trên. */
@@ -315,11 +567,11 @@ const _routes = [
     const ev = _db.events;
     return {
       user: _loadPrefs().profile.display_name || "there", streak: { current: 5 },
-      engagement: { columns: Array.from({ length: 12 }, (_, i) => _d(i - 11).slice(8).replace(/^0/, "")), rows: [
-        { label: "CSC10014",      levels: [0,1,2,0,1,3,1,0,2,1,3,0] },
-        { label: "Discrete Math", levels: [1,1,3,0,1,3,2,1,0,2,1,1] },
-        { label: "Physics",       levels: [0,0,2,1,2,3,1,2,2,0,3,0] },
-        { label: "English",       levels: [1,0,3,2,2,2,1,1,2,3,0,1] }] },
+      // 28 ngày gần nhất; mức giả lặp theo mẫu cố định để ảnh chụp màn hình ổn định
+      engagement: { columns: Array.from({ length: 28 }, (_, i) => _d(i - 27).slice(8).replace(/^0/, "")), rows: [
+        ["CSC10014",      [0,1,2,0,1,3,1]], ["Discrete Math", [1,1,3,0,1,3,2]],
+        ["Physics",       [0,0,2,1,2,3,1]], ["English",       [1,0,3,2,2,2,1]],
+      ].map(([label, p], r) => ({ label, levels: Array.from({ length: 28 }, (_, i) => p[(i + r * 2 + Math.floor(i / 7)) % 7]) })) },
       stats: [
         { id: "session", label: "Session",    value: "4.8h", change: 28.3 },
         { id: "gpa",     label: "GPA",        value: "3.78", change: 17.8 },
@@ -332,6 +584,10 @@ const _routes = [
   ["PATCH",  /^\/api\/goals\/(\d+)$/, (b, id) => { _db.goals.find(g => g.id == id).done = b.done; return { ok: true }; }],
   ["GET",    /^\/api\/me\/layout$/, () => { try { return JSON.parse(localStorage.getItem(LAYOUT_KEY)); } catch { return _db.layout; } }],
   ["PUT",    /^\/api\/me\/layout$/, (b) => { _db.layout = b; try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(b)); } catch {} return { ok: true }; }],
+  ["GET",    /^\/api\/auth\/me$/, () => { const s = _session(); if (!s?.user) throw new Error("Not signed in"); return s; }],
+  ["POST",   /^\/api\/auth\/signup$/, (b) => mockSignup(b)],
+  ["POST",   /^\/api\/auth\/login$/, (b) => mockLogin(b)],
+  ["POST",   /^\/api\/auth\/logout$/, () => { try { localStorage.removeItem(SESSION_KEY); } catch {} return { ok: true }; }],
   ["GET",    /^\/api\/me\/preferences$/, () => _loadPrefs()],
   ["PUT",    /^\/api\/me\/preferences$/, (b) => { _validatePrefs(b); try { localStorage.setItem(PREFS_KEY, JSON.stringify(b)); } catch {} return { ok: true }; }],
   ["GET",    /^\/api\/me\/export$/, () => ({ exported: new Date().toISOString(), preferences: _loadPrefs(), courses: _db.courses, sources: _db.sources,
@@ -346,7 +602,16 @@ const _routes = [
   }],
   ["DELETE", /^\/api\/courses\/(\d+)$/, (b, id) => { _db.courses = _db.courses.filter(c => c.id != id); return { ok: true }; }],
   ["GET",    /^\/api\/sources$/, () => _db.sources],
-  ["POST",   /^\/api\/sources$/, (b) => { const f = b.get("file"); const s = { id: _db.nextId++, name: f.name, type: f.name.split(".").pop(), pages: 10, course: b.get("course") }; _db.sources.push(s); return s; }],
+  ["POST",   /^\/api\/sources$/, async (b) => {
+    const f = b.get("file"), course = b.get("course");
+    const s = { id: _db.nextId++, name: f.name, type: f.name.split(".").pop(), pages: 10, course };
+    _db.sources.push(s);
+    // mock đọc được nội dung tệp chữ (.txt/.md); tệp khác chỉ xét theo tên. [BACKEND] bản thật đọc cả PDF/slide.
+    const text = /\.(txt|md)$/i.test(f.name) ? (await f.text()).slice(0, 5000) : "";
+    const guess = _detectCourse(f.name.replace(/[_\-.]/g, " ") + " " + text);
+    return guess && guess !== course && _db.courses.some(c => c.name === guess) ? { ...s, suggested_course: guess } : s;
+  }],
+  ["PATCH",  /^\/api\/sources\/(\d+)$/, (b, id) => { const s = _db.sources.find(s => s.id == id); if (s) s.course = b.course; return { ok: true }; }],
   ["DELETE", /^\/api\/sources\/(\d+)$/, (b, id) => { _db.sources = _db.sources.filter(s => s.id != id); return { ok: true }; }],
 
   ["GET",    /^\/api\/models$/, () => [
@@ -368,10 +633,17 @@ const _routes = [
   ["GET",    /^\/api\/events$/, () => _db.events],
   ["POST",   /^\/api\/events$/, (b) => { const e = { id: _db.nextId++, status: "todo", kind: "activity", ...b }; _db.events.push(e); return e; }],
   ["PATCH",  /^\/api\/events\/(\d+)$/, (b, id) => { _db.events.find(e => e.id == id).status = b.status; return { ok: true }; }],
+  ["DELETE", /^\/api\/events\/(\d+)$/, (b, id) => {
+    const e = _db.events.find(e => e.id == id);
+    if (!e) throw new Error("Event not found");
+    if (e.kind === "deadline") throw new Error("Deadlines can't be deleted");
+    _db.events = _db.events.filter(x => x !== e); return { ok: true };
+  }],
 
   ["POST",   /^\/api\/plan\/drafts$/, (b) => mockDraft(b)],
   ["POST",   /^\/api\/plan\/drafts\/(\d+)\/approve$/, (b, id) => {
     if (!_db.drafts[id]) throw new Error("This draft has expired, please generate a new one");
+    if (b.items.some(it => !_inPlanWindow(it.date))) throw new Error("Only the next 7 days can be planned");
     const created = [], updated = [];
     for (const it of b.items) {
       const old = it.event_id && _db.events.find(e => e.id == it.event_id);
@@ -388,6 +660,16 @@ const _routes = [
     { q: "Which is NOT a step of the CT pipeline?", options: ["Decompose", "Represent", "Memorize", "Verify"], answer: 2 },
     { q: "When should deterministic logic be preferred over an LLM?", options: ["When correctness must be repeatable", "Always use an LLM", "Never", "For poetry"], answer: 0 },
     { q: "What does 'routing' decide?", options: ["Colors", "Which capability handles a request", "File names", "Database size"], answer: 1 }]],
+  ["GET",    /^\/api\/courses\/(\d+)\/instructions$/, (b, id) => ({ text: _db.instructions[id] || "" })],
+  ["PUT",    /^\/api\/courses\/(\d+)\/instructions$/, (b, id) => { const t = String(b?.text ?? ""); if (t.length > 2000) throw new Error("Instructions must be 2000 characters or fewer"); _db.instructions[id] = t; return { ok: true }; }],
+  ["GET",    /^\/api\/courses\/(\d+)\/memory$/, (b, id) => _memoryOf(id)],
+  ["PUT",    /^\/api\/courses\/(\d+)\/memory$/, (b, id) => { _memoryOf(id).enabled = !!b?.enabled; return { ok: true }; }],
+  ["DELETE", /^\/api\/memory\/(\d+)$/, (b, itemId) => { Object.values(_db.memory).forEach(m => (m.items = m.items.filter(x => x.id != itemId))); return { ok: true }; }],
+  ["GET",    /^\/api\/courses\/(\d+)\/progress$/, (b, id) => mockProgress(id)],
+  ["POST",   /^\/api\/recall$/, (b) => mockRecall(b)],
+  ["POST",   /^\/api\/recall\/grade$/, (b) => mockGradeShort(b)],
+  ["POST",   /^\/api\/recall\/(\d+)\/result$/, (b, id) => mockRecallResult(id, b)],
+  ["GET",    /^\/api\/recall\?course=(.*)$/, (b, c) => _db.recallLog[decodeURIComponent(c)] || []],
   ["POST",   /^\/api\/flashcards$/, () => [
     { front: "Decomposition", back: "Breaking a complex problem into smaller, manageable parts." },
     { front: "Abstraction", back: "Hiding irrelevant detail to focus on what matters." },
@@ -395,13 +677,45 @@ const _routes = [
     { front: "Fallback", back: "Safe behaviour when a component fails." }]],
   ["GET",    /^\/api\/recommendations(?:\?course=(.*))?$/, (b, course) => mockRecs(course && decodeURIComponent(course))],
   ["POST",   /^\/api\/recommendations\/(\d+)\/feedback$/, (b, id) => { if (!b.useful) _db.dismissedRecs.add(+id); _db.feedback.push({ rec: +id, useful: b.useful, at: Date.now() }); return { ok: true }; }],
+
+  ["GET",    /^\/api\/rewards$/, () => _rewardSummary()],
+  ["GET",    /^\/api\/rewards\/quest$/, () => _questView(_todayQuest())],
+  ["POST",   /^\/api\/rewards\/quest\/start$/, () => mockQuestStart()],
+  ["POST",   /^\/api\/rewards\/quest\/submit$/, (b) => mockQuestSubmit(b)],
+  ["POST",   /^\/api\/rewards\/boxes\/open$/, () => mockOpenBox()],
+
+  ["GET",    /^\/api\/me\/avatar$/, () => _db.avatar],
+  ["PUT",    /^\/api\/me\/avatar$/, (b) => mockSaveAvatar(b)],
+
+  ["GET",    /^\/api\/community\/notebooks(?:\?(.*))?$/, (b, qs) => mockCommunityList(new URLSearchParams(qs || ""))],
+  // gộp thẻ môn chỉ khác hoa/thường ("Discrete Math" = "discrete math"), giữ cách viết gặp đầu tiên
+  ["GET",    /^\/api\/community\/courses$/, () => { const m = new Map(); _db.community.forEach(c => m.has(_normCourse(c.course)) || m.set(_normCourse(c.course), c.course)); return [...m.values()].sort(); }],
+  ["GET",    /^\/api\/community\/notebooks\/(\d+)$/, (b, id) => { const c = _communityFind(id); return { ..._communityCard(c), sources: c.sources, notes: c.notes }; }],
+  ["POST",   /^\/api\/community\/notebooks$/, (b) => mockPublish(b)],
+  ["DELETE", /^\/api\/community\/notebooks\/(\d+)$/, (b, id) => {
+    const c = _communityFind(id);
+    if (!c.mine) throw new Error("Only the author can remove this notebook");
+    _db.community = _db.community.filter(x => x !== c); _db.library.delete(c.id); return { ok: true };
+  }],
+  ["PUT",    /^\/api\/community\/notebooks\/(\d+)\/rating$/, (b, id) => mockRate(id, b)],
+  ["POST",   /^\/api\/community\/notebooks\/(\d+)\/save$/, (b, id) => { _db.library.add(_communityFind(id).id); return { ok: true }; }],
+  ["DELETE", /^\/api\/community\/notebooks\/(\d+)\/save$/, (b, id) => { _db.library.delete(+id); return { ok: true }; }],
+  ["GET",    /^\/api\/community\/library$/, () => _db.community.filter(c => _db.library.has(c.id)).map(c => ({ id: c.id, title: c.title, course: c.course }))],
+  ["POST",   /^\/api\/community\/notebooks\/(\d+)\/report$/, (b, id) => {
+    _communityFind(id);
+    if (!String(b?.reason || "").trim()) throw new Error("Tell us what is wrong with this notebook");
+    _db.reports.push({ notebook: +id, reason: String(b.reason).slice(0, 300), at: Date.now() }); return { ok: true };
+  }],
 ];
 
 async function mockRequest(method, path, body) {
   await _sleep(250);
   for (const [m, re, fn] of _routes) {
     const match = m === method && path.match(re);
-    if (match) return structuredCloneSafe(fn(body, ...match.slice(1)));
+    if (!match) continue;
+    const out = structuredCloneSafe(await fn(body, ...match.slice(1)));
+    if (method !== "GET") _saveEvents();   // mọi thao tác ghi đều có thể đổi lịch (status, approve, xóa, phần thưởng)
+    return out;
   }
   throw new Error("Mock: unknown endpoint " + method + " " + path);
 }
@@ -443,6 +757,7 @@ function mockRecs(course) {
  * [BACKEND] Có thể giữ nguyên thuật toán này bên server; LLM (R4) chỉ nên viết `summary` cho tự nhiên, không quyết định lịch.
  * ===================================================================== */
 const _weekday = (date) => (new Date(date + "T00:00:00").getDay() + 6) % 7;   // 0 = Thứ Hai
+const _nowHHMM = () => { const t = new Date(); return `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`; };
 const _addMin = (hhmm, m) => { const [h, mm] = hhmm.split(":").map(Number), t = h * 60 + mm + m; return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`; };
 
 function _makeSlotFinder(prefs) {
@@ -460,16 +775,17 @@ function _makeSlotFinder(prefs) {
     if (u.total + minutes > prefs.study.max_minutes_per_day) return null;
     for (const blk of Object.keys(PREF_BLOCKS)) {
       if (!prefs.study.availability[_weekday(date)].includes(blk)) continue;
-      const taken = u[blk] || 0;
+      const taken = u[blk] || 0, start = _addMin(PREF_BLOCKS[blk], taken);
       if (taken + minutes > BLOCK_MINUTES) continue;
+      if (date === _d(0) && start <= _nowHHMM()) continue;   // hôm nay: chỉ khung còn ở phía trước
       u[blk] = taken + minutes + (minutes <= 25 ? 5 : 10); u.total += minutes;
-      return _addMin(PREF_BLOCKS[blk], taken);
+      return start;
     }
     return null;
   };
 }
 
-function mockDraft({ source_ids = [], course = null, note = "", horizon_days = 7, reschedule_event_ids = [] }) {
+function mockDraft({ source_ids = [], course = null, note = "", reschedule_event_ids = [] }) {   // horizon_days cũ: bỏ qua, luôn PLAN_DAYS
   const prefs = _loadPrefs(), sess = prefs.study.session_minutes;
   const conf = (c) => prefs.confidence[c] ?? 3;
   const freeSlot = _makeSlotFinder(prefs);
@@ -478,17 +794,17 @@ function mockDraft({ source_ids = [], course = null, note = "", horizon_days = 7
   const blocksText = "your free time in Profile";
 
   if (reschedule_event_ids.length) {
-    // Dời buổi bị lỡ sang khung rảnh gần nhất (bắt đầu từ ngày mai)
+    // Dời buổi bị lỡ sang khung rảnh gần nhất (từ khung còn lại của hôm nay)
     _db.events.filter(e => reschedule_event_ids.includes(e.id)).forEach(e => {
-      for (let day = 1; day <= horizon_days; day++) {
+      for (let day = 0; day < PLAN_DAYS; day++) {
         const date = _d(day), time = freeSlot(date, e.minutes || sess);
         if (time) return push({ event_id: e.id, from_date: e.date, title: e.title, course: e.course, date, time, minutes: e.minutes || sess,
                                 reason: `Missed on ${e.date} – moved to your next free slot` });
       }
-      unplaced.push({ title: e.title, course: e.course, reason: `No free slot in the next ${horizon_days} days – add more free time in Profile` });
+      unplaced.push({ title: e.title, course: e.course, reason: `No free slot in the next ${PLAN_DAYS} days – add more free time in Profile` });
     });
   } else {
-    const end = _d(horizon_days + 1);   // việc không có hạn: phải xong trong kỳ kế hoạch
+    const end = _d(PLAN_DAYS);   // việc không có hạn: phải xong trong kỳ kế hoạch (hôm nay … hôm nay+6)
     // Bước 1 – tạo việc
     const tasks = [];
     _db.events.filter(e => e.kind === "deadline" && e.status !== "done" && (!course || e.course === course) && e.date > _d(0))
@@ -505,7 +821,7 @@ function mockDraft({ source_ids = [], course = null, note = "", horizon_days = 7
     // Bước 3 – đặt chỗ tham lam
     for (const t of tasks) {
       let placed = false;
-      for (let day = 1; day <= horizon_days && _d(day) < t.due && !placed; day++) {
+      for (let day = 0; day < PLAN_DAYS && _d(day) < t.due && !placed; day++) {
         const date = _d(day), time = freeSlot(date, sess);
         if (!time) continue;
         push({ title: t.title, course: t.course, date, time, source: t.source, reason: t.why });
@@ -513,7 +829,7 @@ function mockDraft({ source_ids = [], course = null, note = "", horizon_days = 7
         // Bước 4 – ôn ngắt quãng sau buổi đọc nguồn
         if (t.review && prefs.study.spaced_review) [1, 3].forEach(gap => {
           const rDate = _d(day + gap), rMin = Math.max(20, Math.round(sess / 2 / 5) * 5);
-          const rTime = day + gap <= horizon_days && freeSlot(rDate, rMin);
+          const rTime = day + gap < PLAN_DAYS && freeSlot(rDate, rMin);
           if (rTime) push({ title: `Recall: ${t.title.replace(/^Study /, "")}`, course: t.course, date: rDate, time: rTime, minutes: rMin,
                             reason: `Spaced review ${gap} day${gap > 1 ? "s" : ""} after studying it – testing yourself beats re-reading` });
         });
@@ -522,7 +838,7 @@ function mockDraft({ source_ids = [], course = null, note = "", horizon_days = 7
       if (!placed) unplaced.push({ title: t.title, course: t.course, reason: `No free slot before ${t.due} – add more free time or raise your daily limit in Profile` });
     }
     // buổi quiz tự kiểm tra ở khung rảnh cuối cùng của kỳ kế hoạch
-    for (let day = horizon_days; day >= 1; day--) {
+    for (let day = PLAN_DAYS - 1; day >= 0; day--) {
       const time = freeSlot(_d(day), 30);
       if (time) { push({ title: "Weekly review quiz", course: course || "CSC10014", date: _d(day), time, minutes: 30, reason: "Practice testing: quiz yourself on this week's topics" }); break; }
     }
@@ -531,37 +847,57 @@ function mockDraft({ source_ids = [], course = null, note = "", horizon_days = 7
   const id = _db.nextId++;
   const summary = reschedule_event_ids.length
     ? `Reschedule ${items.length} missed session${items.length === 1 ? "" : "s"}`
-    : `${items.length} study sessions over the next ${horizon_days} days, placed in ${blocksText}` + (course ? ` for ${course}` : "") + (note ? ` (also considering: "${note}")` : "");
+    : `${items.length} study sessions over the next ${PLAN_DAYS} days, placed in ${blocksText}` + (course ? ` for ${course}` : "") + (note ? ` (also considering: "${note}")` : "");
+  // chốt chặn: không mục nào nằm ngoài kỳ 7 ngày
+  console.assert(items.every(it => _inPlanWindow(it.date)), "mockDraft: item outside the 7-day window");
   const draft = { id, summary, items, unplaced };
   _db.drafts[id] = draft;
   return draft;
 }
 
+/* Nhận diện môn bằng từ khóa – dùng cho câu hỏi chat và tệp tải lên. [BACKEND] bản thật: bộ phân loại / LLM theo nội dung. */
+const _topics = { "Physics": /physic|force|energy|velocity|newton/i, "Discrete Math": /graph|set|logic|proof|math/i,
+                  "CSC10014": /decompos|abstraction|algorithm|recursion|computational/i, "English": /essay|grammar|vocab|literature|ielts|toefl|english/i };
+const _detectCourse = (text) => Object.keys(_topics).find(name => _topics[name].test(text)) || null;
+
 function mockChat({ message, chat_id, course, source_ids = [], model = "auto", mode = "answer", attachment_ids = [] }) {
   // Mock cơ chế bảo vệ mà backend thật nên triển khai: cảnh báo khi nguồn/môn không khớp câu hỏi
-  const topics = { "Physics": /physic|force|energy|velocity|newton/i, "Discrete Math": /graph|set|logic|proof|math/i, "CSC10014": /decompos|abstraction|algorithm|recursion|computational/i };
-  let warning = null, detected = null;
+  let warning = null;
+  const detected = _detectCourse(message);
   const srcCourses = _db.sources.filter(s => source_ids.includes(s.id)).map(s => s.course);
-  for (const [name, re] of Object.entries(topics)) {
-    if (re.test(message)) detected = detected || name;
-    if (re.test(message) && course && srcCourses.length && !srcCourses.includes(name)) warning = `This looks like a ${name} question, but the selected sources are from ${[...new Set(srcCourses)].join(", ")}. Check your sources.`;
-  }
+  if (detected && course && srcCourses.length && !srcCourses.includes(detected)) warning = `This looks like a ${detected} question, but the selected sources are from ${[...new Set(srcCourses)].join(", ")}. Check your sources.`;
   const m = message.toLowerCase();
-  let route = "retrieval", reply, citations = [], plan_draft = null;
+  let route = "retrieval", reply, citations = [], plan_draft = null, redirect;
   if (message.trim().length < 3) { route = "clarify"; reply = "Could you tell me a bit more about what you need?"; }
   else if (/ignore (all|previous)|password|api key/.test(m)) { route = "refuse"; reply = "I can't help with that request."; }
+  // General: chatbot thường – chuyển hướng câu hỏi lập kế hoạch / theo môn, không dùng tài liệu
+  else if (!course && /plan|schedule|kế hoạch|lịch|deadline|due|hạn/.test(m)) {
+    route = "redirect"; redirect = "plan";
+    reply = "Planning and deadlines live on the Plan page: it reads your deadlines and free time, drafts sessions, and you approve them before anything is added to your calendar.";
+  }
+  else if (!course && detected && _db.courses.some(c => c.name === detected)) {
+    route = "redirect";
+    reply = `This is a ${detected} question. Ask it in the ${detected} notebook so the answer uses that course's files.`;
+  }
+  else if (!course) {
+    route = "chat";
+    reply = /quiz|flashcard/.test(m)
+      ? "Quizzes and flashcards are made from a course's files. Open a course notebook and use the Quiz or Flashcards tab in Studio."
+      : "Here's a general answer (this chat doesn't use your course files). For course material, open that course's notebook.";
+  }
   else if (/deadline|due|hạn/.test(m)) {
     route = "deadline";
     reply = "Upcoming: " + _db.events.filter(e => e.kind === "deadline" && e.status !== "done" && e.date >= _d(0) && (!course || e.course === course)).map(e => `${e.title} (${e.date})`).join(", ") + ".";
   }
   else if (/plan|schedule|kế hoạch|start|bắt đầu|lịch/.test(m)) {
     route = "planner";
-    plan_draft = mockDraft({ source_ids, course, note: "", horizon_days: 7 });
+    plan_draft = mockDraft({ source_ids, course, note: "" });
     reply = "I drafted a study plan for the next 7 days based on your deadlines and selected sources. Review it before anything is added to your calendar.";
   }
   else if (/quiz|test/.test(m)) { route = "quiz"; reply = "Open the Quiz tab in Studio (right panel) to generate questions from your selected sources."; }
   else {
-    const src = _db.sources.find(s => source_ids.includes(s.id)) || _db.sources[0];
+    // tệp bản sao của notebook cộng đồng cũng trích dẫn được (course = "community:<id>")
+    const src = [..._db.sources, ..._db.community.flatMap(c => c.sources)].find(s => source_ids.includes(s.id)) || _db.sources[0];
     citations = src ? [{ source: src.name, source_id: src.id, page: 7, snippet: "Decomposition breaks a problem into parts that can each be solved and tested on their own, then combined." }] : [];
     reply = mode === "tutor"
       ? "Let's work it out together. Think of a big task you did recently, like organising an event.\n1) What smaller jobs did you split it into?\n2) Could each job be done by a different person without waiting for the others?\nTell me your answer and we'll connect it to the idea in your notes."
@@ -571,9 +907,375 @@ function mockChat({ message, chat_id, course, source_ids = [], model = "auto", m
   const used = model === "auto" ? (route === "planner" || mode === "tutor" ? "deep" : "fast") : model;
   const id = chat_id || _db.nextId++;
   if (!chat_id) _db.chats.unshift({ id, title: message.slice(0, 60), folder: course || null, updated: _d(0) });
-  const res = { chat_id: id, reply, route, model: used, citations, warning, plan_draft };
+  const res = { chat_id: id, reply, route, model: used, citations, warning, plan_draft, redirect };
   // lưu lịch sử để GET /api/chats/:id trả lại được (vd sau khi chuyển chat sang notebook khác)
-  (_db.chatMsgs[id] ||= []).push({ role: "user", text: message }, { role: "assistant", text: reply, route, model: used, mode, citations, warning, plan_draft });
+  (_db.chatMsgs[id] ||= []).push({ role: "user", text: message }, { role: "assistant", text: reply, route, model: used, mode, citations, warning, plan_draft, redirect });
   // chỉ gợi ý chuyển notebook khi đang ở General (course = null) và nhận ra môn
-  return { ...res, course: course ? undefined : detected || undefined };
+  return { ...res, course: course || route !== "redirect" || redirect ? undefined : detected };
 }
+
+
+/* =====================================================================
+ * PHẦN THƯỞNG GIẢ (quest hằng ngày) – KHÔNG AN TOÀN, CHỈ ĐỂ DEMO GIAO DIỆN
+ * [BACKEND] Toàn bộ khối này PHẢI chạy ở server (ở đây sửa được bằng DevTools). Giữ quy tắc và dạng JSON trả về.
+ * Chấm TẤT ĐỊNH (R2): so với đáp án đã lưu. 4 câu trắc nghiệm + 1 bộ nối ý 4 cặp (tính 2 điểm) = 6 điểm; đạt >= 80%.
+ * ===================================================================== */
+const REWARD_RULES = {
+  PASS_PERCENT: 80,          // điểm tối thiểu (%) để nhận hộp
+  QUIZ_QUESTIONS: 4,         // số câu trắc nghiệm mỗi lượt
+  CONNECTION_PAIRS: 4,       // số cặp nối ý mỗi lượt
+  CONNECTION_WEIGHT: 2,      // cả bộ nối ý tính bằng 2 câu
+  MAX_ATTEMPTS: 2,           // số lượt mỗi ngày (lần đầu + 1 lần làm lại với câu hỏi mới)
+  QUEST_COURSES: 2,          // tối đa số môn trong một quest
+  RARITY_WEIGHTS: { common: 70, rare: 25, epic: 5 },   // tỉ lệ (%) độ hiếm khi mở hộp
+};
+
+/* Danh mục vật phẩm cho avatar mèo. id cố định – backend dùng y nguyên; hình vẽ theo id ở js/avatar.js. */
+const REWARD_CATALOG = [
+  { id: "face-happy",      category: "face", name: "Happy",          rarity: "common" },
+  { id: "face-laugh",      category: "face", name: "Laughing",       rarity: "common" },
+  { id: "face-wink",       category: "face", name: "Wink",           rarity: "rare" },
+  { id: "face-starry",     category: "face", name: "Starry eyes",    rarity: "epic" },
+  { id: "head-beanie",     category: "head", name: "Beanie",         rarity: "common" },
+  { id: "head-headphones", category: "head", name: "Headphones",     rarity: "common" },
+  { id: "head-gradcap",    category: "head", name: "Graduation cap", rarity: "rare" },
+  { id: "head-crown",      category: "head", name: "Crown",          rarity: "epic" },
+  { id: "top-hoodie",      category: "top",  name: "Hoodie",         rarity: "common" },
+  { id: "top-striped",     category: "top",  name: "Striped tee",    rarity: "common" },
+  { id: "top-varsity",     category: "top",  name: "Varsity jacket", rarity: "rare" },
+  { id: "top-robe",        category: "top",  name: "Wizard robe",    rarity: "epic" },
+];
+
+/* Ngân hàng câu hỏi giả theo môn. [BACKEND] Bản thật: LLM sinh từ Sources + trí nhớ của notebook (R4). */
+const _REWARD_BANK = {
+  "CSC10014": [
+    { q: "Which is NOT a step of the CT pipeline?", options: ["Decompose", "Represent", "Memorize", "Verify"], answer: 2 },
+    { q: "When should deterministic logic be preferred over an LLM?", options: ["When correctness must be repeatable", "Always use an LLM", "Never", "For poetry"], answer: 0 },
+    { q: "What does 'routing' decide?", options: ["Colors", "Which capability handles a request", "File names", "Database size"], answer: 1 },
+    { q: "Decomposition means…", options: ["Deleting old code", "Splitting a problem into parts solved independently", "Encrypting data", "Drawing diagrams"], answer: 1 },
+    { q: "Abstraction is about…", options: ["Hiding irrelevant detail", "Adding more features", "Writing longer code", "Using more memory"], answer: 0 },
+    { q: "A fallback path is used when…", options: ["The user is happy", "A component fails or is unsure", "The build is fast", "There is no data"], answer: 1 },
+    { q: "Good evidence for R8 (Evaluation) is…", options: ["A nice logo", "A repeatable test set with metrics", "More slides", "A bigger model"], answer: 1 },
+  ],
+  "Discrete Math": [
+    { q: "How many edges does a complete graph K4 have?", options: ["4", "6", "8", "12"], answer: 1 },
+    { q: "A tree with n vertices has how many edges?", options: ["n", "n + 1", "n − 1", "2n"], answer: 2 },
+    { q: "p → q is false only when…", options: ["p true, q false", "p false, q true", "both false", "both true"], answer: 0 },
+    { q: "How many subsets does a set of 3 elements have?", options: ["3", "6", "8", "9"], answer: 2 },
+    { q: "The sum of all vertex degrees in a graph equals…", options: ["the number of vertices", "twice the number of edges", "the number of edges", "zero"], answer: 1 },
+    { q: "Which proof assumes the statement is false and reaches a contradiction?", options: ["Induction", "Contradiction", "Direct proof", "Counting"], answer: 1 },
+  ],
+  "Physics": [
+    { q: "Newton's second law states…", options: ["F = ma", "E = mc²", "V = IR", "p = mv²"], answer: 0 },
+    { q: "The SI unit of force is…", options: ["Joule", "Watt", "Newton", "Pascal"], answer: 2 },
+    { q: "Kinetic friction usually…", options: ["Speeds an object up", "Opposes relative motion", "Has no direction", "Equals the weight"], answer: 1 },
+    { q: "An object in equilibrium has net force…", options: ["Equal to its weight", "Zero", "Pointing down", "Increasing"], answer: 1 },
+    { q: "Momentum is…", options: ["mass × velocity", "mass × acceleration", "force × time²", "velocity ÷ mass"], answer: 0 },
+    { q: "On a frictionless incline the acceleration along the slope is…", options: ["g", "g·sinθ", "g·cosθ", "0"], answer: 1 },
+  ],
+  // môn chưa có ngân hàng câu hỏi -> câu hỏi về phương pháp học
+  "*": [
+    { q: "Which technique has strong evidence for long-term memory?", options: ["Rereading", "Highlighting", "Practice testing", "Cramming"], answer: 2 },
+    { q: "Spacing your study sessions means…", options: ["One long session", "Several shorter sessions over days", "Studying only at night", "Skipping breaks"], answer: 1 },
+    { q: "A good first step on a big assignment is…", options: ["Wait for inspiration", "Split it into smaller tasks", "Start the conclusion", "Ask for an extension"], answer: 1 },
+    { q: "Testing yourself before you feel ready…", options: ["Wastes time", "Helps you find gaps early", "Lowers grades", "Only works for maths"], answer: 1 },
+    { q: "The Pomodoro technique uses…", options: ["Focused blocks with short breaks", "All-night study", "Music only", "Group study only"], answer: 0 },
+    { q: "Explaining an idea in your own words is called…", options: ["Elaboration", "Highlighting", "Skimming", "Copying"], answer: 0 },
+  ],
+};
+/* Cặp thuật ngữ – nghĩa cho phần nối ý (dùng chung với Active recall). */
+const _PAIR_BANK = {
+  "CSC10014": [["Decomposition", "Split a problem into smaller parts"], ["Abstraction", "Hide detail that does not matter"], ["Routing", "Pick which capability handles a request"],
+    ["Fallback", "Safe path when a step fails"], ["Pattern recognition", "Spot what problems have in common"], ["Algorithm", "Exact steps that solve a problem"]],
+  "Discrete Math": [["Tree", "Connected graph with no cycles"], ["Bijection", "One-to-one and onto function"], ["Contrapositive", "¬q → ¬p"],
+    ["Power set", "Set of all subsets"], ["Degree", "Number of edges at a vertex"], ["Induction", "Prove a base case, then n → n+1"]],
+  "Physics": [["Inertia", "Resistance to change in motion"], ["Momentum", "Mass times velocity"], ["Newton", "Unit of force"],
+    ["Equilibrium", "Net force is zero"], ["Friction", "Force opposing sliding"], ["Acceleration", "Rate of change of velocity"]],
+  "*": [["Spacing", "Study spread over several days"], ["Retrieval practice", "Recall without looking"], ["Interleaving", "Mix topics in one session"],
+    ["Elaboration", "Explain in your own words"], ["Pomodoro", "Focused block, then a short break"], ["Dual coding", "Combine words and pictures"]],
+};
+const _shuffle = (a) => [...a].sort(() => Math.random() - 0.5);
+
+/* Quest của hôm nay: tạo lười ở lần GET đầu tiên của ngày. Không có môn nào -> null. */
+function _todayQuest() {
+  const r = _db.rewards, today = _d(0);
+  if (r.quest?.date === today) return r.quest;
+  const conf = _loadPrefs().confidence;
+  const studied = [...new Set(_db.events.filter(e => e.date === today && e.kind === "study" && e.status === "done" && e.course).map(e => e.course))];
+  const weakest = _db.courses.map(c => c.name).sort((a, b) => (conf[a] ?? 3) - (conf[b] ?? 3));
+  const courses = (studied.length ? studied : weakest).slice(0, REWARD_RULES.QUEST_COURSES);
+  if (!courses.length) return (r.quest = null);
+  const why = studied.length ? `Based on today's ${courses.join(" and ")} session${courses.length > 1 ? "s" : ""}`
+    : `You rated ${courses.join(" and ")} lowest, so today's review starts there`;
+  return (r.quest = { id: _db.nextId++, date: today, courses, why, used: 0, passed: false, best: null, seen: [], attempts: {} });
+}
+function _questView(q) {
+  if (!q) return null;
+  const R = REWARD_RULES, left = R.MAX_ATTEMPTS - q.used;
+  return { id: q.id, date: q.date, expires: `${q.date}T23:59`, courses: q.courses, why: q.why,
+    status: q.passed ? "passed" : left ? "open" : "failed", attempts_left: left, pass_percent: R.PASS_PERCENT,
+    quiz_questions: R.QUIZ_QUESTIONS, connection_pairs: R.CONNECTION_PAIRS, best_percent: q.best };
+}
+
+function _rewardSummary() {
+  const r = _db.rewards;
+  return { boxes_unopened: r.boxes, inventory: r.inventory, catalog_left: REWARD_CATALOG.length - r.inventory.length };
+}
+
+function mockQuestStart() {
+  const R = REWARD_RULES, q = _todayQuest();
+  if (!q) throw new Error("No quest today");
+  if (q.date !== _d(0)) throw new Error("This quest has expired");
+  if (q.passed) throw new Error("You already passed today's quest");
+  if (q.used >= R.MAX_ATTEMPTS) throw new Error("No attempts left today");
+  // câu CHƯA gặp được ưu tiên (bản thật: LLM sinh câu mới cho mỗi lượt)
+  const bank = _shuffle(q.courses.flatMap(c => _REWARD_BANK[c] || _REWARD_BANK["*"])).sort((x, y) => q.seen.includes(x.q) - q.seen.includes(y.q)).slice(0, R.QUIZ_QUESTIONS);
+  const pairs = _shuffle(_PAIR_BANK[q.courses[0]] || _PAIR_BANK["*"]).sort((x, y) => q.seen.includes(x[0]) - q.seen.includes(y[0])).slice(0, R.CONNECTION_PAIRS);
+  const order = _shuffle(pairs.map((_, i) => i));            // order[k] = cặp nào đứng ở vị trí meaning k
+  q.seen.push(...bank.map(x => x.q), ...pairs.map(p => p[0])); q.used++;   // lượt tính từ lúc bắt đầu
+  const attempt_id = _db.nextId++;
+  q.attempts[attempt_id] = { answers: bank.map(x => x.answer), pairs: pairs.map((_, i) => order.indexOf(i)), submitted: false };
+  return { attempt_id, questions: bank.map(({ q, options }) => ({ q, options })),
+    connections: { terms: pairs.map(p => p[0]), meanings: order.map(i => pairs[i][1]) } };
+}
+
+function mockQuestSubmit({ attempt_id, answers, pairs } = {}) {
+  const R = REWARD_RULES, q = _db.rewards.quest, a = q?.attempts[attempt_id];
+  if (!a || q.date !== _d(0)) throw new Error("This attempt has expired");
+  if (a.submitted) throw new Error("This attempt was already submitted");
+  if (!Array.isArray(answers) || answers.length !== a.answers.length || !Array.isArray(pairs) || pairs.length !== a.pairs.length)
+    throw new Error("Answer every question before submitting");
+  a.submitted = true;
+  const quizScore = answers.filter((x, i) => x === a.answers[i]).length;
+  const pairScore = pairs.filter((x, i) => x === a.pairs[i]).length / a.pairs.length * R.CONNECTION_WEIGHT;
+  const total = a.answers.length + R.CONNECTION_WEIGHT, score = quizScore + pairScore;
+  const percent = Math.round(score / total * 100), passed = percent >= R.PASS_PERCENT;
+  q.best = Math.max(q.best ?? 0, percent);
+  let boxes_granted = 0, reason;
+  if (passed) { q.passed = true; _db.rewards.boxes++; boxes_granted = 1; }
+  else reason = q.used < R.MAX_ATTEMPTS ? `You need ${R.PASS_PERCENT}% for a box. You have one more try today, with new questions.`
+    : `You need ${R.PASS_PERCENT}% for a box. That was your last try today – a new quest comes tomorrow.`;
+  return { correct: a.answers, correct_pairs: a.pairs, score: Math.round(score * 10) / 10, total, percent, passed, boxes_granted,
+    attempts_left: R.MAX_ATTEMPTS - q.used, reason };
+}
+
+function mockOpenBox() {
+  const r = _db.rewards, W = REWARD_RULES.RARITY_WEIGHTS;
+  if (!r.boxes) throw new Error("You have no boxes to open");
+  const owned = new Set(r.inventory.map(i => i.id)), left = REWARD_CATALOG.filter(i => !owned.has(i.id));
+  if (!left.length) throw new Error("You already own every item");
+  // chọn độ hiếm theo trọng số (chỉ trong các độ hiếm còn đồ chưa có), rồi chọn 1 món trong độ hiếm đó -> không bao giờ trùng
+  const tiers = Object.keys(W).filter(k => left.some(i => i.rarity === k));
+  let roll = Math.random() * tiers.reduce((n, k) => n + W[k], 0);
+  const tier = tiers.find(k => (roll -= W[k]) < 0) || tiers.at(-1);
+  const pool = left.filter(i => i.rarity === tier);
+  const item = { ...pool[Math.floor(Math.random() * pool.length)], acquired: _d(0) };
+  r.boxes--; r.inventory.push(item);
+  return { item, boxes_unopened: r.boxes };
+}
+
+
+/* =====================================================================
+ * NOTEBOOK: chỉ dẫn, trí nhớ, tiến độ, Active recall (giả lập – xem hợp đồng ở đầu tệp)
+ * ===================================================================== */
+const _courseName = (id) => _db.courses.find(c => c.id == id)?.name;
+function _memoryOf(id) {
+  return (_db.memory[id] ||= { enabled: true, items: [] });
+}
+// trí nhớ mẫu: điều trợ lý "đã biết" về người học ở từng môn
+const _SEED_MEMORY = {
+  1: [["preference", "Prefers a short example before the definition"], ["concept", "Understands decomposition; mixes up abstraction and pattern recognition"],
+      ["milestone", "Finished Lecture 3 on the CT pipeline"]],
+  2: [["concept", "Can count edges in complete graphs; unsure about contrapositive proofs"], ["preference", "Wants step-by-step proofs, not just answers"]],
+  3: [["concept", "Applies F = ma correctly; forgets friction direction on inclines"]],
+};
+Object.entries(_SEED_MEMORY).forEach(([id, rows]) => (_memoryOf(id).items = rows.map(([kind, text], i) => ({ id: _db.nextId++, kind, text, created: _d(-6 + i) }))));
+
+function _conceptsOf(course) { return (_PAIR_BANK[course] || _PAIR_BANK["*"]).map(p => p[0]); }
+function mockProgress(id) {
+  const course = _courseName(id); if (!course) throw new Error("Notebook not found");
+  const m = _db.mastery[course] || {};
+  const concepts = _conceptsOf(course).map(name => ({ name, status: (m[name] || 0) >= 2 ? "learned" : name in m ? "learning" : "not_started" }));
+  const milestones = _db.events.filter(e => e.course === course && e.kind === "deadline").sort((a, b) => a.date.localeCompare(b.date))
+    .map(e => ({ title: e.title, date: e.date, done: e.status === "done" }));
+  const weak = concepts.find(c => c.status === "learning") || concepts.find(c => c.status === "not_started");
+  return { concepts, milestones, next: weak ? { concept: weak.name, why: weak.status === "learning" ? "You missed it last time" : "Not practised yet" } : null };
+}
+
+/* Active recall: dựng câu hỏi từ ngân hàng giả theo môn. [BACKEND] Bản thật: LLM sinh từ source_ids (R4). */
+function mockRecall({ course, form = "mix", count = 5 } = {}) {
+  if (![5, 10, 15].includes(+count)) throw new Error("Pick 5, 10 or 15 questions");
+  if (!["quiz", "short", "connect", "mix"].includes(form)) throw new Error("Unknown question form");
+  const bank = _REWARD_BANK[course] || _REWARD_BANK["*"], pairs = _PAIR_BANK[course] || _PAIR_BANK["*"];
+  const others = _PAIR_BANK["*"].map(p => p[0]);
+  const make = {
+    single: (i) => { const x = bank[i % bank.length]; return { type: "single", q: x.q, options: x.options, answer: x.answer }; },
+    truefalse: (i) => { const p = pairs[i % pairs.length], wrong = pairs[(i + 1) % pairs.length], t = i % 2 === 0;
+      return { type: "truefalse", q: `“${p[0]}” means: ${t ? p[1] : wrong[1]}`, answer: t, concept: p[0] }; },
+    multi: (i) => { const mine = _shuffle(pairs).slice(0, 2).map(p => p[0]), opts = _shuffle([...mine, ..._shuffle(others).slice(0, 2)]);
+      return { type: "multi", q: `Which of these are ideas from ${course || "this course"}? Pick all that apply.`, options: opts, answer: opts.map((o, k) => mine.includes(o) ? k : -1).filter(k => k >= 0) }; },
+    short: (i) => { const p = pairs[i % pairs.length]; return { type: "short", q: `In your own words, what is ${p[0].toLowerCase()}?`, concept: p[0] }; },
+  };
+  const kinds = { quiz: ["single", "truefalse", "multi"], short: ["short"], connect: [], mix: ["single", "short", "truefalse", "multi"] }[form];
+  const items = [];
+  // nối ý: một bộ 4 cặp tính bằng 2 câu (form "connect" = toàn bộ là các bộ nối ý)
+  const sets = form === "connect" ? Math.ceil(count / 4) : form === "mix" ? 1 : 0;
+  for (let s = 0; s < sets; s++) {
+    const pick = _shuffle(pairs).slice(0, 4), order = _shuffle([0, 1, 2, 3]);
+    items.push({ type: "connect", terms: pick.map(p => p[0]), meanings: order.map(k => pick[k][1]), answer: pick.map((_, k) => order.indexOf(k)) });
+  }
+  const left = form === "connect" ? 0 : count - sets * 2;
+  for (let i = 0; i < left; i++) items.push(make[kinds[i % kinds.length]](i + Math.floor(Math.random() * 7)));
+  const id = _db.nextId++;
+  _db.recallSets[id] = { course, items };
+  return { id, items };
+}
+// chấm tự luận giả: đủ từ khóa của đáp án mẫu là đúng. [BACKEND] LLM chấm theo đáp án mẫu + giải thích.
+function mockGradeShort({ recall_id, index, answer = "" } = {}) {
+  const it = _db.recallSets[recall_id]?.items[index];
+  if (!it || it.type !== "short") throw new Error("This question has expired");
+  const pairs = _PAIR_BANK[_db.recallSets[recall_id].course] || _PAIR_BANK["*"];
+  const model = (pairs.find(p => p[0] === it.concept) || [it.concept, ""])[1];
+  const keys = model.toLowerCase().match(/[a-z]{4,}/g) || [], words = answer.toLowerCase();
+  const hit = keys.filter(k => words.includes(k)).length;
+  const correct = String(answer).trim().length >= 3 && hit >= Math.max(1, Math.ceil(keys.length / 2));
+  return { correct, model_answer: model, feedback: correct ? "You covered the key idea." : `Missing the key idea: ${model.toLowerCase()}.` };
+}
+function mockRecallResult(id, { score, total, concepts = [] } = {}) {
+  const set = _db.recallSets[id]; if (!set) throw new Error("This set has expired");
+  if (!(score >= 0 && total > 0 && score <= total)) throw new Error("Invalid score");
+  const m = (_db.mastery[set.course] ||= {});
+  concepts.forEach(c => { m[c.name] = (m[c.name] || 0) + (c.correct ? 1 : 0); });
+  const forms = new Set(set.items.map(x => x.type));
+  // count = số câu người dùng chọn (bộ nối ý tính 2) = total; giờ theo GIỜ ĐỊA PHƯƠNG như mọi ngày giờ khác
+  (_db.recallLog[set.course] ||= []).unshift({ id: +id, created: `${_d(0)} ${new Date().toTimeString().slice(0, 5)}`,
+    form: forms.size > 2 ? "mix" : forms.has("short") ? "short" : forms.has("connect") ? "connect" : "quiz", count: total, score, total });
+  return { ok: true };
+}
+
+/* ---------- Avatar (giai đoạn 2): chỉ lưu id đang mặc; kiểm tra sở hữu + đúng loại (R7) ---------- */
+function mockSaveAvatar(b = {}) {
+  const owned = new Set(_db.rewards.inventory.map(i => i.id)), next = {};
+  for (const cat of ["face", "head", "top"]) {
+    const id = b[cat] ?? null;
+    if (id !== null) {
+      const item = REWARD_CATALOG.find(i => i.id === id);
+      if (!item || !owned.has(id)) throw new Error("You don't own that item");
+      if (item.category !== cat) throw new Error("That item doesn't go there");
+    }
+    next[cat] = id;
+  }
+  _db.avatar = next;
+  return next;
+}
+
+/* =====================================================================
+ * COMMUNITY GIẢ (giai đoạn 3) – notebook người khác đã đăng + của tôi
+ * [BACKEND] Dữ liệu thật nằm ở server, dùng chung cho mọi người dùng. Mỗi notebook đăng là BẢN SAO tệp + ghi chú,
+ *   KHÔNG chứa lịch / kế hoạch / chat. Kiểm tra hợp lệ ở mockPublish là bản tối thiểu – server phải làm đủ (R7).
+ * Xếp hạng "Top" = trung bình Bayes (tất định, test được – R2, ý "ranking" của Track A):
+ *   score = (C × m + tổng số sao) / (C + số lượt)   với m = COMMUNITY_RULES.PRIOR_MEAN, C = COMMUNITY_RULES.PRIOR_WEIGHT
+ *   -> notebook ít đánh giá bị kéo về mức trung bình chung; nhiều đánh giá thì gần với trung bình thật của nó.
+ * ===================================================================== */
+const COMMUNITY_RULES = { PRIOR_MEAN: 3.5, PRIOR_WEIGHT: 5, MAX_TAGS: 5, TAG_MAX_LEN: 24, TITLE_MIN: 3, TITLE_MAX: 80, DESC_MAX: 500 };
+const COMMUNITY_CATEGORIES = ["Lecture notes", "Exam prep", "Summary", "Problem sets"];   // [BACKEND] giữ đúng danh sách này
+
+const _bayesScore = (stars) => {
+  const { PRIOR_MEAN: m, PRIOR_WEIGHT: C } = COMMUNITY_RULES;
+  return Math.round((C * m + stars.reduce((a, b) => a + b, 0)) / (C + stars.length) * 100) / 100;
+};
+const _normCourse = (s) => String(s || "").trim().replace(/\s+/g, " ").toLowerCase();
+function _communityFind(id) {
+  const c = _db.community.find(x => x.id === +id);
+  if (!c) throw new Error("This notebook was removed by its author");
+  return c;
+}
+// "stars" = các đánh giá của người KHÁC (giả); my_rating tách riêng để sửa được
+function _communityCard(c) {
+  const stars = c.my_rating ? [...c.stars, c.my_rating] : c.stars;
+  return {
+    id: c.id, title: c.title, course: c.course, category: c.category, tags: c.tags, description: c.description,
+    author: c.mine ? (_loadPrefs().profile.display_name || "You") : c.author, author_avatar: c.mine ? _db.avatar : c.author_avatar,
+    published: c.published, source_count: c.sources.length, note_count: c.notes.length,
+    rating: { avg: stars.length ? Math.round(stars.reduce((a, b) => a + b, 0) / stars.length * 10) / 10 : 0, count: stars.length, score: _bayesScore(stars) },
+    my_rating: c.my_rating || null, saved: _db.library.has(c.id), mine: !!c.mine,
+  };
+}
+
+function mockCommunityList(p) {
+  const course = _normCourse(p.get("course")), cat = p.get("category"), q = (p.get("q") || "").trim().toLowerCase();
+  const list = _db.community.map(_communityCard).filter(c =>
+    (!course || _normCourse(c.course) === course) && (!cat || c.category === cat) &&
+    (!q || [c.title, c.description, c.course, ...c.tags].some(t => t.toLowerCase().includes(q))));
+  return p.get("sort") === "new"
+    ? list.sort((a, b) => b.published.localeCompare(a.published))
+    : list.sort((a, b) => b.rating.score - a.rating.score || b.rating.count - a.rating.count);
+}
+
+function mockPublish(b = {}) {
+  const R = COMMUNITY_RULES;
+  const title = String(b.title || "").trim(), description = String(b.description || "").trim(), course = String(b.course || "").trim();
+  if (title.length < R.TITLE_MIN || title.length > R.TITLE_MAX) throw new Error(`Add a title of ${R.TITLE_MIN}–${R.TITLE_MAX} characters`);
+  if (!course) throw new Error("Add the course this notebook is for");
+  if (!COMMUNITY_CATEGORIES.includes(b.category)) throw new Error("Pick a category");
+  if (description.length > R.DESC_MAX) throw new Error(`Keep the description under ${R.DESC_MAX} characters`);
+  const tags = [...new Set((b.tags || []).map(t => String(t).trim()).filter(Boolean))];
+  if (tags.length > R.MAX_TAGS || tags.some(t => t.length > R.TAG_MAX_LEN)) throw new Error(`Use at most ${R.MAX_TAGS} tags of ${R.TAG_MAX_LEN} characters`);
+  if (b.rights_confirmed !== true) throw new Error("Confirm you're allowed to share these files");
+  const sources = _db.sources.filter(s => (b.source_ids || []).includes(s.id));
+  const notes = _db.notes.filter(n => (b.note_ids || []).includes(n.id));
+  if (sources.length !== (b.source_ids || []).length || notes.length !== (b.note_ids || []).length) throw new Error("You can only share your own files and notes");
+  if (!sources.length && !notes.length) throw new Error("Pick at least one file or note to share");
+  // BẢN SAO: id mới cho tệp; chỉ giữ tên/loại/số trang và nội dung ghi chú – không kèm lịch, chat, kế hoạch
+  const c = {
+    id: _db.nextId++, title, course, category: b.category, tags, description, mine: true, published: _d(0), stars: [],
+    sources: sources.map(s => ({ id: _db.nextId++, name: s.name, type: s.type, pages: s.pages })),
+    notes: notes.map(n => ({ id: _db.nextId++, text: n.text, citations: n.citations || [] })),
+  };
+  _db.community.unshift(c);
+  return _communityCard(c);
+}
+
+function mockRate(id, { stars } = {}) {
+  const c = _communityFind(id);
+  if (c.mine) throw new Error("You can't rate your own notebook");
+  if (![1, 2, 3, 4, 5].includes(stars)) throw new Error("Rate from 1 to 5 stars");
+  c.my_rating = stars;
+  const card = _communityCard(c);
+  return { rating: card.rating, my_rating: card.my_rating };
+}
+
+// Dữ liệu mẫu: notebook của các sinh viên khác. id tệp bản sao bắt đầu từ 900000 để không trùng tệp của người dùng.
+_db.community = [
+  { id: 501, title: "CT pipeline cheat sheet", course: "CSC10014", category: "Summary", tags: ["decomposition", "routing", "midterm"],
+    description: "One-page summary of the understand → verify → improve pipeline with examples from lectures 1–4.",
+    author: "Minh Anh", author_avatar: { face: "face-happy", head: "head-headphones", top: "top-hoodie" }, published: _d(-12),
+    stars: [5, 5, 4, 5, 4, 5, 4, 5],
+    sources: [{ id: 900001, name: "CT pipeline summary.pdf", type: "pdf", pages: 4 }, { id: 900002, name: "Lecture 1-4 key slides.pdf", type: "pdf", pages: 22 }],
+    notes: [{ id: 900101, text: "Use deterministic logic when results must be repeatable; use the LLM for language and synthesis.", citations: [] },
+            { id: 900102, text: "Routing = deciding which capability handles a request. Always include a clarify and a fallback path.", citations: [] }] },
+  { id: 502, title: "Graph theory problem set with solutions", course: "Discrete Math", category: "Problem sets", tags: ["graphs", "trees", "exam"],
+    description: "30 practice problems on graphs and trees, worked solutions for every one.",
+    author: "Quang", author_avatar: { face: "face-wink", head: "head-gradcap", top: "top-varsity" }, published: _d(-5),
+    stars: [5, 4, 5],
+    sources: [{ id: 900003, name: "Graphs problem set.pdf", type: "pdf", pages: 14 }, { id: 900004, name: "Graphs solutions.pdf", type: "pdf", pages: 19 }],
+    notes: [{ id: 900103, text: "Handshake lemma: the sum of degrees is twice the number of edges.", citations: [] }] },
+  { id: 503, title: "Dynamics: forces and friction notes", course: "Physics", category: "Lecture notes", tags: ["newton", "friction"],
+    description: "Clean notes for chapter 4 with free-body diagram tips.",
+    author: "Thảo", author_avatar: { face: null, head: "head-beanie", top: "top-striped" }, published: _d(-20),
+    stars: [4, 3, 4, 4, 5, 3, 4, 4, 4, 3, 4, 5],
+    sources: [{ id: 900005, name: "Ch4 dynamics notes.pdf", type: "pdf", pages: 11 }],
+    notes: [{ id: 900104, text: "Draw the free-body diagram first, then write ΣF = ma along each axis.", citations: [] }] },
+  { id: 504, title: "Discrete Math final exam prep", course: "discrete math", category: "Exam prep", tags: ["final", "logic", "counting"],
+    description: "Past exam questions grouped by topic, with a checklist of what to revise.",
+    author: "Bảo", author_avatar: { face: "face-laugh", head: null, top: "top-hoodie" }, published: _d(-2),
+    stars: [5],
+    sources: [{ id: 900006, name: "Past exams 2023-2025.pdf", type: "pdf", pages: 36 }],
+    notes: [] },
+  { id: 505, title: "English academic writing phrases", course: "English", category: "Summary", tags: ["writing", "essay"],
+    description: "Useful linking phrases and paragraph templates for essays.",
+    author: "Lan", author_avatar: { face: "face-starry", head: "head-crown", top: "top-robe" }, published: _d(-9),
+    stars: [4, 4, 5, 4],
+    sources: [{ id: 900007, name: "Academic phrasebank.pdf", type: "pdf", pages: 9 }],
+    notes: [{ id: 900105, text: "Topic sentence → evidence → explanation → link back to the thesis.", citations: [] }] },
+];

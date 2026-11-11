@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cat reference sheet</title>
+<!-- Bảng tra cứu nhân vật mèo: vẽ TRỰC TIẾP từ js/avatar.js nên luôn khớp hình trong app.
+     Mở thẳng bằng trình duyệt (file://). Thêm vật phẩm mới ở avatar.js là tự hiện ở đây. -->
+<style>
+  :root { color-scheme: light dark; --bg: #eef0fb; --card: #ffffffb3; --ink: #17163a; --muted: #4a4968; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #0d0c1f; --card: #ffffff12; --ink: #ecebff; --muted: #b4b2d6; } }
+  body { margin: 0; padding: 24px 16px 48px; background: var(--bg); color: var(--ink); font: 14px/1.45 system-ui, sans-serif; }
+  h1 { margin: 0 0 4px; font-size: 22px; } h2 { margin: 28px 0 10px; font-size: 15px; }
+  p { margin: 0; color: var(--muted); }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; }
+  figure { margin: 0; width: 132px; padding: 10px; border-radius: 16px; background: var(--card); text-align: center; }
+  figure svg { display: block; width: 100%; height: auto; }
+  figcaption { margin-top: 6px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  .heads figure { width: 84px; }
+</style>
+</head>
+<body>
+<h1>Cat reference sheet</h1>
+<p>Every face and item, drawn live from <code>Projek/AI_study_assistant/js/avatar.js</code>.</p>
+<h2>Faces</h2><div class="row heads" id="faces"></div>
+<h2>Headwear</h2><div class="row" id="heads"></div>
+<h2>Tops</h2><div class="row" id="tops"></div>
+<h2>Full outfits</h2><div class="row" id="outfits"></div>
+<script>
+  // avatar.js dùng esc() của core.js – bản tối thiểu cho trang này
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+</script>
+<script src="../../Projek/AI_study_assistant/js/avatar.js"></script>
+<script>
+  const fig = (svg, label) => `<figure>${svg}<figcaption>${esc(label)}</figcaption></figure>`;
+  const ids = (t) => Object.keys(t);
+  document.getElementById("faces").innerHTML = ids(FACES).map(f => fig(avatarSVG({ face: f === "default" ? null : f }, { head: true, label: f }), f)).join("");
+  document.getElementById("heads").innerHTML = ids(HEADS).map(h => fig(avatarSVG({ head: h }, { label: h }), h)).join("");
+  document.getElementById("tops").innerHTML = ids(TOPS).map(t => fig(avatarSVG({ top: t }, { label: t }), t)).join("");
+  const F = ids(FACES).slice(1), H = ids(HEADS), T = ids(TOPS);
+  document.getElementById("outfits").innerHTML = H.map((h, i) => fig(avatarSVG({ face: F[i % F.length], head: h, top: T[i % T.length] }, { label: "outfit" }),
+    `${F[i % F.length]} · ${h} · ${T[i % T.length]}`)).join("");
+</script>
+</body>
+</html>
