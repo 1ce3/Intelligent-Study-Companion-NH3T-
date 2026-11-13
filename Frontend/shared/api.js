@@ -21,6 +21,10 @@ const CONFIG = {
   USE_MOCK: true,
   BASE_URL: "http://localhost:8000",
   TIMEOUT_MS: 30000,          // [BACKEND] request quá thời gian này sẽ bị hủy và báo lỗi cho người dùng (R7)
+  // [BACKEND] Chat đi server agent thật (src/module/server.js, SSE) dù USE_MOCK = true – mọi endpoint khác vẫn mock.
+  //   Server không chạy được (lỗi mạng) -> tự quay về mock chat để app không vỡ. Đặt false để dùng mock hoàn toàn.
+  //   Chi tiết: docs/INTEGRATION.md
+  LIVE_CHAT: true,
 };
 
 
@@ -131,7 +135,7 @@ const CONFIG = {
  *        // course (trong response) = khi request gửi course:null mà router nhận ra câu hỏi thuộc một môn,
  *        //   trả tên môn đó -> giao diện đề nghị "chuyển chat sang notebook <môn>" (PATCH /api/chats/:id).
  *        // citations: source_id + url (tùy chọn) để người dùng bấm vào trích dẫn và mở đúng tệp/trang.
- *        // warning = chuỗi cảnh báo (vd nguồn không khớp môn học – xem WORKFLOW.md)
+ *        // warning = chuỗi cảnh báo (vd nguồn không khớp môn học – xem docs/frontend/WORKFLOW.md)
  *        // plan_draft = (khi route = "planner") một BẢN NHÁP kế hoạch, cùng dạng với POST /api/plan/drafts.
  *        //   KHÔNG được ghi vào lịch lúc này – người dùng phải duyệt ở trang Plan trước.
  * GET    /api/chats             -> [{id, title, folder, updated}]     // folder = tên môn (null/"" = General)
@@ -262,7 +266,7 @@ const CONFIG = {
  *   // Lỗi: 409 "You have no boxes to open" · 409 "You already own every item"
  *
  * ── Avatar (giai đoạn 2) ───────────────────────────────────────────────
- * Avatar là chú mèo theo bản phác thảo nhân vật (projekdocs/avatar). HÌNH VẼ nằm ở frontend (js/avatar.js) và chọn theo
+ * Avatar là chú mèo theo bản phác thảo nhân vật (docs/frontend/avatar-reference.html). HÌNH VẼ nằm ở frontend (js/avatar.js) và chọn theo
  * id vật phẩm; backend CHỈ lưu id đang mặc. Avatar hiện ở hàng người dùng (sidebar), Profile › Rewards và thẻ Community.
  * GET    /api/me/avatar         -> {face, head, top}   // id vật phẩm đang mặc; null = không mặc (face null = mặt mặc định)
  * PUT    /api/me/avatar         {face, head, top} -> {face, head, top}
@@ -338,11 +342,9 @@ const API = {
   // chat
   models:         ()                => request("GET",    "/api/models"),
   uploadAttachment: (file)          => request("POST",   "/api/attachments", formData({ file })),
-  /** @param {{message:string, chat_id?:number, course?:string, source_ids?:number[], model?:string, mode?:"answer"|"tutor", attachment_ids?:string[]}} p */
-  chat:           (p)               => request("POST",   "/api/chat", {
-                                         message: p.message, chat_id: p.chat_id ?? null, course: p.course ?? null,
-                                         source_ids: p.source_ids || [], model: p.model || "auto", mode: p.mode || "answer",
-                                         attachment_ids: p.attachment_ids || [] }),
+  /** @param {{message:string, chat_id?:number|string, course?:string, source_ids?:number[], model?:string, mode?:"answer"|"tutor", attachment_ids?:string[]}} p
+   *  @param {(packet:{type:string,data:Object}, replySoFar:string) => void} [onEvent] gọi với mỗi gói SSE khi chat đi server thật (để hiện chữ dần) */
+  chat:           (p, onEvent)      => CONFIG.LIVE_CHAT ? liveChat(p, onEvent) : request("POST", "/api/chat", chatBody(p)),
   listChats:      ()                => request("GET",    "/api/chats"),
   getChat:        (id)              => request("GET",    `/api/chats/${id}`),
   moveChat:       (id, folder)      => request("PATCH",  `/api/chats/${id}`, { folder }),
@@ -399,6 +401,120 @@ const API = {
 };
 
 function formData(fields) { const f = new FormData(); for (const k in fields) f.append(k, fields[k]); return f; }
+const chatBody = (p) => ({ message: p.message, chat_id: p.chat_id ?? null, course: p.course ?? null,
+                           source_ids: p.source_ids || [], model: p.model || "auto", mode: p.mode || "answer",
+                           attachment_ids: p.attachment_ids || [] });
+
+/* ---------------------------------------------------------------------
+ * CHAT THẬT qua server agent (Module 4 + 5) – POST /api/v1/sessions/:id/chat, trả về stream SSE
+ *   gói: data: {"type": status|tool_start|tool_end|ui_widget|client_command|text_delta|done, "data": {...}}
+ * Hàm này ghép các gói lại thành ĐÚNG dạng kết quả của POST /api/chat ở trên, nên giao diện không phải đổi:
+ *   reply   = nối mọi text_delta
+ *   route   = "retrieval" nếu đã gọi search_study_materials, "quiz" nếu tạo quiz/flashcard, còn lại "chat"
+ *   citations = từ tool_end của search_study_materials (file, page, excerpt -> source, page, snippet)
+ *   widgets = [{kind:"flashcards", topic, cards:[{front,back}]} | {kind:"quiz", topic, set:{id, items}}]  (mới)
+ * Server agent CHƯA hỗ trợ: model, mode (Tutor), source_ids, attachment_ids, warning, plan_draft, redirect.
+ * --------------------------------------------------------------------- */
+async function liveChat(p, onEvent = () => {}) {
+  const chatId = p.chat_id ?? (crypto.randomUUID ? crypto.randomUUID() : "c" + Date.now());
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), CONFIG.TIMEOUT_MS);   // chỉ chờ phản hồi đầu tiên; stream sau đó do server giới hạn
+  let res;
+  try {
+    res = await fetch(`${CONFIG.BASE_URL}/api/v1/sessions/${encodeURIComponent(chatId)}/chat`, {
+      method: "POST", signal: ctrl.signal, credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: p.message, course_tag: p.course ?? null }),
+    });
+  } catch (e) {
+    // server agent chưa bật -> dùng mock để app vẫn chạy (thông báo ở console cho dev)
+    console.warn("[api] Agent server unreachable at " + CONFIG.BASE_URL + " – using mock chat.", e.message);
+    return request("POST", "/api/chat", chatBody(p));
+  } finally { clearTimeout(timer); }
+  if (!res.ok) {
+    const msg = await res.json().then(j => j.error || j.message).catch(() => null);
+    throw new Error(msg || `Server error ${res.status}`);
+  }
+
+  let reply = "", error = null, quota = null;
+  const tools = new Set(), citations = [], widgets = [];
+  const handle = (pkt) => {
+    const d = pkt.data || {};
+    if (pkt.type === "text_delta") reply += d.delta || "";
+    else if (pkt.type === "status" && d.state === "error") error = d.message || "Something went wrong";
+    else if (pkt.type === "tool_start") tools.add(d.tool_name);
+    else if (pkt.type === "tool_end" && d.tool_name === "search_study_materials" && d.status === "success")
+      for (const c of d.result?.chunks || []) citations.push({ source: c.file, page: c.page, snippet: c.excerpt });
+    else if (pkt.type === "ui_widget") { const w = toWidget(d, p.course); if (w) widgets.push(w); else console.info("[api] widget has no UI yet:", d.widget_type); }
+    else if (pkt.type === "done") quota = d.quota || null;
+    // client_command (start_pomodoro / stop_pomodoro / refresh_dot_map) không phải dữ liệu: giao diện xử lý ngay qua onEvent
+    onEvent(pkt, reply);
+  };
+
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += value;
+    let k;
+    while ((k = buf.indexOf("\n\n")) >= 0) {
+      const line = buf.slice(0, k).split("\n").find(l => l.startsWith("data:"));
+      buf = buf.slice(k + 2);
+      if (!line) continue;
+      try { handle(JSON.parse(line.slice(5))); } catch (e) { console.warn("[api] bad SSE packet", e); }
+    }
+  }
+  if (error && !reply) throw new Error(error);
+
+  const route = tools.has("search_study_materials") ? "retrieval"
+              : tools.has("generate_practice_quiz") || tools.has("create_flashcards") ? "quiz" : "chat";
+  // quota = {token_limit, tokens_used, remaining_tokens} sau lượt này (gói "done")
+  const out = { chat_id: chatId, reply: reply || (widgets.length ? "Here it is:" : "(No answer)"), route, citations, widgets, quota };
+  // Danh sách chat / lịch sử vẫn là mock: ghi chat thật vào đó để sidebar và "mở lại chat" vẫn chạy trong phiên này.
+  if (CONFIG.USE_MOCK) {
+    if (!p.chat_id) _db.chats.unshift({ id: chatId, title: p.message.slice(0, 60), folder: p.course || null, updated: _d(0) });
+    (_db.chatMsgs[chatId] ||= []).push({ role: "user", text: p.message }, { role: "assistant", text: out.reply, route, citations, widgets });
+  }
+  return out;
+}
+
+/* ui_widget của backend -> dữ liệu cho giao diện (notebook.js › openWidget). Trả null = loại chưa biết.
+ *   flashcards {topic, cards:[{front,back}]}         quiz {topic, set:{id, items}}  (bộ Active recall)
+ *   roadmap    {topic, steps:[{title, after:[title]}]} (đã xếp theo priority_rank)
+ *   map        {topic, nodes:[{id, label}], edges:[{from, to}]}   (dot-map kiến thức, Obsidian JSON Canvas)
+ *   game       {topic, game_type, seconds}           backend CHƯA trả nội dung game -> giao diện mở Active recall */
+function toWidget(d, course) {
+  if (d.widget_type === "study_roadmap") {
+    const nodes = Array.isArray(d.nodes) ? d.nodes : [];
+    const title = Object.fromEntries(nodes.map(n => [n.id, n.title || n.id]));
+    return { kind: "roadmap", topic: d.topic || "Study roadmap",
+             steps: nodes.map(n => ({ title: n.title || n.id, after: (n.prerequisite_ids || []).map(id => title[id] || id) })) };
+  }
+  if (d.widget_type === "dot_map_canvas") {
+    // node JSON Canvas có thể dùng text | label | title; cạnh dùng fromNode/toNode (hoặc from/to)
+    const nodes = (d.nodes || []).map(n => ({ id: String(n.id), label: String(n.text || n.label || n.title || n.id) }));
+    const ids = new Set(nodes.map(n => n.id));
+    const edges = (d.edges || []).map(e => ({ from: String(e.fromNode ?? e.from), to: String(e.toNode ?? e.to) }))
+                                 .filter(e => ids.has(e.from) && ids.has(e.to));
+    return { kind: "map", topic: d.course_tag || course || "Knowledge map", nodes, edges };
+  }
+  if (d.widget_type === "minigame_card") {
+    const s = d.state || {};
+    return { kind: "game", topic: s.topic || "Mini game", game_type: d.game_type || s.game_type || "speed_match", seconds: Number(s.time_limit_seconds) || 60 };
+  }
+  if (d.widget_type === "flashcard_deck" && Array.isArray(d.cards) && d.cards.length)
+    return { kind: "flashcards", topic: d.topic || "Flashcards", cards: d.cards.map(c => ({ front: c.front, back: c.back })) };
+  if (d.widget_type === "practice_quiz" && Array.isArray(d.questions) && d.questions.length) {
+    const items = d.questions.map(q => ({ type: "single", q: q.question, options: q.options || [], answer: Number(q.answer_index ?? 0) }));
+    // Nút "Finish" của bộ câu hỏi gọi POST /api/recall/:id/result: mock cần biết bộ này để lưu điểm vào Progress.
+    // shortcut: id lấy từ mock; khi có backend recall thật, server phải trả recall id cùng widget.
+    const id = CONFIG.USE_MOCK ? _db.nextId++ : d.quiz_id;
+    if (CONFIG.USE_MOCK) _db.recallSets[id] = { course: course || null, items };
+    return { kind: "quiz", topic: d.topic || "Practice quiz", set: { id, items } };
+  }
+  return null;
+}
 
 /* Gọi HTTP thật. Lỗi mạng / timeout / mã != 2xx đều được ném ra để giao diện hiện thông báo (R7). */
 async function request(method, path, body) {
@@ -635,9 +751,10 @@ const _routes = [
   ["POST",   /^\/api\/attachments$/, (b) => { const f = b.get("file"); return { id: "att_" + _db.nextId++, name: f.name, size: f.size, kind: f.type.startsWith("image/") ? "image" : "file" }; }],
   ["POST",   /^\/api\/chat$/, (b) => mockChat(b)],
   ["GET",    /^\/api\/chats$/, () => _db.chats],
-  ["GET",    /^\/api\/chats\/(\d+)$/, (b, id) => ({ id: +id, title: _db.chats.find(c => c.id == id)?.title, messages: _db.chatMsgs[id] || [] })],
+  // id dạng số = chat mock; dạng UUID = chat thật từ server agent (liveChat)
+  ["GET",    /^\/api\/chats\/([\w-]+)$/, (b, id) => ({ id: /^\d+$/.test(id) ? +id : id, title: _db.chats.find(c => c.id == id)?.title, messages: _db.chatMsgs[id] || [] })],
   ["POST",   /^\/api\/feedback$/, (b) => { _db.feedback.push({ ...b, at: Date.now() }); return { ok: true }; }],
-  ["PATCH",  /^\/api\/chats\/(\d+)$/, (b, id) => { const c = _db.chats.find(c => c.id == id); if (c) c.folder = b.folder; return { ok: true }; }],
+  ["PATCH",  /^\/api\/chats\/([\w-]+)$/, (b, id) => { const c = _db.chats.find(c => c.id == id); if (c) c.folder = b.folder; return { ok: true }; }],
 
   ["GET",    /^\/api\/notes\?course=(.*)$/, (b, course) => _db.notes.filter(n => (n.course || "") === decodeURIComponent(course)).reverse()],
   ["POST",   /^\/api\/notes$/, (b) => { const n = { id: _db.nextId++, created: _d(0), ...b }; _db.notes.push(n); return n; }],

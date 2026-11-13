@@ -1,7 +1,9 @@
 # Luồng sử dụng
 
+> **Phần:** Frontend · **Người viết:** Anoxize · **Mục đích:** luồng sử dụng từng màn hình, theo góc nhìn người dùng. Mục lục: [docs/README.md](../README.md)
+
 Người dùng: sinh viên đại học nhiều môn. Câu hỏi chính mỗi lần mở app: "hôm nay học gì trước?".
-Lý do của từng quyết định: `projekdocs/Docs/DESIGN.md`.
+Lý do của từng quyết định: [DESIGN.md](DESIGN.md).
 
 ## Bắt đầu (`#/welcome`)
 1. Lần đầu mở app → Sign up (tên, email, mật khẩu ≥ 8 ký tự) hoặc Log in → vào Home.

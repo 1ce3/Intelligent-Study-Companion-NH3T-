@@ -1,5 +1,7 @@
 # Module 5: Isolated Tool Registry (`tool_registry`) — Engine Reference & Integration Guide
 
+> **Phần:** Backend · Module 5 · **Người viết:** 1ce · **Code:** [src/module/tool_registry/](../../src/module/tool_registry/) · **Mục đích:** tham chiếu API của 7 tool AI và sandbox chạy tool. Mục lục: [docs/README.md](../README.md)
+
 ## 1. Engine Overview & Supported Capabilities
 
 `tool_registry` is the isolated execution sandbox and tool catalog for the AI Study & Focus Assistant backend. Built in pure **Node.js ES Modules (`.js`)**, it bridges **Module 4 (`agent_orchestrator`)**, the **Database Team**, the **AI Team**, and your domain engines (**Modules 6 & 7**) without coupling to any specific database driver or LLM SDK.

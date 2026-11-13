@@ -1,5 +1,7 @@
 # Thiết kế giao diện – Intelligent Study Companion
 
+> **Phần:** Frontend · **Người viết:** Anoxize · **Mục đích:** quyết định thiết kế giao diện kèm lý do. Mục lục: [docs/README.md](../README.md)
+
 Đồ án CSC10014, Track A: biến deadline, tiến độ, tài liệu và giờ rảnh thành kế hoạch học thích ứng.
 Tệp này chỉ ghi **quyết định + lý do** (mỗi dòng một ý). Luồng sử dụng: `WORKFLOW.md`. Cách chạy, cấu trúc: `README.md`.
 
@@ -34,7 +36,7 @@ Tệp này chỉ ghi **quyết định + lý do** (mỗi dòng một ý). Luồn
 - Đầu + tai là MỘT đường liền → hết cảm giác "ghép khối". Mặt giữ nét mực sắc → đọc được ở 36px.
 - Id vật phẩm không đổi → avatar đã lưu và `REWARD_CATALOG` của backend vẫn khớp.
 - Mỗi lần vẽ có hậu tố id gradient riêng → nhiều avatar trên một trang (kể cả view đang ẩn) vẫn đúng màu.
-- Bảng tra cứu: `projekdocs/avatar/reference.html` vẽ trực tiếp từ `avatar.js` → không bao giờ lệch hình thật.
+- Bảng tra cứu: [avatar-reference.html](avatar-reference.html) vẽ trực tiếp từ `avatar.js` → không bao giờ lệch hình thật.
 
 ## Quyết định theo màn hình
 - **Home**: panel nào cũng tự co giãn, đặt cột nào cũng được ("+ Panel" hỏi Left/Right) → không còn "biến thể dài/ngắn".

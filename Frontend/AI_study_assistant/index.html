@@ -115,6 +115,12 @@
     <!-- Ở Home thanh này thành lời chào (class .is-home, js/core.js): lời chào là tiêu đề (h1) của trang -->
     <header class="pagebar">
       <h1 id="pageTitle">Home</h1>
+      <!-- Đồng hồ tập trung do trợ lý bật (js/focus.js) – nằm trong thanh trên để không che nút của trang -->
+      <div id="focusTimer" class="focus-timer" role="timer" hidden>
+        <svg class="ico" aria-hidden="true"><use href="#i-focus"/></svg>
+        <b class="focus-time num" aria-label="Time left">25:00</b><span class="focus-label"></span>
+        <button type="button" class="pill-btn" data-focus-stop>Stop</button>
+      </div>
       <div id="pageActions" class="page-actions"></div>
     </header>
 
@@ -304,6 +310,7 @@
           <div id="moveBanner" class="move-banner" hidden></div>
           <div id="messages" class="messages" aria-live="polite"></div>
           <div id="chatComposer" class="composer-host"></div>
+          <p id="quotaNote" class="quota-note muted small" hidden></p>
         </section>
       </section>
 
@@ -464,9 +471,11 @@
 <!-- [FRONTEND] Thứ tự nạp: api.js → core.js (state, tiện ích, router) → composer → các chế độ → main.js (khởi động) -->
 <script src="../shared/api.js"></script>
 <script src="js/core.js"></script>
+<script src="js/markdown.js"></script>
 <script src="js/avatar.js"></script>
 <script src="js/motion.js"></script>
 <script src="js/composer.js"></script>
+<script src="js/focus.js"></script>
 <script src="js/home.js"></script>
 <script src="js/notebook.js"></script>
 <script src="js/plan.js"></script>

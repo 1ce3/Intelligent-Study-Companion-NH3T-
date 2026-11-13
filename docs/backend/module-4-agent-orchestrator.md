@@ -1,5 +1,9 @@
 # Module 4: Agent Orchestrator (`agent_orchestrator`) — Engine Reference & Integration Guide
 
+> **Phần:** Backend · Module 4 · **Người viết:** 1ce · **Code:** [src/module/agent_orchestrator/](../../src/module/agent_orchestrator/) · **Mục đích:** tham chiếu API của engine chat agent. Mục lục: [docs/README.md](../README.md)
+>
+> Lưu ý (2026-11-13): mẫu xử lý 429 ở mục 5 không chạy được khi truyền `httpResponse`, vì header SSE được gửi trước bước kiểm tra quota. Xem [INTEGRATION.md](../INTEGRATION.md) mục 5, B6.
+
 ## 1. Engine Overview & Supported Capabilities
 
 `agent_orchestrator` is the core runtime engine of the AI Study & Focus Assistant backend. It is written in pure **Node.js ES Modules (`.js`)** with **zero hard dependencies** on any specific UI framework, database driver, or AI SDK. Other departments (Frontend, Database, AI, and Tool Registry) link to this module by passing adapter objects that match the documented Port signatures below.
