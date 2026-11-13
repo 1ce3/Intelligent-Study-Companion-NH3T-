@@ -1,0 +1,11 @@
+{
+    "name": "Study assistance",
+    "version": "0.2.0",
+    "type": "module",
+    "scripts": {
+        "start": "node --env-file-if-exists=.env server.js",
+        "test": "node --test run_mock_tests.js run_server_tests.js",
+        "test:watch": "node --test --watch run_mock_tests.js run_server_tests.js"
+    }
+
+}

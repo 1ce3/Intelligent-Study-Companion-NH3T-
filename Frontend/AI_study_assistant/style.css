@@ -926,6 +926,49 @@ body.side-collapsed .nav-empty { display: none; }
   .rec-actions { flex-direction: column; }
 }
 
+/* ---------- Markdown + công thức trong câu trả lời / ghi chú (js/markdown.js) ---------- */
+.md { overflow-wrap: anywhere; }
+.md > * { margin: 8px 0 0; }
+.md > :first-child { margin-top: 6px; }
+.md h3, .md h4, .md h5 { margin-top: 14px; font-weight: 600; line-height: 1.35; }
+.md h3 { font-size: 1.1em; } .md h4 { font-size: 1.04em; } .md h5 { font-size: 1em; }
+.md ul, .md ol { padding-left: 1.4em; }
+.md li { margin: 3px 0; } .md li.l1 { margin-left: 1.3em; } .md li.l2 { margin-left: 2.6em; }
+.md code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: .88em; padding: 1px 6px; border-radius: 6px; background: var(--surface); }
+.md pre { padding: 10px 12px; border-radius: var(--radius-field); background: var(--surface); overflow-x: auto; line-height: 1.45; }
+.md pre code { padding: 0; background: none; font-size: .86em; }
+.md blockquote { margin-left: 0; padding-left: 12px; border-left: 3px solid var(--accent-mid); color: var(--muted); }
+.md hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
+.md a { color: var(--primary); text-underline-offset: 2px; }
+.md .md-table { overflow-x: auto; }
+.md table { border-collapse: collapse; font-size: .94em; }
+.md th, .md td { border: 1px solid var(--border); padding: 5px 10px; text-align: left; vertical-align: top; }
+.md th { font-weight: 600; background: var(--surface); }
+.math.display { display: block; overflow-x: auto; overflow-y: hidden; padding: 4px 0; text-align: center; }
+.math:not([data-done]) { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: .88em; }   /* chưa vẽ / KaTeX không tải được */
+
+/* ---------- Kết quả từ trợ lý (server agent): trạng thái tool, đồng hồ tập trung, lộ trình, bản đồ, hạn mức ---------- */
+.typing-status { display: block; margin-top: 4px; font-size: calc(12px * var(--ts, 1)); color: var(--muted); }
+.focus-timer { margin-left: auto; display: flex; align-items: center; gap: 10px; min-width: 0; height: 36px;
+  padding: 0 4px 0 12px; border-radius: var(--radius-control); background: var(--accent-soft); }
+/* Home: thanh trên căn giữa tiêu đề lớn -> đưa đồng hồ lên góc phải để không đẩy tiêu đề lệch */
+.pagebar.is-home { position: relative; }
+.pagebar.is-home .focus-timer { position: absolute; top: -32px; right: 0; }
+@media (max-width: 1100px) { .focus-label { display: none; } }   /* màn hẹp: chỉ giữ giờ + Stop (tên nhiệm vụ ở tooltip) */
+.focus-timer .ico { color: var(--accent); }
+.focus-time { color: var(--accent); font-weight: 600; }
+.focus-label { min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13px * var(--ts, 1)); }
+.roadmap { margin: 0; padding: 0; list-style: none; counter-reset: step; display: flex; flex-direction: column; gap: 8px; }
+.roadmap li { counter-increment: step; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 2px 10px; padding: 10px 12px; border-radius: var(--radius-row); background: var(--surface); }
+.roadmap li::before { content: counter(step); grid-row: span 2; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--accent-soft); color: var(--accent); font-weight: 600; font-size: calc(12px * var(--ts, 1)); font-variant-numeric: tabular-nums; }
+.kmap { width: 100%; height: auto; color: var(--text); }
+.kmap line { stroke: var(--accent-mid); stroke-width: 1.5; }
+.kmap circle { fill: var(--accent); }
+.kmap text { fill: currentColor; font-size: 11px; }
+.quota-note { margin: 6px 4px 0; text-align: right; }
+.quota-note.low { color: var(--pill-negative-ink); }
+
 /* =====================================================================
  * MOTION – chuyển động (đi cùng js/motion.js)
  * [FRONTEND] Chuyển động chỉ để PHẢN HỒI: bấm nút, menu mở, tin nhắn mới, hàng mới xuất hiện, đổi trang.

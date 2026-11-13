@@ -1,9 +1,0 @@
-{
-  "permissions": {
-    "allow": [
-      "Bash(node -e \"const r=require\\('./.taste-skill/after/report.json'\\); const f=JSON.stringify\\(r\\).match\\(/no-data-hue[^}]{0,600}/g\\); console.log\\(f&&f.slice\\(0,2\\)\\)\")",
-      "WebSearch",
-      "Bash(node -e ' *)"
-    ]
-  }
-}

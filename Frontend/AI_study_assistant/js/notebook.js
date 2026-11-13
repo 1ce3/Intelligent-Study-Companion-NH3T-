@@ -212,7 +212,7 @@ function messageHTML(m, i) {
       : `<span class="msg-file">${ico("file")}${esc(a.name)}</span>`).join("");
     return `<div class="msg user"><div class="bubble">${atts ? `<div class="msg-atts">${atts}</div>` : ""}${esc(m.text).replace(/\n/g, "<br>")}</div></div>`;
   }
-  if (m.typing) return `<div class="msg bot typing"><div class="bubble"><p>Thinking…</p></div></div>`;
+  if (m.typing) return `<div class="msg bot typing"><div class="bubble"><p>Thinking…</p>${m.status ? `<small class="typing-status">${esc(m.status)}</small>` : ""}</div></div>`;
   const modelName = state.models.find(x => x.id === m.model)?.label || m.model;
   const meta = (m.route ? `<span class="route route-${esc(m.route)}">${esc(ROUTE_LABEL[m.route] || m.route)}</span>` : "")
              + (m.mode === "tutor" ? `<span class="route">Tutor</span>` : "")
@@ -224,16 +224,21 @@ function messageHTML(m, i) {
       <button class="send" data-open-draft="${i}">Review &amp; approve ${ico("arrow-right")}</button>
       <small class="muted">Nothing is added to your calendar until you approve.</small></div>`
     : m.redirect === "plan" ? `<div class="plan-card"><a class="send" href="#/plan">Open Plan ${ico("arrow-right")}</a></div>` : "";
+  // kết quả trợ lý tạo (ui_widget từ server agent) – mở trong hộp thoại Studio (openWidget)
+  const widgets = (m.widgets || []).map((w, j) => { const ui = WIDGET_UI[w.kind]; return ui ? `<div class="plan-card">
+      <b>${esc(ui.title(w))}</b><p class="muted">${esc(w.topic)}</p>
+      <button class="send" data-chat-widget="${i}:${j}">${ico(ui.icon)}${ui.btn}</button></div>` : ""; }).join("");
   const actions = m.route !== "refuse" && !m.error
     ? `<div class="msg-actions">${isGuest() ? "" : `<button data-save-note="${i}" ${m.saved ? "disabled" : ""}>${m.saved ? `${ico("check")}Saved` : `${ico("bookmark")}Save to notes`}</button>`}
         <button data-fb="${i}:1" class="${m.useful === true ? "on" : ""}" title="Helpful" aria-label="Helpful">${ico("thumb-up")}</button>
         <button data-fb="${i}:0" class="${m.useful === false ? "on" : ""}" title="Not helpful" aria-label="Not helpful">${ico("thumb-down")}</button></div>` : "";
-  return `<div class="msg bot"><div class="bubble">${meta ? `<div class="msg-meta">${meta}</div>` : ""}<p>${esc(m.text).replace(/\n/g, "<br>")}</p>
+  return `<div class="msg bot"><div class="bubble">${meta ? `<div class="msg-meta">${meta}</div>` : ""}<div class="md">${richText(m.text)}</div>
           ${cites ? `<div class="cites">${cites}</div>` : ""}
-          ${m.warning ? `<div class="warning">${ico("alert")}<span>${esc(m.warning)}</span></div>` : ""}${plan}${actions}</div></div>`;
+          ${m.warning ? `<div class="warning">${ico("alert")}<span>${esc(m.warning)}</span></div>` : ""}${plan}${widgets}${actions}</div></div>`;
 }
 function renderMessages() {
   messagesEl.innerHTML = msgStore.map(messageHTML).join("") || emptyNote();
+  typesetMath(messagesEl);   // công thức LaTeX trong câu trả lời (js/markdown.js)
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 function addMessage(m) { msgStore.push(m); renderMessages(); return m; }
@@ -255,12 +260,24 @@ async function sendMessage(text, attachments = []) {
   const isNew = !state.chatId;
   try {
     const uploaded = await Promise.all(attachments.map(a => API.uploadAttachment(a.file)));
+    // gói SSE từ server agent: chữ hiện dần, trạng thái tool trong bong bóng đang gõ, lệnh đồng hồ tập trung.
+    // Vẽ lại tối đa 1 lần mỗi khung hình.
+    let frame = 0;
+    const onEvent = (pkt, soFar) => {
+      if (pkt.type === "client_command") return handleClientCommand(pkt.data);
+      if (pkt.type === "tool_start" && typing.typing) typing.status = TOOL_STATUS[pkt.data?.tool_name] || "Using a tool…";
+      else if (pkt.type === "text_delta") Object.assign(typing, { typing: false, text: soFar });
+      else return;
+      frame ||= requestAnimationFrame(() => { frame = 0; renderMessages(); });
+    };
     const r = await API.chat({ message: text, chat_id: state.chatId, course: state.nb.course, source_ids: state.nb.course ? selectedIds() : [],
-                               model: state.model, mode: state.mode, attachment_ids: uploaded.map(u => u.id) });
+                               model: state.model, mode: state.mode, attachment_ids: uploaded.map(u => u.id) }, onEvent);
+    cancelAnimationFrame(frame);
     state.chatId = r.chat_id;
     Object.assign(typing, { typing: false, text: r.reply, route: r.route, model: r.model, mode: state.mode,
-                            citations: r.citations, warning: r.warning, plan_draft: r.plan_draft, redirect: r.redirect });
+                            citations: r.citations, warning: r.warning, plan_draft: r.plan_draft, redirect: r.redirect, widgets: r.widgets });
     renderMessages();
+    showQuota(r.quota);
     if (r.course && !state.nb.course) showMoveBanner(r.course);
     if (isNew) renderChatList();
   } catch (err) {
@@ -310,6 +327,8 @@ messagesEl.addEventListener("click", safe(async (e) => {
   if (cite) { const [i, j] = cite.dataset.cite.split(":").map(Number); return openCite(msgStore[i].citations[j]); }
   const draft = e.target.closest("[data-open-draft]");
   if (draft) openDraft(msgStore[+draft.dataset.openDraft].plan_draft);
+  const wb = e.target.closest("[data-chat-widget]");
+  if (wb) { const [i, j] = wb.dataset.chatWidget.split(":").map(Number); openWidget(msgStore[i].widgets[j]); }
 }));
 
 /* ---------- khung xem trích dẫn (cột nguồn ở màn chat) ----------
@@ -358,6 +377,70 @@ function openModule(id) {
   if (!studioDialog.open) studioDialog.showModal();
   if (!m) { renderStudioGrid(studioBody); studioBody.onclick = (e) => { const b = e.target.closest("[data-module]"); if (b) openModule(b.dataset.module); }; return; }
   ({ recall: recallSetup, flashcards: flashSetup, notes: showNotes, resources: showResources, plan: planSetup })[m.id]();
+}
+/* =====================================================================
+ * KẾT QUẢ TỪ TRỢ LÝ (server agent) – xem widgets / quota trong API.chat (shared/api.js › liveChat)
+ * [FRONTEND] Mỗi loại một thẻ trong câu trả lời; bấm thì mở trong hộp thoại Studio, dùng lại màn có sẵn khi được.
+ * ===================================================================== */
+const TOOL_STATUS = {
+  search_study_materials: "Searching your files…", create_flashcards: "Making flashcards…", generate_practice_quiz: "Writing a quiz…",
+  manage_focus_session: "Setting your focus timer…", export_dot_map: "Mapping what you know…",
+  generate_study_roadmap: "Planning a roadmap…", start_study_minigame: "Setting up a mini game…",
+};
+// game_type của backend -> [tên hiển thị, dạng Active recall gần nhất]
+const GAME = { speed_match: ["Speed match", "connect"], boss_quiz: ["Boss quiz", "quiz"], streak_challenge: ["Streak challenge", "mix"] };
+const WIDGET_UI = {
+  flashcards: { name: "Flashcards",     icon: "cards",       btn: "Open cards",   title: (w) => `Flashcards · ${w.cards.length} cards` },
+  quiz:       { name: "Practice quiz",  icon: "recall",      btn: "Start quiz",   title: (w) => `Practice quiz · ${w.set.items.length} questions` },
+  roadmap:    { name: "Study roadmap",  icon: "arrow-right", btn: "Open roadmap", title: (w) => `Study roadmap · ${w.steps.length} steps` },
+  map:        { name: "Knowledge map",  icon: "globe",       btn: "Open map",     title: (w) => `Knowledge map · ${w.nodes.length} concepts` },
+  game:       { name: "Mini game",      icon: "play",        btn: "Play",         title: (w) => `${(GAME[w.game_type] || GAME.speed_match)[0]} · ${w.seconds}s` },
+};
+
+function openWidget(w) {
+  // shortcut: backend chỉ trả loại game + thời gian, chưa có câu hỏi -> chơi bằng Active recall của môn; khi backend gửi nội dung game thì vẽ riêng
+  if (w.kind === "game") {
+    if (!state.nb.course) return toast("Open a course notebook to play");
+    recallCfg.form = (GAME[w.game_type] || GAME.speed_match)[1];
+    return openModule("recall");
+  }
+  $("#studioTitle").textContent = WIDGET_UI[w.kind].name;
+  $("#studioBack").hidden = false;
+  studioBody.onclick = null; studioBody.onchange = null;
+  if (!studioDialog.open) studioDialog.showModal();
+  if (w.kind === "quiz") return runRecall(w.set);
+  const head = `<p class="muted small">${esc(w.topic)}</p>`;
+  if (w.kind === "flashcards") {
+    studioBody.innerHTML = head + `<div class="studio-result"></div>`;
+    return showFlashcards(w.cards, $(".studio-result", studioBody));
+  }
+  if (w.kind === "roadmap") {
+    studioBody.innerHTML = head + (w.steps.length ? `<ol class="roadmap">${w.steps.map(s => `<li><b>${esc(s.title)}</b>
+        <small class="muted">${s.after.length ? "After: " + esc(s.after.join(", ")) : "Start here"}</small></li>`).join("")}</ol>`
+      : `<div class="empty-note">The roadmap came back empty. Ask again with the topics you need to cover.</div>`);
+    return stagger(studioBody, ".roadmap li", 40);
+  }
+  studioBody.innerHTML = head + knowledgeMapSVG(w);   // map
+}
+
+/* Bản đồ kiến thức: các khái niệm xếp trên một vòng tròn, đường nối = liên kết. Tên đầy đủ trong <title> (di chuột để xem). */
+function knowledgeMapSVG(w) {
+  if (!w.nodes.length) return `<div class="empty-note">No linked concepts for ${esc(w.topic)} yet. They appear as you study, save notes and make flashcards.</div>`;
+  const n = w.nodes.length, r = n > 1 ? 120 : 0, pos = {};
+  w.nodes.forEach((v, k) => { const a = 2 * Math.PI * k / n - Math.PI / 2; pos[v.id] = [200 + r * Math.cos(a), 150 + r * Math.sin(a)]; });
+  const lines = w.edges.map(e => `<line x1="${pos[e.from][0]}" y1="${pos[e.from][1]}" x2="${pos[e.to][0]}" y2="${pos[e.to][1]}"/>`).join("");
+  const dots = w.nodes.map(v => { const [x, y] = pos[v.id], label = v.label.length > 22 ? v.label.slice(0, 21) + "…" : v.label;
+    return `<g><title>${esc(v.label)}</title><circle cx="${x}" cy="${y}" r="6"/><text x="${x}" y="${y + 20}" text-anchor="middle">${esc(label)}</text></g>`; }).join("");
+  return `<svg class="kmap" viewBox="0 0 400 310" role="img" aria-label="Knowledge map of ${esc(w.topic)}: ${n} concepts, ${w.edges.length} links">${lines}${dots}</svg>`;
+}
+
+/* Hạn mức token AI còn lại (gói "done" của server agent). Dưới 10% thì đổi màu cảnh báo. */
+function showQuota(q) {
+  if (!q || !(q.token_limit > 0)) return;
+  const el = $("#quotaNote");
+  el.textContent = `AI usage: ${Number(q.remaining_tokens).toLocaleString("en-US")} of ${Number(q.token_limit).toLocaleString("en-US")} tokens left`;
+  el.classList.toggle("low", q.remaining_tokens < q.token_limit * 0.1);
+  el.hidden = false;
 }
 $("#studioBack").onclick = () => openModule(null);
 $("#studioClose").onclick = () => studioDialog.close();
@@ -532,13 +615,15 @@ const showNotes = safe(async () => {
   const notes = await API.listNotes(state.nb.course || "");
   // notebook cộng đồng: ghi chú của người đăng (chỉ đọc) ở trên, ghi chú riêng của tôi ở dưới
   const shared = state.nb.detail?.notes || [];
-  studioBody.innerHTML = (shared.length ? `<p class="muted small">From the author</p>` + shared.map(n => `<div class="note shared"><p>${esc(n.text).replace(/\n/g, "<br>")}</p></div>`).join("")
+  // ghi chú thường là câu trả lời của trợ lý -> hiển thị Markdown / công thức như trong chat
+  studioBody.innerHTML = (shared.length ? `<p class="muted small">From the author</p>` + shared.map(n => `<div class="note shared"><div class="md">${richText(n.text)}</div></div>`).join("")
       + `<p class="muted small">Your notes</p>` : "")
     + notes.map(n => `<div class="note">
-      <p>${esc(n.text).replace(/\n/g, "<br>")}</p>
+      <div class="md">${richText(n.text)}</div>
       ${(n.citations || []).length ? `<div class="cites">${n.citations.map(c => `<span class="cite static">${esc(c.source)}${c.page ? " · p." + esc(c.page) : ""}</span>`).join("")}</div>` : ""}
       <div class="note-foot"><small class="muted">${esc(n.created || "")}</small><button class="hide-btn" data-del-note="${n.id}" aria-label="Delete note" title="Delete">${ico("trash")}</button></div>
     </div>`).join("") + (notes.length ? "" : `<div class="empty-note">No notes yet. Press <b>Save to notes</b> under an answer to keep it here.</div>`);
+  typesetMath(studioBody);
   studioBody.onclick = safe(async (e) => {
     const d = e.target.closest("[data-del-note]"); if (!d) return;
     await API.deleteNote(d.dataset.delNote); showNotes();

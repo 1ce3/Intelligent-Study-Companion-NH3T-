@@ -1,0 +1,118 @@
+/**
+ * `ports.aiClient` adapter for any OpenAI-compatible Chat Completions API
+ * (OpenAI, Gemini's OpenAI endpoint, Groq, DeepSeek, Ollama, ...). Uses global fetch – no SDK dependency.
+ *
+ * Implements Module 4's contract:
+ *   async *streamChatStep({ messages, tools }) yields
+ *     { type: 'text_delta', delta } | { type: 'tool_call', tool_call: { id, name, arguments } } | { type: 'usage', usage }
+ */
+
+/** Converts Module 4 message records into the OpenAI wire format (drops DB-only fields). */
+export function toWireMessages(messages) {
+  const knownCallIds = new Set();
+  const out = [];
+  for (const m of messages) {
+    if (m.role === 'assistant' && Array.isArray(m.tool_calls) && m.tool_calls.length) {
+      out.push({
+        role: 'assistant',
+        content: m.content ?? null,
+        tool_calls: m.tool_calls.map((c) => {
+          knownCallIds.add(c.id);
+          return {
+            id: c.id,
+            type: 'function',
+            function: {
+              name: c.name,
+              arguments: typeof c.arguments === 'string' ? c.arguments : JSON.stringify(c.arguments ?? {}),
+            },
+            // Gemini thinking models reject the next step unless the call's thought_signature is echoed back.
+            ...(c.extra_content ? { extra_content: c.extra_content } : {}),
+          };
+        }),
+      });
+    } else if (m.role === 'tool') {
+      // The sliding window can cut off the assistant message that requested this tool; providers reject orphans.
+      if (knownCallIds.has(m.tool_call_id)) {
+        out.push({ role: 'tool', tool_call_id: m.tool_call_id, content: String(m.content ?? '') });
+      }
+    } else {
+      out.push({ role: m.role, content: m.content ?? '' });
+    }
+  }
+  return out;
+}
+
+/** Parses one OpenAI-style SSE body into Module 4 chunks. Exported for tests. */
+export async function* parseCompletionStream(body) {
+  const calls = [];
+  const decoder = new TextDecoder();
+  let buf = '';
+  for await (const bytes of body) {
+    buf += decoder.decode(bytes, { stream: true });
+    let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).trim();
+      if (!data || data === '[DONE]') continue;
+      let json;
+      try { json = JSON.parse(data); } catch { continue; }
+
+      if (json.usage) yield { type: 'usage', usage: json.usage };
+      const delta = json.choices?.[0]?.delta;
+      if (!delta) continue;
+      if (delta.content) yield { type: 'text_delta', delta: delta.content };
+      for (const tc of delta.tool_calls || []) {
+        // Some providers (e.g. Gemini) send each call whole and may omit `index`.
+        const idx = tc.index ?? calls.length;
+        const call = (calls[idx] ||= { id: '', name: '', arguments: '' });
+        if (tc.id) call.id = tc.id;
+        if (tc.function?.name) call.name = tc.function.name;
+        if (tc.function?.arguments) call.arguments += tc.function.arguments;
+        if (tc.extra_content) call.extra_content = tc.extra_content; // e.g. Gemini { google: { thought_signature } }
+      }
+    }
+  }
+  let n = 0;
+  for (const call of calls) {
+    if (!call) continue;
+    // The tool result must reference the same id the assistant message stored, so never leave it empty.
+    if (!call.id) call.id = `call_${Date.now()}_${n}`;
+    n += 1;
+    yield { type: 'tool_call', tool_call: call };
+  }
+}
+
+export function createOpenAICompatibleClient({ baseUrl, apiKey, model, timeoutMs = 60000 }) {
+  if (!baseUrl || !apiKey || !model) {
+    throw new Error('createOpenAICompatibleClient requires baseUrl, apiKey and model.');
+  }
+  const url = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
+
+  return {
+    async *streamChatStep({ messages, tools = [] }) {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model,
+          stream: true,
+          stream_options: { include_usage: true },
+          messages: toWireMessages(messages),
+          tools: tools.length ? tools.map((t) => ({ type: 'function', function: t })) : undefined,
+        }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!res.ok) {
+        const raw = await res.text().catch(() => '');
+        console.error(`[aiClient] provider ${res.status}:`, raw.slice(0, 1000));
+        // Providers wrap errors as {error:{message}} or [{error:{message}}]; show only the message to the user.
+        let detail = raw.slice(0, 200);
+        try { const j = JSON.parse(raw); detail = (Array.isArray(j) ? j[0] : j)?.error?.message || detail; } catch {}
+        throw new Error(`AI provider error ${res.status}: ${detail.slice(0, 200)}`);
+      }
+      yield* parseCompletionStream(res.body);
+    },
+  };
+}

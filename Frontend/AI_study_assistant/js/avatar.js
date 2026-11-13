@@ -2,7 +2,7 @@
  * js/avatar.js – AVATAR mèo (gamification)
  *   Phong cách "vinyl mềm": không viền, đầu + tai là MỘT hình chuông liền, đổ bóng bằng gradient, viền sáng ở mép,
  *   bóng tiếp đất dưới chân. Mặt là nét mực sắc để còn đọc được ở cỡ 36px.
- *   Xem toàn bộ biểu cảm/vật phẩm: projekdocs/avatar/reference.html (vẽ trực tiếp từ tệp này).
+ *   Xem toàn bộ biểu cảm/vật phẩm: docs/frontend/avatar-reference.html (vẽ trực tiếp từ tệp này).
  *   Thứ tự lớp: bóng đất → tay, chân → thân → áo (top) → đầu → mặt (face) → đồ đội đầu (head).
  *   avatarSVG(equipped)                 -> cả người (Profile › Rewards)
  *   avatarSVG(equipped, { head: true }) -> chỉ phần đầu (sidebar, thẻ Community)

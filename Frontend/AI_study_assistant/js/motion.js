@@ -6,7 +6,7 @@
  *   - Web Animations API    : el.animate(...) cho đếm số, FLIP khi thả widget, nảy nhẹ
  *   - CSS (style.css, mục "motion"): hàng mới xuất hiện, nhấn nút, menu/hộp thoại mở, tin nhắn mới
  * Lý do không dùng GSAP/Framer: không cần tải thêm, chạy offline/file://, nhóm không phải học thư viện mới.
- * Nguyên tắc (DESIGN.md › Chuyển động): chuyển động chỉ để phản hồi hành động của người dùng, dưới 300ms, đường cong ease-out mạnh.
+ * Nguyên tắc (docs/frontend/DESIGN.md › Chuyển động): chuyển động chỉ để phản hồi hành động của người dùng, dưới 300ms, đường cong ease-out mạnh.
  *   Không làm hiệu ứng cho việc lặp lại hàng chục lần mỗi ngày (mở Home, đổi bộ lọc, phím tắt).
  *
  * Tôn trọng người dùng nhạy cảm chuyển động: nếu hệ điều hành bật "Reduce motion"

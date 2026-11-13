@@ -43,7 +43,7 @@ async function loadHome() {
   renderProgress(d.progress, d.streak);
   renderToday(d.goals);
   loadRecs();
-  // Không có hiệu ứng "trình diễn" khi mở Home: người dùng mở ra là để làm việc (DESIGN.md › Chuyển động)
+  // Không có hiệu ứng "trình diễn" khi mở Home: người dùng mở ra là để làm việc (docs/frontend/DESIGN.md › Chuyển động)
 }
 loaders.home = loadHome;
 
