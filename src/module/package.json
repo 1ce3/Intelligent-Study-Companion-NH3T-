@@ -5,7 +5,11 @@
     "scripts": {
         "start": "node --env-file-if-exists=.env server.js",
         "test": "node --test run_mock_tests.js run_server_tests.js",
-        "test:watch": "node --test --watch run_mock_tests.js run_server_tests.js"
+        "test:watch": "node --test --watch run_mock_tests.js run_server_tests.js",
+        "test:db": "node --test db/test_postgres_storage.js"
+    },
+    "dependencies": {
+        "@upstash/redis": "^1.41.0",
+        "pg": "^8.23.1"
     }
-
 }
