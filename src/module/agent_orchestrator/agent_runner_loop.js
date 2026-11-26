@@ -125,8 +125,6 @@ export async function runAgentChatTurn({
     throw new Error('runAgentChatTurn requires ports.storage and ports.aiClient adapters.');
   }
 
-  const sseWriter = createSSEWriter(httpResponse, onSSEPacket);
-
   const cumulativeUsage = {
     prompt_tokens: 0,
     completion_tokens: 0,
@@ -135,6 +133,10 @@ export async function runAgentChatTurn({
 
   // 1. Pre-flight Remaining Token Check (throws HTTP 429 QuotaExceededError before touching AI or streaming)
   const initialQuota = await checkRemainingTokens(ports.storage, userId, minRequiredTokens, 0);
+
+  // Created only after the quota gate: createSSEWriter flushes `200 text/event-stream` headers,
+  // which would make the caller's HTTP 429 response impossible.
+  const sseWriter = createSSEWriter(httpResponse, onSSEPacket);
 
   // 2. Emit initial status event
   sseWriter.emitStatus('thinking', 'Analyzing query...');
@@ -152,6 +154,7 @@ export async function runAgentChatTurn({
     storagePort: ports.storage,
     cachePort: ports.cache,
     sessionId,
+    userId,
     message: {
       role: 'user',
       content: userMessage,
@@ -226,6 +229,7 @@ export async function runAgentChatTurn({
           storagePort: ports.storage,
           cachePort: ports.cache,
           sessionId,
+          userId,
           message: {
             role: 'assistant',
             content: assistantTextBuffer,
@@ -243,6 +247,7 @@ export async function runAgentChatTurn({
         storagePort: ports.storage,
         cachePort: ports.cache,
         sessionId,
+        userId,
         message: {
           role: 'assistant',
           content: assistantTextBuffer || null,
@@ -322,6 +327,7 @@ export async function runAgentChatTurn({
           storagePort: ports.storage,
           cachePort: ports.cache,
           sessionId,
+          userId,
           message: {
             role: 'tool',
             content: serializedToolContent,
@@ -340,6 +346,7 @@ export async function runAgentChatTurn({
           storagePort: ports.storage,
           cachePort: ports.cache,
           sessionId,
+          userId,
           message: {
             role: 'assistant',
             content: FALLBACK_CIRCUIT_BREAKER_MESSAGE,

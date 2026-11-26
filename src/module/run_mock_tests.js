@@ -96,10 +96,11 @@ export function createMockHarness({
         },
       ];
     },
-    async saveFlashcards({ cards }) {
+    // IStoragePort (core_contracts): positional arguments
+    async saveFlashcards(_userId, _courseTag, _topic, cards) {
       return cards;
     },
-    async saveQuiz({ quiz }) {
+    async saveQuiz(_userId, quiz) {
       return quiz;
     },
     async upsertFocusSession(session) {

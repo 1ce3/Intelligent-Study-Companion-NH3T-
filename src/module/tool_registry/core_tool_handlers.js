@@ -22,6 +22,7 @@ import {
   executeInSandbox,
 } from './sandbox_executor.js';
 import { createToolAuditLogger } from './tool_audit_logger.js';
+import { randomUUID } from 'node:crypto';
 
 /**
  * Creates the default handler functions for the 4 core blueprint tools + 3 extended brainstorm tools.
@@ -116,12 +117,13 @@ export function createCoreToolHandlers({
       }
 
       if (storagePort && typeof storagePort.saveFlashcards === 'function') {
-        const saved = await storagePort.saveFlashcards({
-          userId: context.userId,
+        // Storage contract (core_contracts IStoragePort): positional args + FlashcardInputDTO { front_text, back_text }
+        const saved = await storagePort.saveFlashcards(
+          context.userId,
           courseTag,
-          topic: args.topic,
-          cards: preparedCards,
-        });
+          args.topic,
+          preparedCards.map((c) => ({ front_text: c.front, back_text: c.back, difficulty: c.difficulty }))
+        );
         if (Array.isArray(saved) && saved.length > 0) {
           preparedCards = saved.map((c, idx) => ({
             id: c.id || c.card_id || preparedCards[idx]?.id || `fc_${idx + 1}`,
@@ -169,11 +171,7 @@ export function createCoreToolHandlers({
       };
 
       if (storagePort && typeof storagePort.saveQuiz === 'function') {
-        const savedQuiz = await storagePort.saveQuiz({
-          userId: context.userId,
-          sessionId: context.sessionId,
-          quiz: quizPayload,
-        });
+        const savedQuiz = await storagePort.saveQuiz(context.userId, quizPayload); // IStoragePort.saveQuiz(userId, quiz)
         if (savedQuiz && typeof savedQuiz === 'object') {
           quizPayload = { ...quizPayload, ...savedQuiz };
         }
@@ -212,10 +210,10 @@ export function createCoreToolHandlers({
         });
       }
 
-      const timerId = `timer_${Date.now()}`;
       const status = action === 'stop' ? 'completed' : 'active';
+      // FocusSessionRecord (core_contracts): timer_id is a UUID primary key
       const sessionRecord = {
-        id: timerId,
+        timer_id: randomUUID(),
         user_id: context.userId,
         task_label: taskLabel,
         planned_minutes: durationMinutes,
@@ -227,21 +225,21 @@ export function createCoreToolHandlers({
 
       if (storagePort && typeof storagePort.upsertFocusSession === 'function') {
         const persisted = await storagePort.upsertFocusSession(sessionRecord);
-        if (persisted && persisted.id) {
-          sessionRecord.id = persisted.id;
+        if (persisted && persisted.timer_id) {
+          sessionRecord.timer_id = persisted.timer_id;
         }
       }
 
       const commandName = action === 'stop' ? 'stop_pomodoro' : 'start_pomodoro';
       return {
         action,
-        session_timer_id: sessionRecord.id,
+        session_timer_id: sessionRecord.timer_id,
         duration_minutes: durationMinutes,
         task_label: taskLabel,
         status,
         client_command: {
           command: commandName,
-          session_timer_id: sessionRecord.id,
+          session_timer_id: sessionRecord.timer_id,
           duration_minutes: durationMinutes,
           task_label: taskLabel,
         },
@@ -444,6 +442,7 @@ export function createToolRegistry({
         };
         await auditLogger.recordExecution({
           sessionId: context.sessionId || null,
+          userId: context.userId || null,
           toolName,
           inputParams: rawArgs,
           outputPayload: notFoundPayload,
@@ -466,6 +465,7 @@ export function createToolRegistry({
         };
         await auditLogger.recordExecution({
           sessionId: context.sessionId || null,
+          userId: context.userId || null,
           toolName,
           inputParams: sanitizedArgs,
           outputPayload: validationErrorPayload,
@@ -491,6 +491,7 @@ export function createToolRegistry({
       // 3. Record telemetry in `tool_executions` audit log
       await auditLogger.recordExecution({
         sessionId: context.sessionId || null,
+        userId: context.userId || null,
         toolName,
         inputParams: sanitizedArgs,
         outputPayload: sandboxOutcome.result,

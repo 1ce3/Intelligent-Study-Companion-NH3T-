@@ -19,11 +19,12 @@ import pg from 'pg';
 const { Pool } = pg;
 
 /** Tạo connection pool từ DATABASE_URL. Gọi 1 lần khi khởi động server. */
-export function createPostgresStorage({ connectionString, embeddingDim = 1536 } = {}) {
+export function createPostgresStorage({ connectionString, embeddingDim = 1536, pool: injectedPool = null } = {}) {
   const url = connectionString || process.env.DATABASE_URL;
-  if (!url) throw new Error('[postgres_storage] DATABASE_URL is not set');
+  if (!url && !injectedPool) throw new Error('[postgres_storage] DATABASE_URL is not set');
 
-  const pool = new Pool({
+  // injectedPool: chỉ dùng trong test (pool giả ghi lại SQL), để test chạy code thật mà không cần DB
+  const pool = injectedPool || new Pool({
     connectionString: url,
     ssl: url.includes('localhost') || url.includes('127.0.0.1')
       ? false
@@ -81,6 +82,40 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536 } 
       } catch {
         return false;
       }
+    },
+
+    // ── Accounts (server.js /api/auth/*) ──────────────────────────
+
+    /** createUser({ email, displayName, passwordHash }) → user row; code 'EMAIL_TAKEN' if the email exists. */
+    async createUser({ email, displayName, passwordHash }) {
+      try {
+        const rows = await query(
+          `INSERT INTO users (email, display_name, password_hash)
+           VALUES (lower($1), $2, $3)
+           RETURNING user_id, email, display_name, password_hash`,
+          [email, displayName, passwordHash]
+        );
+        return rows[0];
+      } catch (err) {
+        if (err.code === '23505') throw Object.assign(new Error('Email already registered'), { code: 'EMAIL_TAKEN' });
+        throw err;
+      }
+    },
+
+    async getUserByEmail(email) {
+      const rows = await query(
+        `SELECT user_id, email, display_name, password_hash FROM users WHERE email = lower($1)`,
+        [email]
+      );
+      return rows[0] || null;
+    },
+
+    async getUserById(userId) {
+      const rows = await query(
+        `SELECT user_id, email, display_name, password_hash FROM users WHERE user_id = $1::uuid`,
+        [userId]
+      );
+      return rows[0] || null;
     },
 
     // ── User Quota & Token Accounting (Module 4) ──────────────────
@@ -161,12 +196,13 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536 } 
      */
     async getSessionMessages(sessionId, userId, limit = 20) {
       const rows = await query(
-        `SELECT message_id, session_id, role, content, tool_calls, tool_call_id, tokens_used, created_at
-         FROM chat_messages
-         WHERE session_id = $1
-         ORDER BY created_at DESC
+        `SELECT m.message_id, m.session_id, m.role, m.content, m.tool_calls, m.tool_call_id, m.tokens_used, m.created_at
+         FROM chat_messages m
+         JOIN chat_sessions s ON s.session_id = m.session_id
+         WHERE m.session_id = $1 AND s.user_id = $3::uuid   -- only the owner may read a session
+         ORDER BY m.created_at DESC
          LIMIT $2`,
-        [sessionId, limit]
+        [sessionId, limit, userId]
       );
       return rows.reverse(); // cũ → mới
     },
@@ -185,13 +221,17 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536 } 
           [uid, `${uid}@study.local`, 'Dev User']
         ).catch(() => {});
 
-        // Đảm bảo session tồn tại (upsert nhẹ)
-        await client.query(
+        // Đảm bảo session tồn tại (upsert nhẹ); session của người khác thì không được ghi vào
+        const owner = await client.query(
           `INSERT INTO chat_sessions (session_id, user_id, course_tag)
            VALUES ($1, $2::uuid, $3)
-           ON CONFLICT (session_id) DO UPDATE SET updated_at = now()`,
+           ON CONFLICT (session_id) DO UPDATE SET updated_at = now()
+           RETURNING user_id`,
           [record.session_id, uid, record.course_tag || null]
         );
+        if (owner.rows[0]?.user_id !== String(uid).toLowerCase()) {
+          throw new Error('Chat session belongs to another user');
+        }
         const result = await client.query(
           `INSERT INTO chat_messages
              (session_id, role, content, tool_calls, tool_call_id, tokens_used)

@@ -8,7 +8,23 @@
 
 -- ── Extension ────────────────────────────────────────────────────────────────
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";   -- gen_random_uuid()
-CREATE EXTENSION IF NOT EXISTS "vector";     -- vector type, <=> operator
+-- vector type, <=> operator. Supabase keeps extensions in the `extensions` schema (Security Advisor
+-- "Extension in Public"); its default search_path includes `extensions`, so `vector` / `<=>` still resolve.
+-- Plain Postgres without that schema: install into the default schema as before.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'extensions') THEN
+    CREATE EXTENSION IF NOT EXISTS "vector" WITH SCHEMA extensions;
+    IF EXISTS (SELECT 1 FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
+               WHERE e.extname = 'vector' AND n.nspname = 'public') THEN
+      ALTER EXTENSION "vector" SET SCHEMA extensions;
+    END IF;
+  ELSE
+    CREATE EXTENSION IF NOT EXISTS "vector";
+  END IF;
+END $$;
+-- This script must resolve `vector` wherever it lives (session-local; a missing schema is ignored).
+SET search_path TO "$user", public, extensions;
 
 -- =============================================================================
 -- 1. USERS & TOKEN QUOTA
@@ -78,6 +94,9 @@ CREATE TABLE IF NOT EXISTS documents (
   file_name    TEXT NOT NULL,
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- covering indexes for foreign keys (Performance Advisor "Unindexed foreign keys"): ON DELETE CASCADE scans
+CREATE INDEX IF NOT EXISTS idx_documents_source ON documents(source_id);
+CREATE INDEX IF NOT EXISTS idx_documents_user   ON documents(user_id);
 
 CREATE TABLE IF NOT EXISTS document_chunks (
   chunk_id      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -98,6 +117,7 @@ CREATE TABLE IF NOT EXISTS document_chunks (
 CREATE INDEX IF NOT EXISTS idx_chunks_embedding
   ON document_chunks USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);
 CREATE INDEX IF NOT EXISTS idx_chunks_user_course ON document_chunks(user_id, course_tag);
+CREATE INDEX IF NOT EXISTS idx_chunks_document ON document_chunks(document_id);
 
 -- =============================================================================
 -- 4. FLASHCARDS
@@ -191,3 +211,39 @@ CREATE TABLE IF NOT EXISTS tool_executions (
   created_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_tool_exec_user ON tool_executions(user_id, created_at DESC);
+
+-- =============================================================================
+-- 9. ROW LEVEL SECURITY
+-- Supabase exposes the `public` schema through its Data API (REST/GraphQL) to the
+-- `anon` / `authenticated` roles. RLS with NO policy = those roles get no rows.
+-- The backend connects as the table owner (`postgres`), which is not subject to RLS
+-- (no FORCE), so server.js keeps full access.
+-- shortcut: no per-user policies yet; add `TO authenticated USING ((select auth.uid()) = user_id)`
+--           policies when real auth (B2 in docs/INTEGRATION.md) lands.
+-- =============================================================================
+ALTER TABLE users            ENABLE ROW LEVEL SECURITY;
+ALTER TABLE token_quotas     ENABLE ROW LEVEL SECURITY;
+ALTER TABLE chat_sessions    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE chat_messages    ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sources          ENABLE ROW LEVEL SECURITY;
+ALTER TABLE documents        ENABLE ROW LEVEL SECURITY;
+ALTER TABLE document_chunks  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE flashcards       ENABLE ROW LEVEL SECURITY;
+ALTER TABLE quizzes          ENABLE ROW LEVEL SECURITY;
+ALTER TABLE focus_sessions   ENABLE ROW LEVEL SECURITY;
+ALTER TABLE graph_nodes      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE graph_edges      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE tool_executions  ENABLE ROW LEVEL SECURITY;
+
+-- Supabase creates public.rls_auto_enable() (SECURITY DEFINER, fired by the `ensure_rls` event
+-- trigger) callable by anon/authenticated (Security Advisor warning). Event triggers do not need
+-- EXECUTE, so revoking it keeps auto-RLS working while closing the public entry point.
+DO $$
+BEGIN
+  IF to_regprocedure('public.rls_auto_enable()') IS NOT NULL THEN
+    REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM PUBLIC;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+      REVOKE EXECUTE ON FUNCTION public.rls_auto_enable() FROM anon, authenticated;
+    END IF;
+  END IF;
+END $$;

@@ -30,6 +30,20 @@ async function withStack(fn, { storage = createMemoryStorage(), withLLM = true }
   finally { app.close(); fake.server.close(); }
 }
 
+async function auth(appUrl, action, body, headers = {}) {
+  const res = await fetch(`${appUrl}/api/auth/${action}`, {
+    method: action === 'me' ? 'GET' : 'POST',
+    headers: { 'Content-Type': 'application/json', ...headers },
+    body: action === 'me' ? undefined : JSON.stringify(body || {}),
+  });
+  return { res, json: await res.json(), cookie: (res.headers.get('set-cookie') || '').split(';')[0] };
+}
+async function signUp(appUrl, email, password = 'correct horse battery') {
+  const { res, cookie } = await auth(appUrl, 'signup', { display_name: 'Test', email, password });
+  assert.equal(res.status, 201);
+  return cookie;
+}
+
 async function chat(appUrl, sessionId, body, headers = {}) {
   const res = await fetch(`${appUrl}/api/v1/sessions/${sessionId}/chat`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
@@ -59,7 +73,8 @@ test('Server: plain text turn streams text_delta then done, and history is kept 
 
 test('Server: tool turn (flashcards, args streamed in pieces) emits tool_start/tool_end/ui_widget', async () => {
   await withStack(async ({ appUrl, fake }) => {
-    const { packets } = await chat(appUrl, 'sess_b', { message: 'make flashcards', course_tag: 'CSC10014' });
+    const cookie = await signUp(appUrl, 'tools@example.test'); // course notebooks need a signed-in user
+    const { packets } = await chat(appUrl, 'sess_b', { message: 'make flashcards', course_tag: 'CSC10014' }, { Cookie: cookie });
     const types = packets.map((p) => p.type);
     assert.ok(types.includes('tool_start') && types.includes('tool_end'), types.join(','));
     const widget = packets.find((p) => p.type === 'ui_widget');
@@ -125,13 +140,15 @@ test('Server: validation, missing LLM config, CORS and 404', async () => {
   }, { withLLM: false });
 });
 
-test('Server: exhausted quota ends the stream with a status:error packet (not a hung stream)', async () => {
+test('Server: exhausted quota answers HTTP 429 JSON before any SSE header is sent (B6)', async () => {
   const storage = createMemoryStorage({ tokenLimit: 100 }); // below the 250-token pre-flight buffer
   await withStack(async ({ appUrl }) => {
-    const { packets } = await chat(appUrl, 'sess_e', { message: 'hi' });
-    assert.equal(packets.at(-1).type, 'status');
-    assert.equal(packets.at(-1).data.state, 'error');
-    assert.match(packets.at(-1).data.message, /quota/i);
+    const { res, text, packets } = await chat(appUrl, 'sess_e', { message: 'hi' });
+    assert.equal(res.status, 429);
+    assert.equal(packets, null); // not an event stream
+    const body = JSON.parse(text);
+    assert.equal(body.error_code, 'TOKEN_QUOTA_EXCEEDED');
+    assert.match(body.error, /quota/i); // frontend shows `error`
   }, { storage });
 });
 
@@ -142,4 +159,79 @@ test('Client adapter: drops tool messages whose assistant tool_call fell out of 
     { role: 'user', content: 'hi', session_id: 'x', tokens_used: 0 },
   ]);
   assert.deepEqual(wire, [{ role: 'system', content: 's' }, { role: 'user', content: 'hi' }]);
+});
+
+test('Auth: signup sets an HttpOnly session cookie, /me reads it, password never returned', async () => {
+  await withStack(async ({ appUrl }) => {
+    const s = await auth(appUrl, 'signup', { display_name: ' Lan ', email: 'Lan@Example.test', password: 'correct horse battery' });
+    assert.equal(s.res.status, 201);
+    assert.deepEqual(Object.keys(s.json.user).sort(), ['display_name', 'email', 'id']);
+    assert.equal(s.json.user.email, 'lan@example.test');
+    const setCookie = s.res.headers.get('set-cookie');
+    for (const flag of ['HttpOnly', 'Secure', 'SameSite=Lax']) assert.match(setCookie, new RegExp(flag));
+
+    const me = await auth(appUrl, 'me', null, { Cookie: s.cookie });
+    assert.equal(me.res.status, 200);
+    assert.equal(me.json.user.id, s.json.user.id);
+    assert.equal((await auth(appUrl, 'me')).res.status, 401);
+    // tampered token (other user id, same signature) is rejected
+    const forged = s.cookie.replace(/=[0-9a-f-]{36}/, '=00000000-0000-4000-8000-000000000999');
+    assert.equal((await auth(appUrl, 'me', null, { Cookie: forged })).res.status, 401);
+
+    const dup = await auth(appUrl, 'signup', { display_name: 'X', email: 'lan@example.test', password: 'another password' });
+    assert.equal(dup.res.status, 409);
+    assert.equal(dup.json.error, 'An account with this email already exists');
+  });
+});
+
+test('Auth: validation messages match the frontend contract', async () => {
+  await withStack(async ({ appUrl }) => {
+    const bad = async (body) => (await auth(appUrl, 'signup', body)).json.error;
+    assert.equal(await bad({ display_name: '', email: 'a@b.co', password: '12345678' }), 'Enter your name');
+    assert.equal(await bad({ display_name: 'A', email: 'nope', password: '12345678' }), 'Enter a valid email');
+    assert.equal(await bad({ display_name: 'A', email: 'a@b.co', password: 'short' }), 'Password must be at least 8 characters');
+  });
+});
+
+test('Auth: login gives the same answer for unknown email and wrong password; logout clears the cookie', async () => {
+  await withStack(async ({ appUrl }) => {
+    await signUp(appUrl, 'minh@example.test', 'right password!');
+    const wrong = await auth(appUrl, 'login', { email: 'minh@example.test', password: 'wrong password' });
+    const unknown = await auth(appUrl, 'login', { email: 'nobody@example.test', password: 'wrong password' });
+    assert.equal(wrong.res.status, 401);
+    assert.equal(unknown.res.status, 401);
+    assert.equal(wrong.json.error, unknown.json.error);
+    assert.equal(wrong.cookie, '');
+
+    const ok = await auth(appUrl, 'login', { email: 'MINH@example.test', password: 'right password!' });
+    assert.equal(ok.res.status, 200);
+    assert.equal((await auth(appUrl, 'me', null, { Cookie: ok.cookie })).res.status, 200);
+
+    const out = await auth(appUrl, 'logout', {}, { Cookie: ok.cookie });
+    assert.match(out.res.headers.get('set-cookie'), /Max-Age=0/);
+  });
+});
+
+test('Auth: repeated wrong passwords are rate limited', async () => {
+  await withStack(async ({ appUrl }) => {
+    await signUp(appUrl, 'brute@example.test');
+    let last;
+    for (let i = 0; i < 11; i++) last = await auth(appUrl, 'login', { email: 'brute@example.test', password: `guess-${i}-xxxx` });
+    assert.equal(last.res.status, 429);
+  });
+});
+
+test('Chat runs as the signed-in user; guests are limited to General', async () => {
+  const storage = createMemoryStorage();
+  await withStack(async ({ appUrl }) => {
+    const cookie = await signUp(appUrl, 'user@example.test');
+    const me = await auth(appUrl, 'me', null, { Cookie: cookie });
+    await chat(appUrl, 'sess_user', { message: 'hello', course_tag: 'CSC10014' }, { Cookie: cookie });
+    assert.ok((await storage.getUserQuota(me.json.user.id)).tokens_used > 0, 'tokens charged to the signed-in user');
+    assert.equal((await storage.getUserQuota('u_test')).tokens_used, 0, 'guest user untouched');
+
+    const guest = await chat(appUrl, 'sess_guest', { message: 'hello', course_tag: 'CSC10014' });
+    assert.equal(guest.res.status, 401);
+    assert.equal((await chat(appUrl, 'sess_guest2', { message: 'hello' })).res.status, 200); // General is fine
+  }, { storage });
 });

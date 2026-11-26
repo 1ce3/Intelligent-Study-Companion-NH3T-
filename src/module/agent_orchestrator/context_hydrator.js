@@ -181,11 +181,13 @@ export async function appendAndCacheMessage({
   storagePort,
   cachePort = null,
   sessionId,
+  userId = null,
   message,
   windowSize = DEFAULT_SLIDING_WINDOW_SIZE,
 }) {
   const recordToSave = {
     session_id: sessionId,
+    user_id: userId, // owner of the chat session; storage scopes reads by it
     role: message.role,
     content: message.content ?? null,
     tool_calls: message.tool_calls ?? null,
