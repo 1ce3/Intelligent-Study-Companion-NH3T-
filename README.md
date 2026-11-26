@@ -18,20 +18,36 @@ src/module/                 backend: Node.js (ES modules), không dependency
   dev_adapters/             adapter tạm (storage RAM, client LLM, LLM giả)
 ```
 
-## Chạy nhanh
+## Chạy thử (người mới)
+
+Cần: **Node 22+** và **Python 3** (chỉ để mở web tĩnh). Không cần `npm install` để chạy server hay test.
 
 ```bash
-# 1. Backend (cần Node 22+). Điền key LLM vào src/module/.env (xem .env.example)
-cd src/module && npm start                                         # http://127.0.0.1:8000
+git clone <url repo> && cd Intelligent-Study-Companion-NH3T-
 
-# 2. Frontend (terminal khác)
-cd Frontend && python -m http.server 8765                          # mở http://localhost:8765/AI_study_assistant/
+# 1. Kiểm tra mọi thứ chạy được trên máy bạn
+cd src/module && npm test && cd ../..                    # 13 test backend
+node --test Frontend/tests/markdown.test.js              # 6 test frontend
 
-# Test backend
-cd src/module && npm test
+# 2. Chọn MỘT cách chạy backend (terminal 1)
+#   a) Có API key: tạo .env từ mẫu rồi điền LLM_API_KEY, LLM_MODEL (Gemini/OpenAI/Groq/Ollama đều được)
+cd src/module && cp .env.example .env && npm start       # http://127.0.0.1:8000
+#   b) Chưa có key: dùng LLM giả (trả lời theo kịch bản, đủ để thử giao diện)
+cd src/module && node dev_adapters/fake_openai_server.js &
+LLM_BASE_URL=http://127.0.0.1:8001/v1 LLM_API_KEY=fake LLM_MODEL=fake node server.js
+#      gõ thử trong chat: "make flashcards", "quiz me", "make roadmap", "start focus"
 
-# Test frontend (bộ hiển thị Markdown/công thức)
-node --test Frontend/tests/markdown.test.js
+# 3. Frontend (terminal 2) rồi mở http://localhost:8765/AI_study_assistant/
+cd Frontend && python -m http.server 8765
 ```
 
-Không bật backend thì frontend vẫn chạy bằng dữ liệu mock. Hiện chỉ có **chat** đi backend thật, xem [docs/INTEGRATION.md](docs/INTEGRATION.md).
+- Không bật backend: frontend vẫn chạy, chat dùng câu trả lời mock (nhãn "Fast"/"Balanced"). Hiện chỉ có **chat** đi backend thật, xem [docs/INTEGRATION.md](docs/INTEGRATION.md).
+- Sửa HTML/CSS mà không thấy thay đổi: **Ctrl+Shift+R**.
+- `.env` chứa key thật, đã nằm trong `.gitignore`. **Không commit file này.**
+
+## Thêm code và test của bạn
+
+- Backend: module mới đặt trong `src/module/<ten_module>/`. Test viết bằng `node:test` + `node:assert` (xem `run_server_tests.js` làm mẫu), rồi **thêm tên file test vào script `test`** trong `src/module/package.json` để `npm test` chạy nó.
+- Frontend: test đặt trong `Frontend/tests/*.test.js` (xem `markdown.test.js`: nạp file JS của giao diện bằng `vm`, không cần trình duyệt).
+- Tài liệu: đặt trong `docs/` theo quy ước ở [docs/README.md](docs/README.md).
+- Làm trên nhánh riêng, chạy `npm test` trước khi mở pull request.
