@@ -11,6 +11,8 @@
  * so audit logging never crashes an active study chat stream.
  */
 
+import { randomUUID } from 'node:crypto';
+
 export const MAX_FALLBACK_AUDIT_BUFFER = 200;
 
 const SENSITIVE_PARAM_KEYS = new Set([
@@ -75,20 +77,26 @@ export function createToolAuditLogger(storagePort = null) {
      * @param {string} params.toolName - Tool name (`VARCHAR(100)`)
      * @param {Object} params.inputParams - Sanitized input arguments (`JSONB`)
      * @param {Object} params.outputPayload - Tool output payload (`JSONB`)
-     * @param {'success'|'error'|'failed'} params.status - Normalized to `'success'` or `'failed'`
+     * @param {'success'|'error'|'failed'} params.status - Normalized to ToolExecutionLog status: 'success' | 'error' | 'timeout'
      * @param {number} params.latencyMs - Execution duration in ms (`INT`)
+     * @param {string|null} [params.userId] - Verified user UUID (ToolExecutionLog.user_id)
      * @returns {Promise<Object>} The formatted audit record
      */
     async recordExecution({
       sessionId = null,
+      userId = null,
       toolName,
       inputParams = {},
       outputPayload = {},
       status = 'success',
       latencyMs = 0,
     }) {
-      const normalizedStatus = status === 'success' ? 'success' : 'failed';
+      // tool_executions.status CHECK only allows these three values (core_contracts ToolExecutionLog)
+      const normalizedStatus = status === 'success' ? 'success'
+        : outputPayload?.message === 'Timeout' ? 'timeout' : 'error';
       const auditRecord = {
+        log_id: randomUUID(),
+        user_id: userId,
         session_id: sessionId,
         tool_name: String(toolName || 'unknown_tool').slice(0, 100),
         input_params: redactAuditPayload(inputParams),

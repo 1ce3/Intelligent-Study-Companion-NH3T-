@@ -4,9 +4,10 @@
     "type": "module",
     "scripts": {
         "start": "node --env-file-if-exists=.env server.js",
-        "test": "node --test run_mock_tests.js run_server_tests.js",
-        "test:watch": "node --test --watch run_mock_tests.js run_server_tests.js",
-        "test:db": "node --test db/test_postgres_storage.js"
+        "test": "node --test run_mock_tests.js run_server_tests.js db/test_storage_contract.js session_auth.test.js",
+        "test:watch": "node --test --watch run_mock_tests.js run_server_tests.js db/test_storage_contract.js session_auth.test.js",
+        "test:db": "node --env-file-if-exists=.env --test db/test_postgres_storage.js",
+        "db:setup": "node --env-file-if-exists=.env db/setup.js"
     },
     "dependencies": {
         "@upstash/redis": "^1.41.0",

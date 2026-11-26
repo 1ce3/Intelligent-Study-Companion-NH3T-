@@ -31,6 +31,8 @@ node --test Frontend/tests/markdown.test.js              # 6 test frontend
 
 # 2. Chọn MỘT cách chạy backend (terminal 1)
 #   a) Có API key: tạo .env từ mẫu rồi điền LLM_API_KEY, LLM_MODEL (Gemini/OpenAI/Groq/Ollama đều được)
+#      Có DATABASE_URL (Postgres + pgvector, vd Supabase): chạy `npm run db:setup` MỘT lần để tạo bảng.
+#      Không có DATABASE_URL: server lưu trong RAM, tắt là mất.
 cd src/module && cp .env.example .env && npm start       # http://127.0.0.1:8000
 #   b) Chưa có key: dùng LLM giả (trả lời theo kịch bản, đủ để thử giao diện)
 cd src/module && node dev_adapters/fake_openai_server.js &

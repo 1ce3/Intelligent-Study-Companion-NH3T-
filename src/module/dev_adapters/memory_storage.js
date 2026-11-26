@@ -8,6 +8,7 @@
 export function createMemoryStorage({ tokenLimit = 200000 } = {}) {
   const quotas = new Map();   // userId -> { token_limit, tokens_used }
   const sessions = new Map(); // sessionId -> MessageRecord[]
+  const users = new Map();    // email (lowercase) -> { user_id, email, display_name, password_hash }
 
   const quotaOf = (userId) => {
     if (!quotas.has(userId)) quotas.set(userId, { token_limit: tokenLimit, tokens_used: 0 });
@@ -15,6 +16,23 @@ export function createMemoryStorage({ tokenLimit = 200000 } = {}) {
   };
 
   return {
+    // --- Accounts (server.js /api/auth/*) – same shape as db/postgres_storage.js ---
+    async createUser({ email, displayName, passwordHash }) {
+      const key = email.toLowerCase();
+      if (users.has(key)) throw Object.assign(new Error('Email already registered'), { code: 'EMAIL_TAKEN' });
+      const user = { user_id: crypto.randomUUID(), email: key, display_name: displayName, password_hash: passwordHash };
+      users.set(key, user);
+      return { ...user };
+    },
+    async getUserByEmail(email) {
+      const u = users.get(String(email).toLowerCase());
+      return u ? { ...u } : null;
+    },
+    async getUserById(userId) {
+      for (const u of users.values()) if (u.user_id === userId) return { ...u };
+      return null;
+    },
+
     // --- Module 4 contract ---
     async getUserQuota(userId) {
       return { ...quotaOf(userId) };

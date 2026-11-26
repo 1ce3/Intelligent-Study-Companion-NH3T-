@@ -25,6 +25,9 @@ const CONFIG = {
   //   Server không chạy được (lỗi mạng) -> tự quay về mock chat để app không vỡ. Đặt false để dùng mock hoàn toàn.
   //   Chi tiết: docs/INTEGRATION.md
   LIVE_CHAT: true,
+  // [BACKEND] Đăng ký / đăng nhập / đăng xuất / me (/api/auth/*) đi server thật (cookie HTTP-only), cũng tự quay về mock
+  //   khi server không chạy. Chat của người đã đăng nhập chạy dưới tài khoản đó; khách chỉ chat ở General.
+  LIVE_AUTH: true,
 };
 
 
@@ -325,7 +328,8 @@ const API = {
   saveLayout:     (layout)          => request("PUT",    "/api/me/layout", layout),
   // hồ sơ & tùy chọn học
   me:             ()                => request("GET",    "/api/auth/me"),
-  signup:         (body)            => request("POST",   "/api/auth/signup", body),
+  // hồ sơ (/api/me/preferences) vẫn là mock: ghi tên vừa đăng ký vào đó như mockSignup làm (lời chào ở Home)
+  signup:         (body)            => request("POST",   "/api/auth/signup", body).then(r => (CONFIG.USE_MOCK && _setPrefsName(body.display_name), r)),
   login:          (body)            => request("POST",   "/api/auth/login", body),
   logout:         ()                => request("POST",   "/api/auth/logout"),
   getPrefs:       ()                => request("GET",    "/api/me/preferences"),
@@ -518,7 +522,8 @@ function toWidget(d, course) {
 
 /* Gọi HTTP thật. Lỗi mạng / timeout / mã != 2xx đều được ném ra để giao diện hiện thông báo (R7). */
 async function request(method, path, body) {
-  if (CONFIG.USE_MOCK) return mockRequest(method, path, body);
+  const live = CONFIG.LIVE_AUTH && path.startsWith("/api/auth/");   // tài khoản đi server thật dù USE_MOCK = true
+  if (CONFIG.USE_MOCK && !live) return mockRequest(method, path, body);
   const isForm = body instanceof FormData;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), CONFIG.TIMEOUT_MS);
@@ -536,6 +541,11 @@ async function request(method, path, body) {
     return res.status === 204 ? { ok: true } : res.json();
   } catch (e) {
     if (e.name === "AbortError") throw new Error("The server took too long to respond");
+    // server chưa bật (fetch lỗi mạng = TypeError) -> tài khoản giả trên trình duyệt, giống LIVE_CHAT
+    if (live && CONFIG.USE_MOCK && e instanceof TypeError) {
+      console.warn("[api] Server unreachable at " + CONFIG.BASE_URL + " – using mock accounts.");
+      return mockRequest(method, path, body);
+    }
     throw e;
   } finally { clearTimeout(timer); }
 }
@@ -632,6 +642,11 @@ function _loadPrefs() {
            confidence: { ...DEFAULT_PREFS.confidence, ...saved?.confidence },
            instructions: typeof saved?.instructions === "string" ? saved.instructions : "" };
 }
+// hồ sơ mặc định mang tên vừa đăng ký (như backend thật làm khi tạo tài khoản)
+function _setPrefsName(name) {
+  const prefs = _loadPrefs(); prefs.profile.display_name = String(name || "").trim();
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {}
+}
 /* Kiểm tra hợp lệ – backend thật cũng phải làm đúng như vậy (R7): không tin dữ liệu từ trình duyệt. */
 function _validatePrefs(p) {
   const s = p?.study, bad = (msg) => { throw new Error(msg); };
@@ -678,9 +693,7 @@ async function mockSignup({ display_name, email, password } = {}) {
   const salt = _hex(crypto.getRandomValues(new Uint8Array(16)));
   users[key] = { user, salt, hash: await _hashPw(password, salt) };
   _usersSave(users);
-  // hồ sơ mặc định mang tên vừa đăng ký (như backend thật làm khi tạo tài khoản)
-  const prefs = _loadPrefs(); prefs.profile.display_name = name;
-  try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch {}
+  _setPrefsName(name);
   return _startSession(user);
 }
 async function mockLogin({ email, password } = {}) {

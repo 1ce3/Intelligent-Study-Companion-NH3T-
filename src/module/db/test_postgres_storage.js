@@ -242,7 +242,7 @@ describe('postgres_storage contract (mock — no real DB needed)', () => {
 
 if (process.env.DATABASE_URL) {
   describe('postgres_storage integration (requires DATABASE_URL)', () => {
-    const TEST_USER_ID = `test-${Date.now()}`;
+    const TEST_USER_ID = crypto.randomUUID(); // users.user_id là UUID; getUserQuota tự tạo user nếu chưa có
 
     test('ping connects to PostgreSQL', async () => {
       const storage = createPostgresStorage();
@@ -254,10 +254,25 @@ if (process.env.DATABASE_URL) {
     test('getUserQuota auto-creates row for new user', async () => {
       const storage = createPostgresStorage();
       try {
-        // Note: user_id phải là UUID hợp lệ trong DB có FK
-        // Test này cần user có sẵn trong bảng users hoặc bỏ FK constraint khi test
         const quota = await storage.getUserQuota(TEST_USER_ID);
         assert.ok(quota.token_limit > 0);
+      } finally {
+        await storage.close();
+      }
+    });
+
+    test('createUser / getUserByEmail / getUserById round-trip; duplicate email is EMAIL_TAKEN', async () => {
+      const storage = createPostgresStorage();
+      const email = `Auth-${crypto.randomUUID()}@Example.test`;
+      try {
+        const u = await storage.createUser({ email, displayName: 'Test', passwordHash: 'scrypt$00$00' });
+        assert.equal(u.email, email.toLowerCase());
+        assert.equal((await storage.getUserByEmail(email.toUpperCase())).user_id, u.user_id);
+        assert.equal((await storage.getUserById(u.user_id)).email, u.email);
+        await assert.rejects(
+          storage.createUser({ email: email.toLowerCase(), displayName: 'Dup', passwordHash: 'x' }),
+          (err) => err.code === 'EMAIL_TAKEN'
+        );
       } finally {
         await storage.close();
       }
