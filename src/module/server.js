@@ -19,6 +19,7 @@ import { QuotaExceededError } from './agent_orchestrator/context_hydrator.js';
 import { formatSSEPacket } from './agent_orchestrator/sse_stream_emitter.js';
 import { createToolRegistry } from './tool_registry/core_tool_handlers.js';
 import { createMemoryStorage } from './dev_adapters/memory_storage.js';
+import { createPostgresStorage, createRedisCache } from './db/index.js';
 import { createOpenAICompatibleClient } from './dev_adapters/openai_compatible_client.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -60,11 +61,12 @@ function readJsonBody(req) {
 
 /**
  * @param {Object} deps
- * @param {Object} deps.storage - Module 4/5 storage port
+ * @param {Object} deps.storage - Module 4/5 storage port (PostgreSQL)
+ * @param {Object|null} deps.cache  - Module 4 cache port (Redis); null = disabled
  * @param {Object|null} deps.aiClient - ports.aiClient; null -> chat answers 503 LLM_NOT_CONFIGURED
  * @param {string} deps.userId - user every request runs as (dev only, see shortcut above)
  */
-export function createAppServer({ storage, aiClient, userId }) {
+export function createAppServer({ storage, cache = null, aiClient, userId }) {
   const toolRegistry = createToolRegistry({ storagePort: storage });
 
   async function handleChat(req, res, sessionId) {
@@ -88,7 +90,7 @@ export function createAppServer({ storage, aiClient, userId }) {
         userId,
         userMessage: message,
         courseTag,
-        ports: { storage, cache: null, aiClient },
+        ports: { storage, cache, aiClient },
         toolRegistry,
         httpResponse: res,
       });
@@ -156,8 +158,28 @@ function aiClientFromEnv(env) {
 // Start only when run directly (`node server.js`), not when imported by tests.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const port = Number(process.env.PORT || 8000);
+
+  // ── Storage: PostgreSQL khi có DATABASE_URL, ngược lại dùng memory (dev) ──
+  let storage;
+  if (process.env.DATABASE_URL) {
+    console.log('[server] Using PostgreSQL storage (DATABASE_URL is set).');
+    storage = createPostgresStorage();
+    const ok = await storage.ping();
+    if (!ok) {
+      console.error('[server] Cannot connect to PostgreSQL – check DATABASE_URL. Falling back to memory storage.');
+      storage = createMemoryStorage();
+    }
+  } else {
+    console.warn('[server] DATABASE_URL not set – using in-memory storage (data lost on restart).');
+    storage = createMemoryStorage();
+  }
+
+  // ── Cache: Upstash Redis khi có env, ngược lại null (Module 4 fallback tự động) ──
+  const cache = createRedisCache();   // trả null nếu thiếu env
+
   const server = createAppServer({
-    storage: createMemoryStorage(),
+    storage,
+    cache,
     aiClient: aiClientFromEnv(process.env),
     userId: process.env.DEV_USER_ID || 'dev_user',
   });
@@ -165,3 +187,4 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(`[server] Study assistant API on http://127.0.0.1:${port}`);
   });
 }
+
