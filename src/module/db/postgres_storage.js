@@ -21,6 +21,7 @@ const { Pool } = pg;
 // users.is_admin arrives with migration 002; to_jsonb keeps these queries valid before it is applied.
 const IS_ADMIN_SQL = `COALESCE((to_jsonb(u)->>'is_admin')::boolean, false) AS is_admin`;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const COURSE_COLS = 'course_id, user_id, name, instructions, memory_enabled, goal, duration_weeks, created_at';
 
 // Row -> api.js contract shapes
 const bookmarkOut = (r) => ({ id: r.bookmark_id, kind: r.kind, ref_id: r.ref_id, snapshot: r.snapshot, course: r.course || '', created: r.created_at });
@@ -558,7 +559,7 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
     /** → [{id, name, source_count, updated}]  updated = latest change to the notebook, its sources or chats. */
     async listCourses(userId) {
       const rows = await query(
-        `SELECT c.course_id, c.name, c.memory_enabled,
+        `SELECT c.course_id, c.name, c.memory_enabled, c.goal, c.duration_weeks, c.instructions, c.created_at,
                 (SELECT count(*)::int FROM sources s WHERE s.user_id = c.user_id AND s.course_id = c.course_id) AS source_count,
                 GREATEST(c.updated_at,
                          (SELECT max(s.created_at) FROM sources s WHERE s.user_id = c.user_id AND s.course_id = c.course_id),
@@ -567,14 +568,17 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
          FROM courses c WHERE c.user_id = $1 ORDER BY updated DESC`,
         [userId]
       );
-      return rows.map((r) => ({ id: r.course_id, name: r.name, source_count: r.source_count, updated: r.updated }));
+      return rows.map((r) => ({
+        id: r.course_id, name: r.name, source_count: r.source_count, updated: r.updated,
+        goal: r.goal, duration_weeks: r.duration_weeks, instructions: r.instructions, created_at: r.created_at,
+      }));
     },
 
     /** → course row | null. null also when the course belongs to someone else (callers answer 404). */
     async getCourse(userId, courseId) {
       if (!UUID_RE.test(String(courseId))) return null;
       const rows = await query(
-        `SELECT course_id, user_id, name, instructions, memory_enabled FROM courses WHERE user_id = $1 AND course_id = $2`,
+        `SELECT ${COURSE_COLS} FROM courses WHERE user_id = $1 AND course_id = $2`,
         [userId, courseId]
       );
       return rows[0] || null;
@@ -582,18 +586,19 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
 
     async getCourseByName(userId, name) {
       const rows = await query(
-        `SELECT course_id, user_id, name, instructions, memory_enabled FROM courses WHERE user_id = $1 AND lower(name) = lower($2)`,
+        `SELECT ${COURSE_COLS} FROM courses WHERE user_id = $1 AND lower(name) = lower($2)`,
         [userId, name]
       );
       return rows[0] || null;
     },
 
     /** → {id, name, source_count, updated}; code 'COURSE_EXISTS' on a duplicate name. */
-    async createCourse(userId, name) {
+    async createCourse(userId, name, { goal = '', duration_weeks = 4, instructions = '' } = {}) {
       try {
         const rows = await query(
-          `INSERT INTO courses (user_id, name) VALUES ($1, $2) RETURNING course_id, name, updated_at`,
-          [userId, name]
+          `INSERT INTO courses (user_id, name, goal, duration_weeks, instructions) VALUES ($1, $2, $3, $4, $5)
+           RETURNING course_id, name, updated_at`,
+          [userId, name, goal, duration_weeks, instructions]
         );
         return { id: rows[0].course_id, name: rows[0].name, source_count: 0, updated: rows[0].updated_at };
       } catch (err) {
@@ -631,15 +636,17 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
       });
     },
 
-    /** patch = {instructions?: string, memory_enabled?: boolean} → true | false */
+    /** patch = {instructions?, memory_enabled?, goal?, duration_weeks?} → true | false (no rename: name is the course_tag) */
     async updateCourse(userId, courseId, patch) {
       if (!UUID_RE.test(String(courseId))) return false;
       const rows = await query(
         `UPDATE courses SET instructions = COALESCE($3, instructions),
                             memory_enabled = COALESCE($4, memory_enabled),
+                            goal = COALESCE($5, goal),
+                            duration_weeks = COALESCE($6, duration_weeks),
                             updated_at = now()
          WHERE user_id = $1 AND course_id = $2 RETURNING course_id`,
-        [userId, courseId, patch.instructions ?? null, patch.memory_enabled ?? null]
+        [userId, courseId, patch.instructions ?? null, patch.memory_enabled ?? null, patch.goal ?? null, patch.duration_weeks ?? null]
       );
       return rows.length > 0;
     },
@@ -870,6 +877,32 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
 
     // ── Runtime config (app_settings, migration 002) + Supabase Vault ─────
     // Vault values are read server-side only and are never returned by any HTTP route.
+
+    // ── storage/feature_store.js write-through (feature_state, migration 003) ──
+
+    async loadFeatureRows() {
+      return query(`SELECT bucket, owner_key, data FROM feature_state`);
+    },
+
+    /** rows = [{bucket, key, userId, json}] upserts, or [{bucket, key, json: null}] deletes; one transaction. */
+    async saveFeatureRows(rows) {
+      if (!rows.length) return;
+      await withTransaction(async (client) => {
+        for (const r of rows) {
+          if (r.json === null) {
+            await client.query(`DELETE FROM feature_state WHERE bucket = $1 AND owner_key = $2`, [r.bucket, r.key]);
+            continue;
+          }
+          // user_id stays NULL when the owner is not a stored user (e.g. a study group), so the FK never fails
+          await client.query(
+            `INSERT INTO feature_state (bucket, owner_key, user_id, data, updated_at)
+             VALUES ($1, $2, (SELECT user_id FROM users WHERE user_id = $3::uuid), $4, now())
+             ON CONFLICT (bucket, owner_key) DO UPDATE SET user_id = EXCLUDED.user_id, data = EXCLUDED.data, updated_at = now()`,
+            [r.bucket, r.key, UUID_RE.test(String(r.userId || '')) ? r.userId : null, r.json]
+          );
+        }
+      });
+    },
 
     async getAppSettings() {
       const rows = await query(`SELECT key, value, updated_at FROM app_settings`);

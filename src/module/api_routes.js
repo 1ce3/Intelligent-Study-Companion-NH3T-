@@ -22,6 +22,7 @@ const DEFAULT_STUDY = {
   max_minutes_per_day: 120, session_minutes: 45, horizon_days: 7, reminder_days: 3, spaced_review: true, default_mode: 'answer',
 };
 
+const ERROR_CODES = { 404: 'NOT_FOUND', 409: 'CONFLICT', 413: 'PAYLOAD_TOO_LARGE', 415: 'UNSUPPORTED_FILE_TYPE' };
 const bad = (message, status = 400) => Object.assign(new Error(message), { statusCode: status, expose: true });
 const isStr = (v, max) => typeof v === 'string' && v.length <= max;
 
@@ -128,7 +129,7 @@ function validateRoadmap(body) {
  * @param {Object} deps.config - runtime_config (get / invalidate)
  * @returns {(req, res, ctx:{path, userId, send, fail}) => Promise<boolean>} true if the route matched
  */
-export function createApiRoutes({ storage, config }) {
+export function createApiRoutes({ storage, config, lessonRoadmap = null }) {
   /** Resolves a contract `course` value (notebook name; "" / null = General) to a course row. */
   async function courseFromName(userId, name) {
     if (name == null || name === '' || String(name).toLowerCase() === 'general') return null;
@@ -231,7 +232,12 @@ export function createApiRoutes({ storage, config }) {
     // ── roadmap ──
     ['GET', /^\/api\/courses\/([^/]+)\/roadmap$/, async (m, ctx) => {
       const c = await ownCourse(ctx.userId, m[1]);
-      return storage.getRoadmap(ctx.userId, c.course_id);
+      const graph = await storage.getRoadmap(ctx.userId, c.course_id);
+      // Week/day lesson roadmap (feature store) rides along; its DAG edges become lesson_edges so {nodes, edges} keep their meaning
+      const lessons = await lessonRoadmap?.(ctx.userId, c.course_id);
+      if (!lessons) return graph;
+      const { edges: lesson_edges, ...rest } = lessons;
+      return { ...rest, lesson_edges, ...graph };
     }],
     ['PUT', /^\/api\/courses\/([^/]+)\/roadmap$/, async (m, ctx) => {
       const c = await ownCourse(ctx.userId, m[1]);
@@ -343,9 +349,9 @@ export function createApiRoutes({ storage, config }) {
       let args;
       try { args = match.map((g, i) => (i ? decodeURIComponent(g) : g)); } catch { throw bad('Malformed URL'); }
       const result = await handler(args, { ...ctx, req, res });
-      if (result !== undefined) ctx.send(200, result);
+      if (result !== undefined) ctx.send(req.method === 'POST' ? 201 : 200, result);   // every POST here creates
     } catch (err) {
-      if (err.statusCode && err.statusCode < 500) ctx.fail(err.statusCode, 'BAD_REQUEST', err.message);
+      if (err.statusCode && err.statusCode < 500) ctx.fail(err.statusCode, ERROR_CODES[err.statusCode] || 'BAD_REQUEST', err.message);
       else { console.error('[api]', req.method, ctx.path, err.message); if (!res.headersSent) ctx.fail(500, 'INTERNAL_ERROR', 'Unexpected server error'); }
     }
     return true;

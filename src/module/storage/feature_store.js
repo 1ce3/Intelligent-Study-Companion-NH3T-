@@ -73,15 +73,65 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     }
   }
 
-  function flush() {
-    if (!persistFilePath) return;
-    try {
-      mkdirSync(dirname(persistFilePath), { recursive: true });
-      writeFileSync(persistFilePath, JSON.stringify(state, null, 2), 'utf8');
-    } catch {
-      // Non-fatal persistence error
+  // ── Postgres write-through (feature_state, migration 003) ──
+  // Enabled only by load(), so a cold store can never overwrite saved rows with empty ones.
+  // shortcut: the whole store lives in memory and each write re-serializes it – fine for ONE server
+  //           instance; for several instances or large data give each bucket its own table (implementation_plan.md §2).
+  // calendarConns (Google OAuth tokens) is deliberately never persisted: no plaintext tokens in the database.
+  const USER_BUCKETS = ['courses', 'roadmaps', 'sources', 'notes', 'preferences', 'layouts', 'events',
+    'userStreaks', 'graphNodes', 'graphEdges', 'reviewHistory'];
+  const OWNER_OF = { drafts: (v) => v.userId, studyGroups: (v) => v.owner_id, groupStreaks: () => null };
+  const ARRAY_BUCKETS = { chunks: 'user_id', communityShares: 'author_id' };
+  let persist = null;
+  let saved = new Map();              // `${bucket}\0${key}` -> JSON last written
+  let writeChain = Promise.resolve();
+
+  function rowsOf() {
+    const out = new Map();
+    const put = (bucket, key, userId, data) => out.set(`${bucket}\u0000${key}`, { bucket, key: String(key), userId, json: JSON.stringify(data) });
+    for (const b of USER_BUCKETS) for (const [k, v] of Object.entries(state[b])) put(b, k, k, v);
+    for (const [b, ownerOf] of Object.entries(OWNER_OF)) for (const [k, v] of Object.entries(state[b])) put(b, k, ownerOf(v), v);
+    for (const [b, field] of Object.entries(ARRAY_BUCKETS)) {
+      const groups = {};
+      for (const item of state[b]) (groups[item[field]] ||= []).push(item);
+      for (const [k, v] of Object.entries(groups)) put(b, k, k, v);
     }
+    return out;
   }
+
+  /** Writes changed (bucket, owner) documents; rejects if the database write fails so the caller answers 500. */
+  function flush() {
+    if (persistFilePath) {
+      try {
+        mkdirSync(dirname(persistFilePath), { recursive: true });
+        writeFileSync(persistFilePath, JSON.stringify(state, null, 2), 'utf8');
+      } catch {
+        // Non-fatal persistence error
+      }
+    }
+    if (!persist) return Promise.resolve();
+    const step = writeChain.catch(() => {}).then(async () => {
+      const next = rowsOf();
+      const writes = [];
+      for (const [k, r] of next) if (saved.get(k) !== r.json) writes.push(r);
+      for (const k of saved.keys()) {
+        if (!next.has(k)) { const [bucket, key] = k.split('\u0000'); writes.push({ bucket, key, json: null }); }
+      }
+      await persist.saveFeatureRows(writes);
+      saved = new Map([...next].map(([k, r]) => [k, r.json]));   // only after success: a failed write is retried next time
+    });
+    writeChain = step;
+    return step;
+  }
+
+  // ── Shared tables: notebooks, the source list, preferences and layout live in storagePort ──
+  let backing = null;
+  const courseOut = (c) => (c ? {
+    id: c.course_id ?? c.id, name: c.name, goal: c.goal ?? '', duration_weeks: c.duration_weeks ?? 4,
+    rules: c.instructions ?? '', created_at: c.created_at ?? null,
+    ...(c.source_count !== undefined && { source_count: c.source_count, updated: c.updated }),
+  } : null);
+  const clampWeeks = (w, fallback) => Math.max(1, Math.min(52, Number(w) || fallback));
 
   const arrOf = (bucket, userId) => {
     if (!bucket[userId]) bucket[userId] = [];
@@ -89,9 +139,23 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
   };
 
   return {
+    /** Read/write notebooks, sources, preferences and layout through storagePort (one source of truth). */
+    useStorage(storage) { backing = storage; },
+
+    /** Loads saved rows from storagePort and turns on write-through. Call once at startup, before serving. */
+    async load(storage) {
+      for (const r of await storage.loadFeatureRows()) {
+        if (r.bucket in ARRAY_BUCKETS) state[r.bucket].push(...r.data);
+        else if (r.bucket in state && r.bucket !== 'calendarConns') state[r.bucket][r.owner_key] = r.data;
+      }
+      state.communityShares.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+      saved = new Map([...rowsOf()].map(([k, r]) => [k, r.json]));
+      persist = storage;
+    },
+
     // ── Courses / Notebooks (Goal, Duration, Rules) ──────────────
     async listCourses(userId, { q = null } = {}) {
-      const list = arrOf(state.courses, userId);
+      const list = backing ? (await backing.listCourses(userId)).map(courseOut) : arrOf(state.courses, userId);
       const needle = q ? String(q).trim().toLowerCase() : '';
       return list
         .filter((c) => !needle || c.name.toLowerCase().includes(needle) || (c.goal || '').toLowerCase().includes(needle))
@@ -99,6 +163,10 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     },
 
     async getCourse(userId, courseIdOrName) {
+      if (backing) {
+        const k = String(courseIdOrName || '').trim();
+        return courseOut((await backing.getCourse(userId, k)) || (await backing.getCourseByName(userId, k)));
+      }
       const list = arrOf(state.courses, userId);
       const key = String(courseIdOrName || '').trim().toLowerCase();
       const found = list.find((c) => String(c.id).toLowerCase() === key || c.name.toLowerCase() === key);
@@ -106,8 +174,16 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     },
 
     async createCourse(userId, { name, goal = '', duration_weeks = 4, rules = '' }) {
-      const list = arrOf(state.courses, userId);
       const cleanName = String(name || '').trim();
+      if (backing) {
+        // "General" is the virtual default notebook in the frontend contract (api_routes.js)
+        if (cleanName.toLowerCase() === 'general') throw Object.assign(new Error('"General" is reserved'), { code: 'COURSE_EXISTS' });
+        const created = await backing.createCourse(userId, cleanName, {
+          goal: String(goal || '').trim(), duration_weeks: clampWeeks(duration_weeks, 4), instructions: String(rules || '').trim(),
+        });
+        return this.getCourse(userId, created.id);
+      }
+      const list = arrOf(state.courses, userId);
       if (list.some((c) => c.name.toLowerCase() === cleanName.toLowerCase())) {
         throw Object.assign(new Error('A notebook with this name already exists'), { code: 'COURSE_EXISTS' });
       }
@@ -120,11 +196,20 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
         created_at: new Date().toISOString(),
       };
       list.push(course);
-      flush();
+      await flush();
       return { ...course };
     },
 
     async updateCourse(userId, courseId, patch = {}) {
+      if (backing) {
+        // no rename: a notebook's name is the course_tag of its sources and chats
+        const ok = await backing.updateCourse(userId, courseId, {
+          goal: patch.goal !== undefined ? String(patch.goal).trim() : undefined,
+          duration_weeks: patch.duration_weeks !== undefined ? clampWeeks(patch.duration_weeks, 4) : undefined,
+          instructions: patch.rules !== undefined ? String(patch.rules).trim() : undefined,
+        });
+        return ok ? this.getCourse(userId, courseId) : null;
+      }
       const list = arrOf(state.courses, userId);
       const course = list.find((c) => String(c.id) === String(courseId));
       if (!course) return null;
@@ -134,17 +219,23 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
         course.duration_weeks = Math.max(1, Math.min(52, Number(patch.duration_weeks) || course.duration_weeks));
       }
       if (patch.rules !== undefined) course.rules = String(patch.rules).trim();
-      flush();
+      await flush();
       return { ...course };
     },
 
     async deleteCourse(userId, courseId) {
+      if (backing) {
+        if (!(await backing.deleteCourse(userId, courseId))) return false;
+        if (state.roadmaps[userId]) delete state.roadmaps[userId][courseId];
+        await flush();
+        return true;
+      }
       const list = arrOf(state.courses, userId);
       const idx = list.findIndex((c) => String(c.id) === String(courseId));
       if (idx === -1) return false;
       list.splice(idx, 1);
       if (state.roadmaps[userId]) delete state.roadmaps[userId][courseId];
-      flush();
+      await flush();
       return true;
     },
 
@@ -159,7 +250,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
         updated_at: new Date().toISOString(),
       };
       state.roadmaps[userId][courseId] = record;
-      flush();
+      await flush();
       return structuredClone(record);
     },
 
@@ -190,13 +281,13 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       if (summaryNoteId) lesson.summary_note_id = summaryNoteId;
       if (status === 'done') lesson.completed_at = new Date().toISOString();
       roadmap.updated_at = new Date().toISOString();
-      flush();
+      await flush();
       return { lesson: { ...lesson }, roadmap: structuredClone(roadmap) };
     },
 
     // ── Sources & RAG Chunks (with source_ids filtering) ─────────
     async listSources(userId, courseTag = null) {
-      const all = arrOf(state.sources, userId);
+      const all = backing ? await backing.listSources(userId) : arrOf(state.sources, userId);
       if (!courseTag) return all.map((s) => ({ ...s }));
       return all.filter((s) => s.course === courseTag).map((s) => ({ ...s }));
     },
@@ -223,7 +314,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
           embedding: c.embedding || null,
         });
       }
-      flush();
+      await flush();
       return { ...source };
     },
 
@@ -234,7 +325,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       for (const c of state.chunks) {
         if (c.user_id === userId && String(c.source_id) === String(sourceId)) c.course_tag = courseTag;
       }
-      flush();
+      await flush();
       return true;
     },
 
@@ -244,7 +335,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       if (idx === -1) return false;
       list.splice(idx, 1);
       state.chunks = state.chunks.filter((c) => !(c.user_id === userId && String(c.source_id) === String(sourceId)));
-      flush();
+      await flush();
       return true;
     },
 
@@ -331,7 +422,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
         created_at: new Date().toISOString(),
       };
       arrOf(state.notes, userId).unshift(record);
-      flush();
+      await flush();
       return { ...record };
     },
 
@@ -340,27 +431,35 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       const idx = list.findIndex((n) => String(n.id) === String(noteId));
       if (idx === -1) return false;
       list.splice(idx, 1);
-      flush();
+      await flush();
       return true;
     },
 
     // ── Preferences & Modular Dashboard Layout ───────────────────
     async getPreferences(userId) {
+      if (backing) {
+        const p = await backing.getPreferences(userId);
+        const d = structuredClone(DEFAULT_USER_PREFERENCES);
+        return { ...d, ...p, profile: { ...d.profile, ...p.profile }, study: { ...d.study, ...p.study } };
+      }
       return state.preferences[userId]
         ? structuredClone(state.preferences[userId])
         : structuredClone(DEFAULT_USER_PREFERENCES);
     },
     async savePreferences(userId, prefs) {
+      if (backing) { await backing.savePreferences(userId, prefs); return true; }
       state.preferences[userId] = structuredClone(prefs);
-      flush();
+      await flush();
       return true;
     },
     async getLayout(userId) {
+      if (backing) return backing.getPreferenceField(userId, 'layout');
       return state.layouts[userId] !== undefined ? structuredClone(state.layouts[userId]) : null;
     },
     async saveLayout(userId, layout) {
+      if (backing) { await backing.setPreferenceField(userId, 'layout', layout); return true; }
       state.layouts[userId] = structuredClone(layout);
-      flush();
+      await flush();
       return true;
     },
 
@@ -384,14 +483,14 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
         plan_id: ev.plan_id ?? null,
       };
       arrOf(state.events, userId).push(record);
-      flush();
+      await flush();
       return { ...record };
     },
     async updateEventStatus(userId, eventId, status) {
       const ev = arrOf(state.events, userId).find((e) => String(e.id) === String(eventId));
       if (!ev) return null;
       ev.status = status;
-      flush();
+      await flush();
       return { ...ev };
     },
     async moveEvent(userId, eventId, patch) {
@@ -403,7 +502,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       if (patch.time !== undefined) ev.time = patch.time;
       if (patch.minutes !== undefined) ev.minutes = Number(patch.minutes);
       if (patch.plan_id !== undefined) ev.plan_id = patch.plan_id;
-      flush();
+      await flush();
       return { ...ev };
     },
     async deleteEvent(userId, eventId) {
@@ -412,12 +511,12 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       if (idx === -1) return { deleted: false, reason: 'not_found' };
       if (list[idx].kind === 'deadline') return { deleted: false, reason: 'deadline' };
       list.splice(idx, 1);
-      flush();
+      await flush();
       return { deleted: true };
     },
     async savePlanDraft(userId, draft) {
       state.drafts[draft.id] = { userId, draft: structuredClone(draft) };
-      flush();
+      await flush();
       return draft;
     },
     async getPlanDraft(userId, draftId) {
@@ -429,7 +528,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       const entry = state.drafts[draftId];
       if (!entry || entry.userId !== userId) return false;
       delete state.drafts[draftId];
-      flush();
+      await flush();
       return true;
     },
 
@@ -445,7 +544,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
         longest_streak: Number(streak.longest_streak || 0),
         last_completed_date: streak.last_completed_date || null,
       };
-      flush();
+      await flush();
       return { ...state.userStreaks[userId] };
     },
     async createStudyGroup(userId, { name, isPublic = true }) {
@@ -466,7 +565,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
         longest_group_streak: 0,
         last_all_completed_date: null,
       };
-      flush();
+      await flush();
       return {
         group_id: group.group_id,
         name: group.name,
@@ -484,7 +583,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
         );
       if (!target) return null;
       if (!target.member_ids.includes(userId)) target.member_ids.push(userId);
-      flush();
+      await flush();
       return {
         group_id: target.group_id,
         name: target.name,
@@ -526,7 +625,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
         longest_group_streak: Number(streak.longest_group_streak || 0),
         last_all_completed_date: streak.last_all_completed_date || null,
       };
-      flush();
+      await flush();
       return { ...state.groupStreaks[groupId] };
     },
     async getGroupStreakLeaderboard(limit = 20) {
@@ -581,14 +680,14 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
         created_at: new Date().toISOString(),
       };
       state.communityShares.unshift(record);
-      flush();
+      await flush();
       return { ...record };
     },
     async deleteCommunityShare(userId, shareId) {
       const idx = state.communityShares.findIndex((s) => s.id === shareId && s.author_id === userId);
       if (idx === -1) return false;
       state.communityShares.splice(idx, 1);
-      flush();
+      await flush();
       return true;
     },
     async getCalendarConnection(userId) {
@@ -596,7 +695,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     },
     async saveCalendarConnection(userId, conn) {
       state.calendarConns[userId] = { ...conn, user_id: userId, updated_at: new Date().toISOString() };
-      flush();
+      await flush();
       return { ...state.calendarConns[userId] };
     },
 
@@ -606,7 +705,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       if (!state.graphEdges[userId]) state.graphEdges[userId] = {};
       for (const n of nodesArr) state.graphNodes[userId][n.id] = { ...n };
       for (const e of edgesArr) state.graphEdges[userId][e.id] = { ...e };
-      flush();
+      await flush();
     },
     async getKnowledgeSubgraph(userId, courseTag = null) {
       const nMap = state.graphNodes[userId] || {};
@@ -623,13 +722,13 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       if (!node) return null;
       const prev = Number(node.mastery_score ?? 0.5);
       node.mastery_score = Number(Math.max(0, Math.min(1, prev + deltaScore)).toFixed(2));
-      flush();
+      await flush();
       return { ...node };
     },
     async recordReviewAttempt(userId, attempt) {
       const record = { id: randomUUID(), ...attempt, created_at: new Date().toISOString() };
       arrOf(state.reviewHistory, userId).unshift(record);
-      flush();
+      await flush();
       return record;
     },
     async listReviewHistory(userId, courseTag = null) {

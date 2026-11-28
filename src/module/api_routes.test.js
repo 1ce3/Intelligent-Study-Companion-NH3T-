@@ -106,16 +106,18 @@ test('Notebooks: create / 409 duplicate / list with source_count / instructions 
     const alice = await signUp(appUrl, 'alice@example.test');
     const bob = await signUp(appUrl, 'bob@example.test');
     const c = await call(appUrl, 'POST', '/api/courses', { cookie: alice.cookie, body: { name: 'Physics' } });
-    assert.equal(c.status, 200);
+    assert.equal(c.status, 201);
     assert.equal(c.json.name, 'Physics');
     assert.equal((await call(appUrl, 'POST', '/api/courses', { cookie: alice.cookie, body: { name: 'physics' } })).status, 409);
     assert.equal((await call(appUrl, 'POST', '/api/courses', { cookie: alice.cookie, body: { name: 'General' } })).status, 409);
     assert.equal((await call(appUrl, 'POST', '/api/courses', { cookie: alice.cookie, body: { name: 'x'.repeat(61) } })).status, 400);
     // Bob may use the same name: names are unique per user
-    assert.equal((await call(appUrl, 'POST', '/api/courses', { cookie: bob.cookie, body: { name: 'Physics' } })).status, 200);
+    assert.equal((await call(appUrl, 'POST', '/api/courses', { cookie: bob.cookie, body: { name: 'Physics' } })).status, 201);
 
     const list = await call(appUrl, 'GET', '/api/courses', { cookie: alice.cookie });
-    assert.deepEqual(Object.keys(list.json[0]).sort(), ['id', 'name', 'source_count', 'updated']);
+    // frontend contract fields (the feature-store router adds goal, rules, roadmap_progress, …)
+    for (const k of ['id', 'name', 'source_count', 'updated']) assert.ok(k in list.json[0], k);
+    assert.ok(!('user_id' in list.json[0]), 'no internal ids leak');
 
     const id = c.json.id;
     assert.equal((await call(appUrl, 'PUT', `/api/courses/${id}/instructions`, { cookie: alice.cookie, body: { text: 'Use SI units.' } })).status, 200);
@@ -135,7 +137,7 @@ test('Bookmarks: kinds, course filter, General, size cap, ownership', async () =
     await call(appUrl, 'POST', '/api/courses', { cookie: alice.cookie, body: { name: 'Math' } });
     const add = (body, who = alice) => call(appUrl, 'POST', '/api/bookmarks', { cookie: who.cookie, body });
     const quiz = await add({ kind: 'quiz', ref_id: 'q1', snapshot: { topic: 'Limits', score: 4 }, course: 'Math' });
-    assert.equal(quiz.status, 200);
+    assert.equal(quiz.status, 201);
     assert.deepEqual(Object.keys(quiz.json).sort(), ['course', 'created', 'id', 'kind', 'ref_id', 'snapshot']);
     assert.equal(quiz.json.course, 'Math');
     assert.equal((await add({ kind: 'answer', snapshot: { text: 'A general answer' }, course: '' })).json.course, '');
@@ -202,11 +204,11 @@ test('Sources: upload txt + pdf, list, content (pages + original file), move, 41
     const upload = (fields, file, who = alice) => { const m = multipart(fields, file); return call(appUrl, 'POST', '/api/sources', { cookie: who.cookie, ...m }); };
 
     const txt = await upload({ course: 'Bio' }, { name: 'cells.txt', type: 'text/plain', data: 'Mitochondria make ATP.' });
-    assert.equal(txt.status, 200, txt.text);
+    assert.equal(txt.status, 201, txt.text);
     assert.deepEqual(txt.json, { id: txt.json.id, name: 'cells.txt', type: 'txt', pages: 1, course: 'Bio' });
 
     const pdf = await upload({ course: '' }, { name: 'intro.pdf', type: 'application/pdf', data: tinyPdf() });
-    assert.equal(pdf.status, 200, pdf.text);
+    assert.equal(pdf.status, 201, pdf.text);
     assert.equal(pdf.json.pages, 1);
     const content = await call(appUrl, 'GET', `/api/sources/${pdf.json.id}/content`, { cookie: alice.cookie });
     assert.equal(content.json.pages[0].page, 1);
@@ -338,4 +340,36 @@ test('app_settings.admin_emails makes a listed email admin at signup; others are
     assert.equal((await call(appUrl, 'GET', '/api/admin/settings', { cookie: boss.cookie })).status, 200);
     assert.equal((await call(appUrl, 'GET', '/api/admin/settings', { cookie: pleb.cookie })).status, 403);
   } finally { close(); }
+});
+
+test('server serves Frontend/ on the same origin; no path traversal outside it; /api stays JSON', async () => {
+  const { createAppServer } = await import('./server.js');
+  const { createMemoryStorage } = await import('./dev_adapters/memory_storage.js');
+  const { listen } = await import('./test_helpers.js');
+  const http = await import('node:http');
+  const { fileURLToPath } = await import('node:url');
+  const app = createAppServer({
+    storage: createMemoryStorage(), userId: '00000000-0000-4000-8000-000000000001',
+    staticDir: fileURLToPath(new URL('../../Frontend', import.meta.url)),
+  });
+  const appUrl = await listen(app);
+  // raw request so the path is sent exactly as written (fetch would normalise "..")
+  const raw = (p) => new Promise((ok, no) => {
+    http.get(appUrl + '/', { path: p }, (r) => { let b = ''; r.on('data', (c) => (b += c)); r.on('end', () => ok({ status: r.statusCode, type: r.headers['content-type'], body: b })); }).on('error', no);
+  });
+  try {
+    const page = await raw('/AI_study_assistant/');
+    assert.equal(page.status, 200);
+    assert.match(page.type, /text\/html/);
+    assert.equal((await raw('/')).status, 302);
+    assert.match((await raw('/shared/api.js')).type, /javascript/);
+    for (const p of ['/../src/module/.env', '/%2e%2e/src/module/.env', '/..%2fsrc%2fmodule%2f.env', '/shared/..%2f..%2fsrc/module/server.js']) {
+      const r = await raw(p);
+      assert.equal(r.status, 404, p);
+      assert.ok(!r.body.includes('DATABASE_URL') && !r.body.includes('createAppServer'), p);
+    }
+    const api = await raw('/api/nope');
+    assert.equal(api.status, 404);
+    assert.match(api.type, /application\/json/);
+  } finally { app.close(); }
 });

@@ -23,6 +23,7 @@ export function createMemoryStorage({ tokenLimit = 200000 } = {}) {
   const sources = new Map();      // source_id -> {..., file_bytes, pages[]}
   const settings = new Map();     // app_settings key -> value
   const secrets = new Map();      // Vault name -> value
+  const featureRows = new Map();  // `${bucket}\0${owner_key}` -> {bucket, owner_key, data}
   const turnMeta = new Map();     // sessionId -> meta of last assistant message
   const emptyPrefs = (name) => ({ profile: { display_name: name }, study: {}, confidence: {}, instructions: '', layout: null, avatar: null });
   const ownCourse = (userId, id) => { const c = courses.get(id); return c && c.user_id === userId ? c : null; };
@@ -116,6 +117,7 @@ export function createMemoryStorage({ tokenLimit = 200000 } = {}) {
     async listCourses(userId) {
       return [...courses.values()].filter((c) => c.user_id === userId).map((c) => ({
         id: c.course_id, name: c.name, updated: c.updated_at,
+        goal: c.goal, duration_weeks: c.duration_weeks, instructions: c.instructions, created_at: c.created_at,
         source_count: [...sources.values()].filter((s) => s.course_id === c.course_id).length,
       })).sort((a, b) => String(b.updated).localeCompare(String(a.updated)));
     },
@@ -124,9 +126,9 @@ export function createMemoryStorage({ tokenLimit = 200000 } = {}) {
       const c = [...courses.values()].find((x) => x.user_id === userId && x.name.toLowerCase() === String(name).toLowerCase());
       return c ? { ...c } : null;
     },
-    async createCourse(userId, name) {
+    async createCourse(userId, name, { goal = '', duration_weeks = 4, instructions = '' } = {}) {
       if (await this.getCourseByName(userId, name)) throw Object.assign(new Error('A notebook with this name already exists'), { code: 'COURSE_EXISTS' });
-      const c = { course_id: crypto.randomUUID(), user_id: userId, name, instructions: '', memory_enabled: true, updated_at: now() };
+      const c = { course_id: crypto.randomUUID(), user_id: userId, name, instructions, goal, duration_weeks, memory_enabled: true, created_at: now(), updated_at: now() };
       courses.set(c.course_id, c);
       return { id: c.course_id, name, source_count: 0, updated: c.updated_at };
     },
@@ -145,6 +147,8 @@ export function createMemoryStorage({ tokenLimit = 200000 } = {}) {
       if (!c) return false;
       if (patch.instructions !== undefined) c.instructions = patch.instructions;
       if (patch.memory_enabled !== undefined) c.memory_enabled = patch.memory_enabled;
+      if (patch.goal !== undefined) c.goal = patch.goal;
+      if (patch.duration_weeks !== undefined) c.duration_weeks = patch.duration_weeks;
       c.updated_at = now();
       return true;
     },
@@ -251,6 +255,15 @@ export function createMemoryStorage({ tokenLimit = 200000 } = {}) {
     },
 
     // --- Runtime config + Vault stand-in ---
+    // feature_state stand-in (same contract as postgres_storage.js)
+    async loadFeatureRows() { return [...featureRows.values()].map(clone); },
+    async saveFeatureRows(rows) {
+      for (const r of rows) {
+        const k = `${r.bucket}\u0000${r.key}`;
+        if (r.json === null) featureRows.delete(k);
+        else featureRows.set(k, { bucket: r.bucket, owner_key: r.key, data: JSON.parse(r.json) });
+      }
+    },
     async getAppSettings() { return Object.fromEntries([...settings].map(([k, v]) => [k, clone(v)])); },
     async setAppSetting(key, value) { settings.set(key, clone(value)); },
     async getSecrets(names) { return Object.fromEntries(names.filter((n) => secrets.has(n)).map((n) => [n, secrets.get(n)])); },

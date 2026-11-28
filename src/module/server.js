@@ -19,7 +19,9 @@
  */
 
 import http from 'node:http';
-import { pathToFileURL } from 'node:url';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { readFile } from 'node:fs/promises';
+import { resolve as resolvePath, extname, sep as pathSep } from 'node:path';
 import { runAgentChatTurn } from './agent_orchestrator/agent_runner_loop.js';
 import { QuotaExceededError } from './agent_orchestrator/context_hydrator.js';
 import { formatSSEPacket } from './agent_orchestrator/sse_stream_emitter.js';
@@ -55,8 +57,34 @@ const SESSION_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const CHAT_ROUTE_RE = /^\/api\/v1\/sessions\/([^/]+)\/chat$/;
 const MODEL_CHOICE_RE = /^[a-z_]{1,20}$/;
 const MAX_CONTEXT_NOTES = 40;
+const TEAM_FIRST_ROUTES = [
+  [/^\/api\/courses$/, ['GET', 'POST']],
+  [/^\/api\/courses\/[^/]+$/, ['PATCH', 'DELETE']],
+];
 // Frontend is served from a local static server (e.g. python -m http.server 8765).
 const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
+  '.ico': 'image/x-icon', '.woff2': 'font/woff2',
+};
+
+/** Serves one file under `root`; false when missing or outside root (path traversal) → caller answers 404. */
+async function serveStatic(res, root, urlPath) {
+  let rel;
+  try { rel = decodeURIComponent(urlPath); } catch { return false; }
+  if (rel.includes('\0')) return false;
+  if (rel.endsWith('/')) rel += 'index.html';
+  const file = resolvePath(root, `.${rel}`);
+  if (!file.startsWith(root + pathSep)) return false;
+  try {
+    const body = await readFile(file);
+    res.writeHead(200, { 'Content-Type': MIME[extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+    res.end(body);
+    return true;
+  } catch { return false; }   // missing file or a directory
+}
 
 function sendJson(res, status, payload) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -136,7 +164,9 @@ export function createAppServer({
   sessionSecret,
   signupEmailCheck = checkSignupEmail,
   chatRateLimitMax = 30,
+  staticDir = null,   // absolute path of Frontend/ to serve it from this server (one origin); null = API only
 }) {
+  featureStore.useStorage?.(storage);   // one notebooks / sources / preferences table for both routers
   // Use storagePort for Knowledge Graph if it implements upsertGraphNodesAndEdges, else featureStore
   const graphPort = storage && typeof storage.upsertGraphNodesAndEdges === 'function' ? storage : featureStore;
   const knowledgeGraphEngine = createKnowledgeGraphEngine({ storagePort: graphPort });
@@ -150,7 +180,7 @@ export function createAppServer({
   });
   toolRegistry.registerTool(LEARNING_NOTE_TOOL_SCHEMA, createLearningNoteHandler(storage));
   const runtime = config || createRuntimeConfig({ storage, env: {}, warn: () => {} });
-  const apiRoutes = createApiRoutes({ storage, config: runtime });
+  const apiRoutes = createApiRoutes({ storage, config: runtime, lessonRoadmap: (uid, cid) => featureStore.getNotebookRoadmap(uid, cid) });
   const secret = sessionSecret || randomBytes(32).toString('hex');
   const loginLimiter = createLoginLimiter();
   const chatRateLimiter = createPerUserRateLimiter({ cachePort: cache, maxRequests: chatRateLimitMax, windowSeconds: 60 });
@@ -330,16 +360,18 @@ export function createAppServer({
     } catch (err) {
       console.error('[chat]', err);
       const quota = err instanceof QuotaExceededError;
+      // Provider errors are already reduced to the provider's own message; anything else stays in the server log only.
+      const publicMessage = err.providerStatus ? err.message : 'Unexpected server error';
       if (!res.headersSent) {
         return quota
           ? sendJson(res, 429, { error: 'You have used up your AI token quota.', error_code: err.errorCode, message: err.message, details: err.details })
-          : fail(res, 500, 'INTERNAL_ERROR', err.message);
+          : fail(res, 500, 'INTERNAL_ERROR', publicMessage);
       }
       // Error after streaming started (headers already sent): report it in-stream.
       if (!res.writableEnded) {
         res.write(formatSSEPacket('status', {
           state: 'error',
-          message: quota ? 'You have used up your AI token quota.' : err.message || 'Unexpected server error',
+          message: quota ? 'You have used up your AI token quota.' : publicMessage,
         }));
         res.end();
       }
@@ -362,6 +394,11 @@ export function createAppServer({
 
     const urlObj = new URL(req.url, 'http://localhost');
     const path = urlObj.pathname;
+    // Frontend files on the same origin as the API, so one public link serves both (never under /api/)
+    if (staticDir && req.method === 'GET' && !path.startsWith('/api/')) {
+      if (path === '/') { res.writeHead(302, { Location: '/AI_study_assistant/' }); return res.end(); }
+      return serveStatic(res, staticDir, path).then((ok) => ok || fail(res, 404, 'NOT_FOUND', 'Not found'));
+    }
     if (req.method === 'GET' && path === '/api/v1/health') {
       return runtime.get()
         .then((cfg) => sendJson(res, 200, { ok: true, llm_configured: Boolean(cfg.routes?.default || aiClient), config_source: cfg.source }))
@@ -392,10 +429,13 @@ export function createAppServer({
       send: (status, payload) => sendJson(res, status, payload),
       fail: (status, code, msg) => fail(res, status, code, msg),
     };
-    // Postgres-backed routes (+ /api/admin) first; the feature-store router (routes/api_routes.js) handles the rest.
-    // shortcut: both routers serve /api/courses, /api/sources, /api/notes, /api/me/{preferences,layout} – the first wins; pick one store per domain.
-    return apiRoutes(req, res, ctx)
-      .then((matched) => matched || handleApiRoute(req, res, urlObj))
+    // Both routers share the same storage. The feature-store router owns notebook create/list/edit/delete
+    // (it also builds the week/day roadmap); api_routes.js owns everything else it serves (+ /api/admin).
+    const teamFirst = TEAM_FIRST_ROUTES.some(([re, methods]) => re.test(path) && methods.includes(req.method));
+    const first = teamFirst ? () => handleApiRoute(req, res, urlObj) : () => apiRoutes(req, res, ctx);
+    const second = teamFirst ? () => apiRoutes(req, res, ctx) : () => handleApiRoute(req, res, urlObj);
+    return first()
+      .then((matched) => matched || second())
       .then((handled) => {
         if (!handled && !res.headersSent) fail(res, 404, 'NOT_FOUND', `Unknown endpoint ${req.method} ${path}`);
       })
@@ -450,6 +490,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const featureStore = createFeatureStore({
     persistFilePath: process.env.FEATURE_STORE_PATH || null,
   });
+  featureStore.useStorage(storage);
+  try {
+    await featureStore.load(storage);   // planner / streak / group data from feature_state (migration 003)
+  } catch (err) {
+    // Refuse to start rather than serve an empty store that would later overwrite saved data
+    console.error('[server] Cannot load feature_state – apply db migrations (npm run db:migrate).', err.code || err.message);
+    process.exit(1);
+  }
 
   const server = createAppServer({
     storage,
@@ -458,9 +506,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     config,
     userId,
     sessionSecret: process.env.SESSION_SECRET,
+    staticDir: fileURLToPath(new URL('../../Frontend', import.meta.url)),   // open http://127.0.0.1:8000/
   });
-  if (!process.env.SESSION_SECRET) {
-    console.warn('[server] SESSION_SECRET not set – using a random key: everyone is signed out on every restart.');
+  if ((process.env.SESSION_SECRET || '').length < 32) {
+    if (process.env.NODE_ENV === 'production') {
+      console.error('[server] SESSION_SECRET must be set to at least 32 random characters in production.');
+      process.exit(1);
+    }
+    console.warn('[server] SESSION_SECRET missing or short – using a random key: everyone is signed out on every restart.');
   }
   server.listen(port, '127.0.0.1', () => {
     console.log(`[server] Study assistant API on http://127.0.0.1:${port}`);

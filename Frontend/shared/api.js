@@ -19,7 +19,9 @@
 
 const CONFIG = {
   USE_MOCK: true,
-  BASE_URL: "http://localhost:8000",
+  // The Node server serves this page and the API from one origin. Only the separate dev file server
+  // (python -m http.server 8765) needs the API's full address.
+  BASE_URL: location.port === "8765" ? "http://localhost:8000" : "",
   TIMEOUT_MS: 30000,          // [BACKEND] request quá thời gian này sẽ bị hủy và báo lỗi cho người dùng (R7)
   // [BACKEND] Chat đi server agent thật (src/module/server.js, SSE) dù USE_MOCK = true – mọi endpoint khác vẫn mock.
   //   Server không chạy được (lỗi mạng) -> tự quay về mock chat để app không vỡ. Đặt false để dùng mock hoàn toàn.
