@@ -1,440 +1,380 @@
 /* =====================================================================
- * js/notebook.js – NOTEBOOK của một môn (#/nb/<id>[/<sub>])
- *   #/nb/<id>          : TỔNG QUAN – ô bắt đầu chat, Progress, Studio, chat cũ | Instructions, Sources, Memory
- *   #/nb/<id>/chat     : MÀN CHAT – cột Sources + chat cũ (ẩn được, có khung xem trích dẫn) | hội thoại
- *   #/nb/<id>/<module> : tổng quan + mở sẵn một công cụ Studio (recall | flashcards | notes | resources | plan; "quiz" = recall)
- * Notebook "General" (course = null) = chatbot thường: luôn ở màn chat, không Sources / Progress / Memory / Active recall.
- * Notebook CỘNG ĐỒNG (#/nb/c<id>, js/community.js): chỉ đọc – có Sources, chat, Studio; không Instructions / Memory / Progress.
- * Dưới mỗi câu trả lời: lưu ghi chú • 👍/👎 (POST /api/feedback – dữ liệu cho R8).
- * [BACKEND] Gửi tin nhắn: POST /api/attachments (từng tệp) -> POST /api/chat {message, chat_id, course, source_ids, model, mode, attachment_ids}.
- *           Tổng quan: GET/PUT /api/courses/:id/instructions, GET/PUT /api/courses/:id/memory, DELETE /api/memory/:id,
- *           GET /api/courses/:id/progress. Studio: /api/recall*, /api/flashcards, /api/notes, /api/recommendations (xem shared/api.js).
+ * js/notebook.js – một NOTEBOOK (#/nb/<id>[/chat|notes|review])
+ *   Giữa: Chat | Notes | Review.   Phải: Resources (tệp, tick = dùng để trả lời) + Roadmap (dòng thời gian).
+ *   Bấm tệp hoặc trích dẫn -> cột phải thành khung xem tệp (PDF / chữ từng trang). Phím "]" thu cột phải thành dải icon.
+ *   Vòng học: Tài liệu (Resources) -> Notes (lưu từ chat) -> Roadmap (tick bài đã xong) -> lại tài liệu.
+ *   General (course = null) = chat thường: không có Resources / Roadmap / Notes / Review.
+ * [BACKEND] Chat: POST /api/v1/sessions/:id/chat (SSE, xem shared/api.js › liveChat) – widget: session_checklist,
+ *   session_goal_reached (-> POST /api/sessions/:id/confirm-goal), concept_highlights (-> /api/concepts/discover|save),
+ *   in_lesson_quick_check (-> POST /api/recall/quick-check), hallucination_check, practice_quiz, flashcard_deck, study_roadmap, dot_map_canvas.
+ *   Notes: GET/POST /api/notes, DELETE /api/notes/:id, GET /api/courses/:name/graph.
+ *   Review: GET /api/flashcards?due=true, POST /api/flashcards/review, POST /api/review/generate|grade.
+ *   Roadmap: GET /api/courses/:id/roadmap, PATCH /api/roadmap/nodes/:id | /api/courses/:id/roadmap/lessons/:lid.
  * ===================================================================== */
-
-const messagesEl = $("#messages");
 const viewNb = $("#view-notebook");
-let msgStore = [];               // các tin nhắn đang hiển thị (để nút "Save to notes" và chip trích dẫn lấy dữ liệu theo vị trí)
+const messagesEl = $("#messages");
+let msgStore = [];          // tin nhắn đang hiện (nút trong câu trả lời lấy dữ liệu theo vị trí)
+let lessonId = null;        // bài học trên roadmap mà chat này đang học (gửi lên server làm lesson_id)
+let roadmapData = null;     // {kind: "lessons"|"nodes", items:[{id, title, status, sub}]}
+const NB_TABS = ["overview", "chat", "notes", "review"];
 
 const chatComposer = createComposer($("#chatComposer"), {
-  placeholder: "Ask about this course, plan your week, or check deadlines…",
-  onSubmit: ({ text, attachments }) => sendMessage(text, attachments),
+  placeholder: "Ask about this notebook…",
+  onSubmit: ({ text }) => sendMessage(text),
 });
-// ô ở trang tổng quan: gửi = mở chat mới rồi gửi luôn (như Claude Project)
+// ô ở Overview: gửi = mở chat mới rồi gửi luôn (như Claude Project)
 const startComposer = createComposer($("#nbStartComposer"), {
-  placeholder: "Start a new chat…",
-  rows: 2,
-  onSubmit: async ({ text, attachments }) => {
-    startNewChat();
-    await navigate(`#/nb/${state.nb.id}/chat`);
-    sendMessage(text, attachments);
-  },
+  placeholder: "Ask a question, or say what you want to learn today…",
+  onSubmit: async ({ text }) => { startNewChat(); await navigate(`#/nb/${state.nb.id}/chat`); sendMessage(text); },
 });
 
-/* ---------- tải chế độ ---------- */
-const MODULE_ALIAS = { quiz: "recall" };   // link cũ #/nb/<id>/quiz vẫn chạy
-const isCourseNb = () => !!state.nb?.course && !state.nb.community;   // notebook môn của chính người dùng
-async function loadNotebook(id, sub) {
+/* ---------- mở notebook ---------- */
+async function loadNotebook(id, tab) {
   const nb = notebookById(id);
-  if (!nb) { toast("Notebook not found"); return navigate("#/home"); }
-  if (state.nb !== nb) {         // đổi notebook -> chat mới, tick sẵn mọi tệp của môn này
-    state.nb = nb; startNewChat(); closeCite();
-    await loadSources();
-    if (nb.community) await loadCommunityCopy(nb);   // tệp + ghi chú bản sao của notebook cộng đồng (js/community.js)
-    selectAllVisible();
-  }
+  if (!nb) { toast("Notebook not found"); return navigate("#/notebooks"); }
   const general = !nb.course;
-  sub = MODULE_ALIAS[sub] || sub;
-  const screen = general || sub === "chat" ? "chat" : "overview";
-  viewNb.dataset.screen = screen;
-  $(".nb-sources").hidden = general;
-  $('[data-pane-btn="sources"]').textContent = general ? "Chats" : "Sources & chats";
-  $$("[data-course-only]", viewNb).forEach(el => (el.hidden = !isCourseNb()));
-  $("#chatComposer textarea").placeholder = general ? "Ask anything…" : "Ask about this course, plan your week, or check deadlines…";
+  tab = general ? "chat" : NB_TABS.includes(tab) ? tab : "overview";
+  if (state.nb !== nb) {
+    state.nb = nb; startNewChat(); closePreview(); roadmapData = null;
+    if (!isGuest()) touchRecent(nb.id);
+  }
   setTitle(nb.name);
-  renderNotebookActions();
-  await Promise.all([loadSources(), renderChatList()]);
-  if (screen === "overview") renderOverview();
-  if (screen === "chat") { renderMessages(); chatComposer.focus?.(); }
-  if (STUDIO_MODULES.some(m => m.id === sub)) openModule(sub);
+  viewNb.dataset.tab = tab;
+  markPills("[data-nb-tab]", "nbTab", tab);
+  $$("[data-nb-tab]").forEach(a => { a.href = `#/nb/${nb.id}` + (a.dataset.nbTab === "overview" ? "" : "/" + a.dataset.nbTab); a.hidden = general && a.dataset.nbTab !== "chat"; });
+  $("#nbSide").hidden = general;
+  viewNb.classList.toggle("general", general);
+  $("#chatComposer textarea").placeholder = general ? "Ask anything…" : `Ask about ${nb.name}…`;
+  $("#pageActions").innerHTML = general ? "" : `<button type="button" class="btn ghost small" data-edit-goal>${ico("roadmap")}${nb.goal ? "Edit goal" : "Set a goal"}</button>
+    <button type="button" class="btn ghost small" data-del-nb>${ico("trash")}Delete notebook</button>`;
+  applySide();
+  // tải lại tệp mỗi lần mở notebook: tệp vừa thêm ở nơi khác (hoặc lần tải trước bị lỗi) hiện ra ngay
+  if (!general) { await loadSources(true); selectAllVisible(); renderSourcePickers(); loadRoadmap(); }
+  // bài học được chọn từ Home ("Resume lesson"): mở chat mới gắn bài đó
+  if (state.pendingLesson?.nb === nb.id && tab === "chat") { const l = state.pendingLesson; state.pendingLesson = null; startLesson(l.id, l.title); }
+  if (tab === "overview") renderOverview();
+  if (tab === "chat") { renderMessages(); chatComposer.focus(); }
+  if (tab === "notes") renderNotes();
+  if (tab === "review") await renderReviewHome();   // chờ xong để Studio mở thẳng thẻ / quiz mà không bị vẽ đè
 }
 loaders.notebook = loadNotebook;
 
-// Chat thuộc notebook nào: folder = tên môn (notebook cộng đồng: "community:<id>"); folder không khớp môn nào (hoặc rỗng) -> General
-const chatInNotebook = (c) => state.nb.course ? c.folder === state.nb.course
-  : !state.courses.some(x => x.name === c.folder) && !isCommunityCourse(c.folder);
-async function renderChatList() {
-  if (isGuest()) {   // khách không có lịch sử chat trên server
-    $("#chatList").innerHTML = $("#nbChats").innerHTML = `<li class="muted"><a href="#/welcome">Sign up</a> to keep your chats.</li>`; return;
-  }
-  const list = (await API.listChats()).filter(chatInNotebook);
-  const html = list.map(c => `<li data-chat="${c.id}" class="${state.chatId == c.id ? "on" : ""}" tabindex="0">${ico("chat")}${esc(c.title)}</li>`).join("")
-    || `<li class="muted">No chats yet</li>`;
-  $("#chatList").innerHTML = html; $("#nbChats").innerHTML = html;
-}
-// bấm (hoặc Enter) một chat cũ: mở chat đó ở màn chat
-const pickChat = async (e) => {
-  const li = e.target.closest("[data-chat]"); if (!li || (e.type === "keydown" && e.key !== "Enter")) return;
-  if (viewNb.dataset.screen !== "chat") await navigate(`#/nb/${state.nb.id}/chat`);
-  await openChat(li.dataset.chat); setPane("chat");
-};
-["#chatList", "#nbChats"].forEach(s => { $(s).addEventListener("click", pickChat); $(s).addEventListener("keydown", pickChat); });
-$("#newChatBtn").onclick = () => { startNewChat(); renderChatList(); setPane("chat"); chatComposer.focus(); };
-
-/* ---------- TỔNG QUAN: tiến độ, chỉ dẫn, trí nhớ, lưới Studio ---------- */
-const STATUS_LABEL = { learned: "Learned", learning: "Learning", not_started: "Not started" };
-async function renderOverview() {
-  renderStudioGrid($("#studioGrid"));
-  if (!isCourseNb()) return;
-  const id = state.nb.id;
-  const [p, ins, mem] = await Promise.all([API.progress(id), API.getInstructions(id), API.memory(id)]);
-  const done = p.concepts.filter(c => c.status === "learned").length;
-  $("#nbProgress").innerHTML = `
-    <p class="progress-line"><b class="num">${done} / ${p.concepts.length}</b> concepts learned
-      ${p.next ? `· next up: <b>${esc(p.next.concept)}</b> <span class="muted">(${esc(p.next.why.toLowerCase())})</span>` : ""}</p>
-    <ul class="concepts">${p.concepts.map(c => `<li class="concept c-${c.status}"><i aria-hidden="true"></i>${esc(c.name)}<span class="sr"> – ${STATUS_LABEL[c.status]}</span></li>`).join("")}</ul>
-    <p class="legend-line muted small"><span><i class="concept-dot c-learned"></i>Learned</span><span><i class="concept-dot c-learning"></i>Learning</span><span><i class="concept-dot c-not_started"></i>Not started</span></p>
-    <p class="muted small">Practise with Active recall to move concepts along.</p>
-    ${p.milestones.length ? `<h4 class="sub-title">Milestones</h4><ul class="milestones">${p.milestones.map(m =>
-      `<li class="${m.done ? "done" : ""}">${ico(m.done ? "check" : "clock")}<span>${esc(m.title)}</span><small class="muted num">${fmtDate(m.date, { month: "short", day: "numeric" })}</small></li>`).join("")}</ul>` : ""}
-    ${p.next ? `<button type="button" class="pill-btn" data-module="recall">${ico("recall")}Practise ${esc(p.next.concept)}</button>` : ""}`;
-  const ta = $("#nbInstructions"); if (document.activeElement !== ta) ta.value = ins.text;
+/* =====================================================================
+ * OVERVIEW (kiểu Claude Project): bắt đầu chat • Studio • chat cũ | Roadmap • Sources • Memory • Instructions
+ * ===================================================================== */
+const STUDIO_TOOLS = [
+  { id: "cards", name: "Flashcards",         icon: "cards",    desc: "Review the cards that are due" },
+  { id: "quiz",  name: "Practice quiz",      icon: "recall",   desc: "Quick mixed questions, graded for you" },
+  { id: "notes", name: "Notes",              icon: "bookmark", desc: "Everything you saved from chats" },
+  { id: "map",   name: "Knowledge map",      icon: "graph",    desc: "How the ideas here connect" },
+  { id: "reads", name: "Recommended reads",  icon: "article",  desc: "Videos and articles picked for you" },
+  { id: "plan",  name: "Plan this notebook", icon: "calendar", desc: "Draft study sessions for the next 7 days" },
+];
+const renderOverview = safe(async () => {
+  const nb = state.nb;
+  $("#studioGrid").innerHTML = STUDIO_TOOLS.map(t => `<button type="button" class="studio-tool" data-tool="${t.id}">${ico(t.icon)}<b>${t.name}</b><small>${t.desc}</small></button>`).join("");
+  const [chats, mem, ins, prog] = await Promise.all([API.listChats().catch(() => []), API.memory(nb.id).catch(() => null),
+    API.getInstructions(nb.id).catch(() => ({ text: "" })), API.progress(nb.id).catch(() => null)]);
+  if (state.nb !== nb) return;
+  renderProgressLine(prog);
+  const list = chats.filter(chatInNotebook);
+  $("#nbChats").innerHTML = list.slice(0, 8).map(c => `<li><button type="button" data-open-chat="${esc(c.id)}">${ico("chat")}<span class="grow ellipsis">${esc(c.title)}</span><small class="muted">${esc((c.updated || "").slice(0, 10))}</small></button></li>`).join("")
+    || `<li class="muted">No chats yet. Start one above.</li>`;
   renderMemory(mem);
+  const ta = $("#nbInstructions"); if (document.activeElement !== ta) ta.value = ins.text || "";
+});
+/* Học thích ứng (GET /api/courses/:id/progress): cách trợ lý đang dạy + chủ đề yếu / mạnh + thẻ đến hạn */
+const STRATEGY = { scaffold: "Going step by step – the basics need more practice", balanced: "Balanced pace", accelerate: "Moving faster – you're doing well" };
+function renderProgressLine(p) {
+  const el = $("#ovProgress"); if (!p) { el.innerHTML = ""; return; }
+  const name = (t) => esc(typeof t === "string" ? t : t?.title || t?.name || "");
+  const chips = (list, cls) => (list || []).slice(0, 4).map(t => `<span class="chip ${cls}">${name(t)}</span>`).join("");
+  el.innerHTML = `${p.adaptive_strategy ? `<p class="small">${ico("sparkle")}${esc(STRATEGY[p.adaptive_strategy] || p.adaptive_strategy)}</p>` : ""}
+    ${p.weak_topics?.length ? `<p class="small muted">Needs practice</p><div class="chip-row">${chips(p.weak_topics, "warn")}</div>` : ""}
+    ${p.thriving_topics?.length ? `<p class="small muted">Strong</p><div class="chip-row">${chips(p.thriving_topics, "green")}</div>` : ""}
+    ${p.due_flashcards_count ? `<p class="small"><a href="#/nb/${esc(state.nb.id)}/review">${plural(p.due_flashcards_count, "flashcard")} due</a></p>` : ""}`;
 }
 function renderMemory(mem) {
-  const sw = $("#nbMemorySwitch");
-  sw.setAttribute("aria-checked", mem.enabled); sw.dataset.on = mem.enabled;
+  const sw = $("#nbMemorySwitch"), on = mem?.enabled !== false;
+  sw.setAttribute("aria-checked", on);
   const KIND = { concept: "Understanding", preference: "Preference", milestone: "Milestone", learning_style: "Learning style" };
-  $("#nbMemory").innerHTML = (mem.enabled ? "" : `<p class="muted small">Memory is off. The assistant won't remember anything new here.</p>`)
-    + (mem.items.length ? `<ul class="memory-list">${mem.items.map(m => `<li><div><small class="muted">${KIND[m.kind] || m.kind}</small><p>${esc(m.text)}</p></div>
-        <button type="button" class="hide-btn" data-forget="${m.id}" aria-label="Forget: ${esc(m.text)}" title="Forget">${ico("trash")}</button></li>`).join("")}</ul>`
-      : `<p class="muted small">Nothing yet. The assistant notes what you understand and how you like to learn as you chat and practise.</p>`);
+  const items = mem?.items || [];
+  $("#nbMemory").innerHTML = (on ? "" : `<p class="muted small">Memory is off. The assistant won't remember anything new here.</p>`)
+    + (items.length ? `<ul class="memory-list">${items.map(m => `<li><div class="grow"><small class="muted">${esc(KIND[m.kind] || m.kind || "")}</small><p>${esc(m.text)}</p></div>
+        <button type="button" class="icon-btn" data-forget="${esc(m.id)}" aria-label="Forget: ${esc(m.text)}" title="Forget">${ico("trash")}</button></li>`).join("")}</ul>`
+      : `<p class="muted small">Nothing yet. As you study, the assistant notes what you understand and how you like to learn. You can delete anything here.</p>`);
 }
 $("#nbMemory").addEventListener("click", safe(async (e) => {
   const b = e.target.closest("[data-forget]"); if (!b) return;
-  await API.deleteMemory(b.dataset.forget); renderMemory(await API.memory(state.nb.id)); toast("Forgotten");
+  await API.forget(state.nb.id, b.dataset.forget); renderMemory(await API.memory(state.nb.id)); toast("Forgotten");
 }));
 $("#nbMemorySwitch").onclick = safe(async (e) => {
-  const on = e.currentTarget.dataset.on !== "true";
+  const on = e.currentTarget.getAttribute("aria-checked") !== "true";
   await API.setMemory(state.nb.id, on); renderMemory(await API.memory(state.nb.id));
 });
-// chỉ dẫn của notebook: lưu khi rời ô
 $("#nbInstructions").addEventListener("change", safe(async (e) => {
   const s = $("#nbInstrStamp"); s.textContent = "Saving…";
   try { await API.saveInstructions(state.nb.id, e.target.value.trim()); s.textContent = "Saved"; setTimeout(() => (s.textContent = ""), 2000); }
   catch (err) { s.textContent = ""; throw err; }
 }));
-$("#nbProgress").addEventListener("click", (e) => { const b = e.target.closest("[data-module]"); if (b) openModule(b.dataset.module); });
-
-/* ---------- thanh tiêu đề: về tổng quan, ẩn/hiện cột nguồn, Studio, xóa notebook ----------
-   [FRONTEND] Class .hide-left trên #view-notebook ẩn cột nguồn ở màn chat. Lưu trong localStorage.
-   [BACKEND]  Xóa notebook: DELETE /api/courses/:id (General không xóa được). */
-const PANES_KEY = "sc.nbPanes";
-function applyPanes(p) {
-  viewNb.classList.toggle("hide-left", !!p.hideLeft);
-  lsSet(PANES_KEY, JSON.stringify(p));
-  $$("[data-toggle-pane]").forEach(b => b.classList.toggle("on", !p.hideLeft));
-}
-const panes = () => { try { return JSON.parse(lsGet(PANES_KEY)) || {}; } catch { return {}; } };
-function toggleFocusMode() {     // phím "]": ẩn / hiện cột nguồn ở màn chat
-  if (viewNb.dataset.screen !== "chat") return;
-  const p = panes(); p.hideLeft = !p.hideLeft;
-  pageTransition(() => applyPanes(p));
-}
-function renderNotebookActions() {
-  const nb = state.nb, chat = viewNb.dataset.screen === "chat";
-  $("#pageActions").innerHTML = (chat && nb.course ? `<a class="chip" href="#/nb/${esc(nb.id)}">${ico("arrow-left")}Overview</a>` : "")
-    + (chat ? `<button class="chip" data-toggle-pane="hideLeft" title="Show / hide ${nb.course ? "sources & chats" : "chats"} ( ] )">${ico("panel")}${nb.course ? "Sources" : "Chats"}</button>` : "")
-    + (isGuest() ? "" : `<button class="chip" data-open-studio title="Active recall, flashcards, notes and more">${ico("studio")}Studio</button>`)
-    + (!chat ? `<button class="send" data-new-chat>${ico("plus")}New chat</button>` : "")
-    + (nb.community ? `<button class="chip" data-cdetail="${nb.community}" title="Rating, files and author">${ico("people")}Details</button>` : "")
-    // hành động nguy hiểm (xóa / bỏ khỏi thư viện) nằm trong menu "…", không đặt cạnh "New chat" để tránh bấm nhầm
-    + (nb.course ? `<span class="menu-wrap"><button class="chip icon-chip" data-nb-more aria-haspopup="menu" aria-expanded="false" aria-controls="nbMoreMenu" aria-label="More notebook actions" title="More">${ico("more")}</button>
-        <div class="menu" id="nbMoreMenu" role="menu" hidden>${nb.community
-          ? `<button type="button" role="menuitem" data-unsave-nb>Remove from library</button>`
-          : `<button type="button" role="menuitem" class="danger-btn" data-del-nb>${ico("trash")}Delete notebook…</button>`}</div></span>` : "");
-  applyPanes(panes());
-}
-// menu "…": Enter/Space (nút thật) mở, Esc hoặc bấm ra ngoài đóng, focus trả về nút "…"
-function nbMenu(open, focusBack = true) {
-  const btn = $("[data-nb-more]"), menu = $("#nbMoreMenu"); if (!btn || !menu) return;
-  menu.hidden = !open; btn.setAttribute("aria-expanded", open);
-  if (open) $("[role=menuitem]", menu)?.focus(); else if (focusBack) btn.focus();
-}
-$("#pageActions").addEventListener("keydown", (e) => { if (e.key === "Escape" && $("#nbMoreMenu") && !$("#nbMoreMenu").hidden) { e.stopPropagation(); nbMenu(false); } });
-document.addEventListener("click", (e) => { if ($("#nbMoreMenu") && !$("#nbMoreMenu").hidden && !e.target.closest("#pageActions .menu-wrap")) nbMenu(false, false); });
-$("#pageActions").addEventListener("click", safe(async (e) => {
-  if (current.view !== "notebook") return;
-  if (e.target.closest("[data-nb-more]")) return nbMenu($("#nbMoreMenu").hidden);
-  if (e.target.closest("[data-toggle-pane]")) return toggleFocusMode();
-  if (e.target.closest("[data-open-studio]")) return openModule(null);
-  if (e.target.closest("[data-new-chat]")) { startNewChat(); return navigate(`#/nb/${state.nb.id}/chat`); }
-  const det = e.target.closest("[data-cdetail]");
-  if (det) return openCommunityDetail(+det.dataset.cdetail);
-  if (e.target.closest("[data-unsave-nb]")) {        // bỏ notebook cộng đồng khỏi thư viện (bản đăng không bị xóa)
-    await API.unsaveCommunity(state.nb.community);
-    toast(`Removed “${state.nb.name}” from your library`);
-    state.nb = null; await loadLibrary(); return navigate("#/community");
+$("#nbChats").addEventListener("click", (e) => { const b = e.target.closest("[data-open-chat]"); if (b) openChat(b.dataset.openChat); });
+$("#studioGrid").addEventListener("click", safe(async (e) => {
+  const t = e.target.closest("[data-tool]")?.dataset.tool; if (!t) return;
+  const nb = state.nb;
+  if (t === "cards" || t === "quiz") { await navigate(`#/nb/${nb.id}/review`); return t === "quiz" ? startQuiz() : startCards(); }
+  if (t === "notes") return navigate(`#/nb/${nb.id}/notes`);
+  if (t === "map") { const body = openSheet("Knowledge map", `<span class="spinner"></span>`); body.innerHTML = knowledgeMapSVG(toWidget({ widget_type: "dot_map_canvas", ...(await API.graph(nb.course)) })); return; }
+  if (t === "reads") {
+    const body = openSheet(`Reads for ${nb.name}`, `<span class="spinner"></span>`), recs = await API.recommendations(nb.course);
+    body.innerHTML = recs.map(r => `<a class="rec" href="${esc(r.url)}" target="_blank" rel="noopener">${ico("article")}<span class="grow"><b>${esc(r.title)}</b><br>
+        <small class="muted">${esc(r.reason || r.source || "")}${r.minutes ? ` · ${r.minutes} min` : ""}</small></span></a>`).join("") || `<p class="muted">No suggestions yet.</p>`;
+    return;
   }
-  if (e.target.closest("[data-del-nb]")) {
-    nbMenu(false);
-    if (!confirm(`Delete the “${state.nb.name}” notebook? Its files, chats and notes may be removed.`)) return;
-    await API.deleteCourse(state.nb.id);
-    toast(`Deleted “${state.nb.name}”`);
-    state.nb = null; await loadCourses(); navigate("#/home");
+  if (t === "plan") {
+    toast("Drafting sessions for this notebook…");
+    const d = await API.draftPlan({ notebook_ids: [nb.id], source_ids: selectedIds(), course: nb.course, note: "" });
+    openDraft(d); return navigate("#/plan");
   }
 }));
-applyPanes(panes());
 
-/* ---------- cột trên màn hẹp ---------- */
-function setPane(p) { viewNb.dataset.pane = p; $$("[data-pane-btn]").forEach(b => b.classList.toggle("on", b.dataset.paneBtn === p)); }
-$(".nb-panes-switch").onclick = (e) => { const b = e.target.closest("[data-pane-btn]"); if (b) setPane(b.dataset.paneBtn); };
-setPane("chat");
+$("#pageActions").addEventListener("click", safe(async (e) => {
+  if (current.view !== "notebook" || !e.target.closest("[data-del-nb]")) return;
+  if (!(await ask(`Delete “${state.nb.name}”?`, "Its files, chats, notes and roadmap may be removed. This can't be undone."))) return;
+  await API.deleteCourse(state.nb.id);
+  toast(`Deleted “${state.nb.name}”`);
+  state.nb = null; await loadCourses(); navigate("#/notebooks");
+}));
+
+// Mục tiêu notebook: PATCH /api/courses/:id {goal}. (Đổi tên chưa có: tên notebook = course_tag của tệp và chat trên Postgres.)
+async function saveGoal(goal) {
+  await API.updateCourse(state.nb.id, { goal });
+  state.nb.goal = goal; const c = state.courses.find(x => String(x.id) === state.nb.id); if (c) c.goal = goal;
+}
+$("#pageActions").addEventListener("click", safe(async (e) => {
+  if (current.view !== "notebook" || !e.target.closest("[data-edit-goal]")) return;
+  const body = openSheet(`Goal for ${state.nb.name}`, `<form id="goalForm"><label class="field"><span>What do you want to reach?</span>
+      <textarea id="goalText" rows="3" maxlength="500" placeholder="e.g. Pass the midterm on chapters 1–4">${esc(state.nb.goal || "")}</textarea></label>
+    <p class="muted small">The roadmap doesn't change by itself. Rebuild it from the Roadmap panel if you want new lessons.</p>
+    <div class="actions"><button type="button" class="btn ghost" data-close-sheet>Cancel</button><button class="btn primary">Save goal</button></div></form>`);
+  $("#goalForm", body).onsubmit = safe(async (ev) => {
+    ev.preventDefault(); await saveGoal($("#goalText", body).value.trim());
+    $("#sheet").close(); toast("Goal saved"); loadNotebook(state.nb.id, viewNb.dataset.tab);
+  });
+}));
+
+/* ---------- cột phải: thu / mở (phím "]") ---------- */
+const SIDE_KEY = "sc.nbSideClosed";
+function applySide() { viewNb.classList.toggle("side-closed", lsGet(SIDE_KEY) === "1" && $("#preview").hidden); }
+function toggleSidePanel(open) {
+  const closed = open === undefined ? lsGet(SIDE_KEY) !== "1" : !open;
+  lsSet(SIDE_KEY, closed ? "1" : ""); applySide();
+  $("#sideCollapse").setAttribute("aria-label", closed ? "Show side panel" : "Hide side panel");
+}
+$("#sideCollapse").onclick = () => toggleSidePanel();
+$$("[data-rail]").forEach(b => (b.onclick = () => { toggleSidePanel(true); $(b.dataset.rail === "roadmap" ? "#secRoadmap" : "#secResources").scrollIntoView({ block: "start", behavior: "smooth" }); }));
+
+/* ---------- khung xem tệp ---------- */
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-preview]"); if (b) openPreview(b.dataset.preview); });
+const openPreview = safe(async (sourceId, page) => {
+  const s = state.sources.find(x => String(x.id) === String(sourceId));
+  if (!s) return toast("That file isn't in this notebook anymore");
+  if (viewNb.dataset.tab !== "chat") await navigate(`#/nb/${state.nb.id}/chat`);
+  $("#previewName").textContent = s.name;
+  $("#previewOpen").href = API.sourceFileUrl(s.id);
+  $(".side-body").hidden = true; $("#preview").hidden = false;
+  viewNb.classList.add("previewing"); viewNb.classList.remove("side-closed");
+  const body = $("#previewBody");
+  if (/\.pdf$/i.test(s.name) || s.type === "pdf") {
+    body.innerHTML = `<iframe title="${esc(s.name)}" src="${esc(API.sourceFileUrl(s.id))}${page ? "#page=" + encodeURIComponent(page) : ""}"></iframe>
+      <p class="muted small">Blank? <button type="button" class="text-link" data-preview-text="${esc(s.id)}">Show the text instead</button></p>`;
+    return;
+  }
+  return showPreviewText(s.id, page);
+});
+async function showPreviewText(id, page) {
+  const body = $("#previewBody");
+  body.innerHTML = `<span class="spinner"></span>`;
+  const c = await API.sourceContent(id);
+  body.innerHTML = (c.pages || []).map(p => `<div class="preview-page ruled ${String(p.page) === String(page) ? "hit" : ""}" data-page="${esc(p.page)}"><small class="muted">Page ${esc(p.page)}</small>\n${esc(p.text)}</div>`).join("")
+    || `<p class="muted">No text could be read from this file.</p>`;
+  $(".preview-page.hit", body)?.scrollIntoView({ block: "start" });
+}
+$("#previewBody").addEventListener("click", (e) => { const b = e.target.closest("[data-preview-text]"); if (b) safe(showPreviewText)(b.dataset.previewText); });
+function closePreview() { $("#preview").hidden = true; $(".side-body").hidden = false; viewNb.classList.remove("previewing"); applySide(); }
+$("#preview").addEventListener("click", (e) => { if (e.target.closest("[data-close-preview]")) closePreview(); });
+
+/* ---------- Roadmap (dòng thời gian) ----------
+   Ưu tiên bài học theo tuần/ngày (lessons); không có thì dùng các bước của đồ thị (nodes).
+   ● xong (xanh lá) · ◉ bài hiện tại (xanh dương) · ○ chưa học. Bấm chấm = đánh dấu xong / chưa; bấm tên = học bài đó trong chat. */
+const loadRoadmap = safe(async () => {
+  const nb = state.nb, r = await API.roadmap(nb.id).catch(() => null);
+  if (state.nb !== nb) return;
+  roadmapData = r?.lessons?.length
+    ? { kind: "lessons", items: r.lessons.map(l => ({ id: l.lesson_id || l.id, title: lessonTitle(l.title, nb.course), done: l.status === "done", sub: l.week_number ? `Week ${l.week_number}${l.day_number ? ` · Day ${l.day_number}` : ""}` : "" })) }
+    : { kind: "nodes", items: (r?.nodes || []).map(n => ({ id: n.id, title: n.title, done: n.status === "done", sub: n.status === "in_progress" ? "In progress" : "" })) };
+  renderRoadmap();
+});
+function renderRoadmap(tickedId) {
+  const items = roadmapData?.items || [];
+  const cur = items.find(x => !x.done)?.id, done = items.filter(x => x.done).length;
+  $("#ovRoadmapCount").textContent = items.length ? `${done} / ${items.length} done` : "";
+  $("#ovRoadmapBar").hidden = !items.length;
+  $("#ovRoadmapBar i").style.setProperty("--p", items.length ? `${Math.round(done / items.length * 100)}%` : "0%");
+  const html = items.map(x => `<li class="${x.done ? "done" : ""} ${x.id === cur ? "current" : ""} ${x.id === tickedId ? "ticked" : ""}">
+      <button type="button" class="dot" data-rm-tick="${esc(x.id)}" aria-pressed="${x.done}" aria-label="${x.done ? "Mark not done" : "Mark done"}: ${esc(x.title)}"></button>
+      <div><button type="button" class="step" data-rm-learn="${esc(x.id)}">${esc(x.title)}</button>${x.sub ? `<small>${esc(x.sub)}</small>` : ""}</div></li>`).join("")
+    || `<li class="small"><form class="rm-build inline-form"><span class="muted">No roadmap yet. What's your goal?</span>
+        <label class="sr">Goal for this notebook</label><input maxlength="200" placeholder="e.g. Pass the midterm on chapters 1–4" value="${esc(state.nb?.goal || "")}">
+        <button class="btn small primary">Build roadmap</button></form></li>`;
+  $$(".roadmap-list").forEach(el => (el.innerHTML = html));
+  // cuộn tới bài hiện tại trong khung roadmap (không cuộn cả trang)
+  $$(".roadmap-list").forEach(el => { const c = $(".current", el); if (c) el.scrollTop = Math.max(0, c.offsetTop - el.offsetTop - 40); });
+}
+document.addEventListener("click", safe(async (e) => {
+  if (current.view !== "notebook" || !e.target.closest(".roadmap-list")) return;
+  const t = e.target.closest("[data-rm-tick]"), l = e.target.closest("[data-rm-learn]");
+  const item = roadmapData?.items.find(x => String(x.id) === (t || l)?.dataset[t ? "rmTick" : "rmLearn"]);
+  if (!item) return;
+  if (t) {
+    const status = item.done ? (roadmapData.kind === "lessons" ? "todo" : "not_started") : "done";
+    await (roadmapData.kind === "lessons" ? API.setLessonStatus(state.nb.id, item.id, status) : API.setRoadmapStatus(item.id, status));
+    item.done = !item.done; renderRoadmap(item.done ? item.id : null);
+    if (item.done) toast(`Nice – “${item.title}” done`);
+    return;
+  }
+  if (viewNb.dataset.tab !== "chat") await navigate(`#/nb/${state.nb.id}/chat`);
+  startLesson(roadmapData.kind === "lessons" ? item.id : null, item.title);
+}));
+// học một bài: chat mới gắn lesson_id, chế độ Tutor, ô chat điền sẵn (người dùng bấm Send)
+function startLesson(id, title) {
+  startNewChat(); lessonId = id || null; setMode("tutor");
+  chatComposer.setText(`Let's start the lesson: ${title}`);
+}
+// Roadmap trống: dựng lộ trình từ mục tiêu (POST /api/courses/:id/roadmap/generate)
+document.addEventListener("submit", safe(async (e) => {
+  if (!e.target.matches(".rm-build")) return;
+  e.preventDefault();
+  const goal = $("input", e.target).value.trim(), btn = $("button", e.target);
+  btn.disabled = true; btn.textContent = "Building…";
+  try {
+    if (goal && goal !== state.nb.goal) await saveGoal(goal);
+    await API.generateRoadmap(state.nb.id, { goal: goal || undefined }); toast("Roadmap ready"); await loadRoadmap();
+  }
+  finally { btn.disabled = false; btn.textContent = "Build roadmap"; }
+}));
 
 /* =====================================================================
  * CHAT
  * ===================================================================== */
-const ROUTE_LABEL = { retrieval: "Document search", planner: "Study planner", deadline: "Deadline tool",
-                      quiz: "Quiz generator", clarify: "Needs clarification", refuse: "Declined",
-                      chat: "General chat", redirect: "Redirect" };
+const TOOL_STATUS = {
+  search_study_materials: "Searching your files…", create_flashcards: "Making flashcards…", generate_practice_quiz: "Writing a quiz…",
+  export_dot_map: "Mapping what you know…", generate_study_roadmap: "Planning a roadmap…",
+  set_session_checklist: "Setting up this session…", update_session_checklist: "Ticking off a step…",
+};
+const emptyChat = () => `<div class="empty-chat"><span class="hand">${state.nb?.course ? `Let's study ${esc(state.nb.name)}` : "Ask me anything"}</span>
+  ${state.nb?.course ? "Answers use the files ticked in Resources. Switch on <b>Tutor</b> to be guided step by step, or pick a lesson from the Roadmap."
+    : "This chat doesn't use your files. Open a notebook for answers grounded in your course material."}</div>`;
 
-const emptyNote = () => `<div class="empty-note">${state.nb?.community
-  ? `Ask anything about <b>${esc(state.nb.name)}</b>. Answers use the files its author shared – no need to upload or explain the course yourself.`
-  : state.nb?.course
-  ? `Ask anything about <b>${esc(state.nb.name)}</b>. Answers use the files ticked in Sources.`
-  : "Ask anything here. Course questions are sent to that course's notebook, planning questions to the Plan page. This chat doesn't use your files or make quizzes."}<br>
-  Switch <b>Tutor</b> on to be guided step by step instead of getting the answer straight away. Use the paperclip ${ico("clip")} to attach a file or image to one message.</div>`;
-
-/* [FRONTEND] HTML của một tin nhắn. i = vị trí trong msgStore (dùng cho nút "Save to notes" và chip trích dẫn). */
 function messageHTML(m, i) {
-  if (m.role === "user") {
-    const atts = (m.attachments || []).map(a => a.url && a.kind === "image"
-      ? `<img class="msg-img" src="${esc(a.url)}" alt="${esc(a.name)}">`
-      : `<span class="msg-file">${ico("file")}${esc(a.name)}</span>`).join("");
-    return `<div class="msg user"><div class="bubble">${atts ? `<div class="msg-atts">${atts}</div>` : ""}${esc(m.text).replace(/\n/g, "<br>")}</div></div>`;
-  }
-  if (m.typing) return `<div class="msg bot typing"><div class="bubble"><p>Thinking…</p>${m.status ? `<small class="typing-status">${esc(m.status)}</small>` : ""}</div></div>`;
+  if (m.role === "user") return `<div class="msg user"><div class="bubble">${esc(m.text).replace(/\n/g, "<br>")}</div></div>`;
+  if (m.typing) return `<div class="msg bot typing"><div class="bubble"><span class="spinner"></span> Thinking…${m.status ? `<small class="typing-status">${esc(m.status)}</small>` : ""}</div></div>`;
   const modelName = state.models.find(x => x.id === m.model)?.label || m.model;
-  const meta = (m.route ? `<span class="route route-${esc(m.route)}">${esc(ROUTE_LABEL[m.route] || m.route)}</span>` : "")
-             + (m.mode === "tutor" ? `<span class="route">Tutor</span>` : "")
-             + (m.model ? `<span class="model-tag" title="Model used">${ico("cpu")}${esc(modelName)}</span>` : "");
-  const cites = (m.citations || []).map((c, j) =>
-    `<button class="cite" data-cite="${i}:${j}" title="Show this passage">${ico("file")}${esc(c.source)}${c.page ? " · p." + esc(c.page) : ""}</button>`).join("");
-  const plan = m.plan_draft ? `<div class="plan-card">
-      <b>Draft plan · ${m.plan_draft.items.length} sessions</b><p class="muted">${esc(m.plan_draft.summary)}</p>
-      <button class="send" data-open-draft="${i}">Review &amp; approve ${ico("arrow-right")}</button>
-      <small class="muted">Nothing is added to your calendar until you approve.</small></div>`
-    : m.redirect === "plan" ? `<div class="plan-card"><a class="send" href="#/plan">Open Plan ${ico("arrow-right")}</a></div>` : "";
-  // kết quả trợ lý tạo (ui_widget từ server agent) – mở trong hộp thoại Studio (openWidget)
-  const widgets = (m.widgets || []).map((w, j) => { const ui = WIDGET_UI[w.kind]; return ui ? `<div class="plan-card">
-      <b>${esc(ui.title(w))}</b><p class="muted">${esc(w.topic)}</p>
-      <button class="send" data-chat-widget="${i}:${j}">${ico(ui.icon)}${ui.btn}</button></div>` : ""; }).join("");
-  const actions = m.route !== "refuse" && !m.error
-    ? `<div class="msg-actions">${isGuest() ? "" : `<button data-save-note="${i}" ${m.saved ? "disabled" : ""}>${m.saved ? `${ico("check")}Saved` : `${ico("bookmark")}Save to notes`}</button>`}
-        <button data-fb="${i}:1" class="${m.useful === true ? "on" : ""}" title="Helpful" aria-label="Helpful">${ico("thumb-up")}</button>
-        <button data-fb="${i}:0" class="${m.useful === false ? "on" : ""}" title="Not helpful" aria-label="Not helpful">${ico("thumb-down")}</button></div>` : "";
+  const v = m.verification;
+  const meta = (m.mode === "tutor" ? `<span class="chip">Tutor</span>` : "")
+    + (v && v.status !== "warning" ? `<span class="trust ${v.status === "partial" ? "partial" : ""}" title="${esc(v.summary || "")}">${ico("shield")}${v.status === "verified" ? "Checked against your files" : "Partly checked"}</span>` : "")
+    + (m.model ? `<span class="chip" title="Model used">${esc(modelName)}</span>` : "");
+  const cites = (m.citations || []).map((c, j) => `<button type="button" class="cite" data-cite="${i}:${j}" title="Open this page">${ico("file")}${esc(c.source)}${c.page ? " · p." + esc(c.page) : ""}</button>`).join("");
+  // cảnh báo kiểm chứng: done.warning (m.warning) và widget verify cùng nội dung -> chỉ hiện một lần
+  const widgets = (m.widgets || []).map((w, j) => m.warning && w.kind === "verify" ? "" : widgetHTML(w, i, j)).join("");
+  const actions = m.error ? `<div class="msg-actions"><button type="button" data-retry="${i}">${ico("refresh")}Try again</button></div>` : `<div class="msg-actions">
+      ${state.nb?.course && !isGuest() ? `<button type="button" data-save-note="${i}" ${m.saved ? "disabled" : ""}>${ico(m.saved ? "check" : "bookmark")}${m.saved ? "Saved" : "Save to notes"}</button>` : ""}
+      <button type="button" data-fb="${i}:1" class="${m.useful === true ? "on" : ""}" aria-label="Helpful" title="Helpful">${ico("thumb-up")}</button>
+      <button type="button" data-fb="${i}:0" class="${m.useful === false ? "on" : ""}" aria-label="Not helpful" title="Not helpful">${ico("thumb-down")}</button></div>`;
   return `<div class="msg bot"><div class="bubble">${meta ? `<div class="msg-meta">${meta}</div>` : ""}<div class="md">${richText(m.text)}</div>
-          ${cites ? `<div class="cites">${cites}</div>` : ""}
-          ${m.warning ? `<div class="warning">${ico("alert")}<span>${esc(m.warning)}</span></div>` : ""}${plan}${widgets}${actions}</div></div>`;
+    ${cites ? `<div class="cites">${cites}</div>` : ""}
+    ${m.warning ? `<div class="notice warn" style="margin-top:10px">${ico("alert")}<span>${esc(m.warning)}</span></div>` : ""}${widgets}${actions}</div></div>`;
+}
+
+/* Kết quả trợ lý (ui_widget) hiện ngay trong câu trả lời. Loại lớn (flashcards, quiz, roadmap, map) mở trong hộp thoại. */
+const BIG_WIDGET = {
+  flashcards: { icon: "cards",   btn: "Open cards",   title: (w) => `${plural(w.cards.length, "flashcard")} · ${w.topic}` },
+  quiz:       { icon: "recall",  btn: "Start quiz",   title: (w) => `${plural(w.questions.length, "question")} · ${w.topic}` },
+  roadmap:    { icon: "roadmap", btn: "Open roadmap", title: (w) => `Roadmap · ${plural(w.steps.length, "step")}` },
+  map:        { icon: "graph",   btn: "Open map",     title: (w) => `Knowledge map · ${plural(w.nodes.length, "concept")}` },
+};
+function widgetHTML(w, i, j) {
+  const key = `${i}:${j}`;
+  if (w.kind === "checklist") return `<div class="w-card"><b>${ico("check")}${esc(w.goal_title)}</b>
+      <ul class="w-check">${w.items.map(it => `<li class="${it.done ? "done" : ""}"><span class="tick">${it.done ? ico("check") : ""}</span><span>${esc(it.title)}</span></li>`).join("")}</ul>
+      <small class="muted">${w.items.filter(x => x.done).length} of ${w.items.length} done</small></div>`;
+  if (w.kind === "concepts") return `<div class="concept-chips" aria-label="New concepts">${w.concepts.map((c, k) =>
+      `<button type="button" class="concept-chip" data-concept="${key}:${k}" title="What's this?">${esc(c.term)}</button>`).join("")}</div>`;
+  if (w.kind === "quickcheck") {
+    if (w.result) return `<div class="w-card"><b>${ico("recall")}Quick check · ${esc(w.concept)}</b>
+        <div class="notice ${w.result.correct ? "ok" : "warn"}" style="margin-top:8px">${ico(w.result.correct ? "check" : "alert")}<span>${w.result.correct ? "Correct!" : "Not quite."} ${esc(w.explanation || "")}</span></div></div>`;
+    return `<div class="w-card"><b>${ico("recall")}Quick check${w.cross_course ? ` · from ${esc(w.source_course)}` : ""}</b><p style="margin-top:6px">${esc(w.question)}</p>
+      ${w.question_type === "mcq" && w.options?.length ? w.options.map((o, k) => `<button type="button" class="option" data-qc="${key}" data-qc-opt="${k}">${esc(o)}</button>`).join("")
+        : `<div class="inline-form" style="margin-top:8px"><input data-qc-input="${key}" maxlength="300" placeholder="Your answer" aria-label="Your answer"><button type="button" class="btn small" data-qc="${key}">Check</button></div>`}
+      ${w.hint ? `<small class="muted">Hint: ${esc(w.hint)}</small>` : ""}</div>`;
+  }
+  if (w.kind === "verify") return w.status === "warning" ? `<div class="notice warn" style="margin-top:10px">${ico("alert")}<span>${esc(w.summary || "Some of this may not match your sources – double-check it.")}</span></div>` : "";
+  if (w.kind === "goal") return "";   // hiện ở thanh xác nhận phía trên ô chat (showGoalBar)
+  if (w.kind === "lesson_done") return `<div class="notice ok" style="margin-top:10px">${ico("check")}<span>Lesson done: <b>${esc(w.title)}</b>${w.summary_note_id ? " – summary saved to Notes" : ""}</span></div>`;
+  const ui = BIG_WIDGET[w.kind];
+  return ui ? `<div class="w-card row-line"><span class="grow"><b>${esc(ui.title(w))}</b></span>
+      <button type="button" class="btn small" data-chat-widget="${key}">${ico(ui.icon)}${ui.btn}</button></div>` : "";
+}
+
+/* Server chỉ lưu chữ của tin nhắn (GET /api/chats/:id). Widget, trích dẫn, model, "Saved"… giữ trong trình duyệt
+   để mở lại chat cũ vẫn thấy. shortcut: chỉ 12 chat gần nhất, chỉ trên máy này – cần server lưu widget nếu muốn đồng bộ. */
+const CHAT_KEY = "sc.chatCache";
+const readChatCache = () => { try { return JSON.parse(lsGet(CHAT_KEY) || "{}"); } catch { return {}; } };
+function cacheChat() {
+  if (!state.chatId || msgStore.some(m => m.typing)) return;
+  const all = readChatCache(); delete all[state.chatId];
+  all[state.chatId] = msgStore.filter(m => !m.error);
+  Object.keys(all).slice(0, -12).forEach(k => delete all[k]);
+  lsSet(CHAT_KEY, JSON.stringify(all));
 }
 function renderMessages() {
-  messagesEl.innerHTML = msgStore.map(messageHTML).join("") || emptyNote();
-  typesetMath(messagesEl);   // công thức LaTeX trong câu trả lời (js/markdown.js)
+  cacheChat();
+  messagesEl.innerHTML = msgStore.map(messageHTML).join("") || emptyChat();
+  typesetMath(messagesEl);
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 function addMessage(m) { msgStore.push(m); renderMessages(); return m; }
-
-function startNewChat() { state.chatId = null; msgStore = []; $("#moveBanner").hidden = true; renderMessages(); }
-
-const openChat = safe(async (id) => {
-  const c = await API.getChat(id);
-  state.chatId = c.id; msgStore = c.messages; $("#moveBanner").hidden = true;
-  renderMessages(); renderChatList();
-});
+function startNewChat() { state.chatId = null; msgStore = []; lessonId = null; $("#goalBar").hidden = true; renderMessages(); }
 
 let sending = false;
-async function sendMessage(text, attachments = []) {
+async function sendMessage(text) {
   if (sending) return toast("Please wait for the current answer");
   sending = true;
-  addMessage({ role: "user", text, attachments: attachments.map(a => ({ name: a.file.name, kind: a.url ? "image" : "file", url: a.url })) });
+  addMessage({ role: "user", text });
   const typing = addMessage({ role: "assistant", typing: true });
-  const isNew = !state.chatId;
   try {
-    const uploaded = await Promise.all(attachments.map(a => API.uploadAttachment(a.file)));
-    // gói SSE từ server agent: chữ hiện dần, trạng thái tool trong bong bóng đang gõ, lệnh đồng hồ tập trung.
-    // Vẽ lại tối đa 1 lần mỗi khung hình.
     let frame = 0;
     const onEvent = (pkt, soFar) => {
-      if (pkt.type === "client_command") return handleClientCommand(pkt.data);
-      if (pkt.type === "tool_start" && typing.typing) typing.status = TOOL_STATUS[pkt.data?.tool_name] || "Using a tool…";
+      if (pkt.type === "tool_start" && typing.typing) typing.status = TOOL_STATUS[pkt.data?.tool_name] || "Working…";
       else if (pkt.type === "text_delta") Object.assign(typing, { typing: false, text: soFar });
-      else return;
+      else return;   // client_command (đồng hồ tập trung) đã bỏ khỏi phạm vi: bỏ qua
       frame ||= requestAnimationFrame(() => { frame = 0; renderMessages(); });
     };
     const r = await API.chat({ message: text, chat_id: state.chatId, course: state.nb.course, source_ids: state.nb.course ? selectedIds() : [],
-                               model: state.model, mode: state.mode, attachment_ids: uploaded.map(u => u.id) }, onEvent);
+                               model: state.model, mode: state.mode, lesson_id: lessonId }, onEvent);
     cancelAnimationFrame(frame);
     state.chatId = r.chat_id;
-    Object.assign(typing, { typing: false, text: r.reply, route: r.route, model: r.model, mode: state.mode,
-                            citations: r.citations, warning: r.warning, plan_draft: r.plan_draft, redirect: r.redirect, widgets: r.widgets });
+    Object.assign(typing, { typing: false, text: r.reply, model: r.model, mode: r.mode || state.mode, citations: r.citations,
+                            warning: r.warning, verification: r.verification, widgets: r.widgets });
     renderMessages();
     showQuota(r.quota);
-    if (r.course && !state.nb.course) showMoveBanner(r.course);
-    if (isNew) renderChatList();
+    const goal = r.widgets.find(w => w.kind === "goal"); if (goal) showGoalBar(goal);
+    if (r.widgets.some(w => ["roadmap", "checklist", "lesson_done"].includes(w.kind))) loadRoadmap();
   } catch (err) {
-    Object.assign(typing, { typing: false, error: true, route: "refuse", text: "Sorry, something went wrong (" + err.message + "). Please try again." });
+    Object.assign(typing, { typing: false, error: true, retry: text, text: `Sorry, that didn't work. ${err.message}` });
     renderMessages();
   } finally { sending = false; }
 }
 
-/* Banner "chuyển sang notebook môn X" – chỉ hiện ở General khi backend nhận ra môn */
-function showMoveBanner(course) {
-  const nb = notebookByCourse(course); if (!nb) return;
-  const el = $("#moveBanner");
-  el.innerHTML = `<span>This looks like a <b>${esc(course)}</b> question.</span>
-    <button class="send" data-move="${esc(nb.id)}">Move to ${esc(course)} notebook</button><button class="pill-btn" data-move-dismiss>Keep here</button>`;
-  el.hidden = false;
-}
-$("#moveBanner").onclick = safe(async (e) => {
-  if (e.target.closest("[data-move-dismiss]")) return ($("#moveBanner").hidden = true);
-  const b = e.target.closest("[data-move]"); if (!b) return;
-  const nb = notebookById(b.dataset.move), chatId = state.chatId;
-  await API.moveChat(chatId, nb.course);
-  await navigate(`#/nb/${nb.id}/chat`);
-  await openChat(chatId);
-  toast(`Chat moved to ${nb.name}`);
-});
-
-/* Các nút bên trong câu trả lời: lưu ghi chú, mở trích dẫn, mở bản nháp kế hoạch */
-messagesEl.addEventListener("click", safe(async (e) => {
-  const save = e.target.closest("[data-save-note]");
-  if (save) {
-    const m = msgStore[+save.dataset.saveNote];
-    await API.addNote({ course: state.nb.course || "", text: m.text, citations: m.citations || [], chat_id: state.chatId });
-    m.saved = true; renderMessages(); toast("Saved to Notes – find it in Studio");
-    pop($("[data-open-studio]"));
-    return;
-  }
-  // 👍/👎: ghi log đánh giá câu trả lời (route + model) cho tầng Observability & Evaluation (R8)
-  const fb = e.target.closest("[data-fb]");
-  if (fb) {
-    const [i, v] = fb.dataset.fb.split(":").map(Number), m = msgStore[i];
-    m.useful = v === 1;
-    await API.feedback({ chat_id: state.chatId, message_index: i, useful: m.useful, route: m.route, model: m.model });
-    renderMessages(); toast(m.useful ? "Thanks for the feedback!" : "Thanks – this helps us improve the answers");
-    return;
-  }
-  const cite = e.target.closest("[data-cite]");
-  if (cite) { const [i, j] = cite.dataset.cite.split(":").map(Number); return openCite(msgStore[i].citations[j]); }
-  const draft = e.target.closest("[data-open-draft]");
-  if (draft) openDraft(msgStore[+draft.dataset.openDraft].plan_draft);
-  const wb = e.target.closest("[data-chat-widget]");
-  if (wb) { const [i, j] = wb.dataset.chatWidget.split(":").map(Number); openWidget(msgStore[i].widgets[j]); }
-}));
-
-/* ---------- khung xem trích dẫn (cột nguồn ở màn chat) ----------
-   [BACKEND] Hiển thị source, page, snippet; nếu citation có url thì có nút mở tệp gốc (nên kèm #page=N cho PDF). */
-function openCite(c) {
-  const el = $("#citeViewer");
-  el.innerHTML = `<div class="cite-head"><b>${ico("file")}${esc(c.source)}</b><button class="hide-btn" data-close-cite aria-label="Close">${ico("x")}</button></div>
-    ${c.page ? `<small class="muted">Page ${esc(c.page)}</small>` : ""}
-    <blockquote>${esc(c.snippet || "No excerpt available.")}</blockquote>
-    ${c.url ? `<a class="pill-btn" href="${esc(c.url)}" target="_blank" rel="noopener">Open file ${ico("external")}</a>` : `<small class="muted">The original file opens here once the backend provides a link.</small>`}`;
-  el.hidden = false; setPane("sources");
-  if (panes().hideLeft) applyPanes({ ...panes(), hideLeft: false });   // cột nguồn đang ẩn -> mở ra để thấy trích dẫn
-}
-function closeCite() { $("#citeViewer").hidden = true; }
-$("#citeViewer").onclick = (e) => { if (e.target.closest("[data-close-cite]")) closeCite(); };
-
-/* =====================================================================
- * STUDIO – lưới công cụ; mỗi công cụ mở trong hộp thoại #studioDialog
- * [FRONTEND] Không có gì tự chạy ngầm: chỉ tạo câu hỏi / thẻ khi bấm Generate. Lịch sử của công cụ nào chỉ hiện trong công cụ đó.
- * [BACKEND]  POST /api/recall, POST /api/recall/grade, POST /api/recall/:id/result, GET /api/recall?course=,
- *            POST /api/flashcards, GET/DELETE /api/notes, GET /api/recommendations?course=, POST /api/plan/drafts.
- * ===================================================================== */
-// need: "course" = cần tài liệu (không có ở General); "own" = chỉ notebook môn của mình (không có ở cộng đồng)
-const STUDIO_MODULES = [
-  { id: "recall",     name: "Active recall",    icon: "recall",   need: "course", desc: "Quiz, short answers and matching terms from your sources" },
-  { id: "flashcards", name: "Flashcards",       icon: "cards",    need: "course", desc: "Flip through key ideas for a quick review" },
-  { id: "notes",      name: "Notes",            icon: "bookmark",               desc: "Answers and links you saved" },
-  { id: "resources",  name: "Resources",        icon: "globe",                  desc: "Videos, articles and study methods picked for you" },
-  { id: "plan",       name: "Plan this course", icon: "calendar", need: "own",   desc: "Draft study sessions for this course only" },
-];
-const moduleOn = (m) => m.need === "course" ? !!state.nb.course : m.need === "own" ? isCourseNb() : true;
-const studioDialog = $("#studioDialog"), studioBody = $("#studioBody");
-
-function renderStudioGrid(box) {
-  box.innerHTML = STUDIO_MODULES.filter(moduleOn).map(m => `<button type="button" class="module" data-module="${m.id}">
-      <span class="module-ico" aria-hidden="true">${ico(m.icon)}</span><b>${m.name}</b><small class="muted">${m.desc}</small></button>`).join("");
-}
-$("#studioGrid").addEventListener("click", (e) => { const b = e.target.closest("[data-module]"); if (b) openModule(b.dataset.module); });
-
-/* Mở hộp thoại Studio: id = null -> lưới công cụ; id -> màn của công cụ đó */
-function openModule(id) {
-  const m = STUDIO_MODULES.find(x => x.id === id && moduleOn(x));
-  $("#studioTitle").textContent = m ? m.name : "Studio";
-  $("#studioBack").hidden = !m;
-  studioBody.onclick = null; studioBody.onchange = null;
-  if (!studioDialog.open) studioDialog.showModal();
-  if (!m) { renderStudioGrid(studioBody); studioBody.onclick = (e) => { const b = e.target.closest("[data-module]"); if (b) openModule(b.dataset.module); }; return; }
-  ({ recall: recallSetup, flashcards: flashSetup, notes: showNotes, resources: showResources, plan: planSetup })[m.id]();
-}
-/* =====================================================================
- * KẾT QUẢ TỪ TRỢ LÝ (server agent) – xem widgets / quota trong API.chat (shared/api.js › liveChat)
- * [FRONTEND] Mỗi loại một thẻ trong câu trả lời; bấm thì mở trong hộp thoại Studio, dùng lại màn có sẵn khi được.
- * ===================================================================== */
-const TOOL_STATUS = {
-  search_study_materials: "Searching your files…", create_flashcards: "Making flashcards…", generate_practice_quiz: "Writing a quiz…",
-  manage_focus_session: "Setting your focus timer…", export_dot_map: "Mapping what you know…",
-  generate_study_roadmap: "Planning a roadmap…", start_study_minigame: "Setting up a mini game…",
-};
-// game_type của backend -> [tên hiển thị, dạng Active recall gần nhất]
-const GAME = { speed_match: ["Speed match", "connect"], boss_quiz: ["Boss quiz", "quiz"], streak_challenge: ["Streak challenge", "mix"] };
-const WIDGET_UI = {
-  flashcards: { name: "Flashcards",     icon: "cards",       btn: "Open cards",   title: (w) => `Flashcards · ${w.cards.length} cards` },
-  quiz:       { name: "Practice quiz",  icon: "recall",      btn: "Start quiz",   title: (w) => `Practice quiz · ${w.set.items.length} questions` },
-  roadmap:    { name: "Study roadmap",  icon: "arrow-right", btn: "Open roadmap", title: (w) => `Study roadmap · ${w.steps.length} steps` },
-  map:        { name: "Knowledge map",  icon: "globe",       btn: "Open map",     title: (w) => `Knowledge map · ${w.nodes.length} concepts` },
-  game:       { name: "Mini game",      icon: "play",        btn: "Play",         title: (w) => `${(GAME[w.game_type] || GAME.speed_match)[0]} · ${w.seconds}s` },
-};
-
-function openWidget(w) {
-  // shortcut: backend chỉ trả loại game + thời gian, chưa có câu hỏi -> chơi bằng Active recall của môn; khi backend gửi nội dung game thì vẽ riêng
-  if (w.kind === "game") {
-    if (!state.nb.course) return toast("Open a course notebook to play");
-    recallCfg.form = (GAME[w.game_type] || GAME.speed_match)[1];
-    return openModule("recall");
-  }
-  $("#studioTitle").textContent = WIDGET_UI[w.kind].name;
-  $("#studioBack").hidden = false;
-  studioBody.onclick = null; studioBody.onchange = null;
-  if (!studioDialog.open) studioDialog.showModal();
-  if (w.kind === "quiz") return runRecall(w.set);
-  const head = `<p class="muted small">${esc(w.topic)}</p>`;
-  if (w.kind === "flashcards") {
-    studioBody.innerHTML = head + `<div class="studio-result"></div>`;
-    return showFlashcards(w.cards, $(".studio-result", studioBody));
-  }
-  if (w.kind === "roadmap") {
-    studioBody.innerHTML = head + (w.steps.length ? `<ol class="roadmap">${w.steps.map(s => `<li><b>${esc(s.title)}</b>
-        <small class="muted">${s.after.length ? "After: " + esc(s.after.join(", ")) : "Start here"}</small></li>`).join("")}</ol>`
-      : `<div class="empty-note">The roadmap came back empty. Ask again with the topics you need to cover.</div>`);
-    return stagger(studioBody, ".roadmap li", 40);
-  }
-  studioBody.innerHTML = head + knowledgeMapSVG(w);   // map
-}
-
-/* Bản đồ kiến thức: các khái niệm xếp trên một vòng tròn, đường nối = liên kết. Tên đầy đủ trong <title> (di chuột để xem). */
-function knowledgeMapSVG(w) {
-  if (!w.nodes.length) return `<div class="empty-note">No linked concepts for ${esc(w.topic)} yet. They appear as you study, save notes and make flashcards.</div>`;
-  const n = w.nodes.length, r = n > 1 ? 120 : 0, pos = {};
-  w.nodes.forEach((v, k) => { const a = 2 * Math.PI * k / n - Math.PI / 2; pos[v.id] = [200 + r * Math.cos(a), 150 + r * Math.sin(a)]; });
-  const lines = w.edges.map(e => `<line x1="${pos[e.from][0]}" y1="${pos[e.from][1]}" x2="${pos[e.to][0]}" y2="${pos[e.to][1]}"/>`).join("");
-  const dots = w.nodes.map(v => { const [x, y] = pos[v.id], label = v.label.length > 22 ? v.label.slice(0, 21) + "…" : v.label;
-    return `<g><title>${esc(v.label)}</title><circle cx="${x}" cy="${y}" r="6"/><text x="${x}" y="${y + 20}" text-anchor="middle">${esc(label)}</text></g>`; }).join("");
-  return `<svg class="kmap" viewBox="0 0 400 310" role="img" aria-label="Knowledge map of ${esc(w.topic)}: ${n} concepts, ${w.edges.length} links">${lines}${dots}</svg>`;
-}
-
-/* Hạn mức token AI còn lại (gói "done" của server agent). Dưới 10% thì đổi màu cảnh báo. */
 function showQuota(q) {
   if (!q || !(q.token_limit > 0)) return;
   const el = $("#quotaNote");
@@ -442,212 +382,306 @@ function showQuota(q) {
   el.classList.toggle("low", q.remaining_tokens < q.token_limit * 0.1);
   el.hidden = false;
 }
-$("#studioBack").onclick = () => openModule(null);
-$("#studioClose").onclick = () => studioDialog.close();
-// đóng hộp thoại: bỏ "/<module>" khỏi URL; ở tổng quan thì vẽ lại tiến độ (vừa luyện tập xong)
-studioDialog.addEventListener("close", () => {
-  if (current.view !== "notebook" || !state.nb) return;
-  if (current.params[1] && current.params[1] !== "chat") history.replaceState(null, "", `#/nb/${state.nb.id}`);
-  if (viewNb.dataset.screen === "overview") renderOverview();
-});
 
-// dùng chung: nhóm nút chọn-một (vệt kính trượt tự gắn vào .seg – js/motion.js)
-const segHTML = (name, opts, val) => `<div class="seg seg-wide" role="radiogroup" aria-label="${name}">${opts.map(([v, label]) =>
-  `<button type="button" role="radio" data-seg="${name}" data-val="${v}" class="${v == val ? "on" : ""}" aria-checked="${v == val}">${label}</button>`).join("")}</div>`;
-// gọi trong onclick của khung: trả về true nếu đã xử lý một nút seg
-function segClick(e, box, cfg) {
-  const b = e.target.closest("[data-seg]"); if (!b) return false;
-  cfg[b.dataset.seg] = isNaN(+b.dataset.val) ? b.dataset.val : +b.dataset.val;
-  $$(`[data-seg="${b.dataset.seg}"]`, box).forEach(x => { const on = x === b; x.classList.toggle("on", on); x.setAttribute("aria-checked", on); });
-  return true;
+/* Hết checklist -> hỏi xác nhận (server CHƯA đổi roadmap/lịch cho tới khi người dùng xác nhận) */
+function showGoalBar(g) {
+  const bar = $("#goalBar");
+  bar.innerHTML = `${ico("check")}<span>${esc(g.banner_message)} Mark the lesson done and save a summary note?</span>
+    <button type="button" class="btn ghost small" data-goal="0">Not yet</button><button type="button" class="btn green small" data-goal="1">Yes, mark done</button>`;
+  bar.dataset.session = g.session_id || state.chatId;
+  bar.hidden = false;
+}
+$("#goalBar").addEventListener("click", safe(async (e) => {
+  const b = e.target.closest("[data-goal]"); if (!b) return;
+  const yes = b.dataset.goal === "1", bar = $("#goalBar");
+  await API.confirmGoal(bar.dataset.session, yes);
+  bar.hidden = true;
+  if (yes) { toast("Lesson done – summary saved to Notes"); loadRoadmap(); }
+}));
+
+/* Danh sách chat cũ của notebook (menu ở thanh tab) */
+const chatInNotebook = (c) => state.nb.course ? c.folder === state.nb.course : !state.courses.some(x => x.name === c.folder);
+$("#chatsBtn").onclick = safe(async () => {
+  const menu = $("#chatsMenu");
+  if (!menu.hidden) return closeChatsMenu();
+  if (isGuest()) { menu.innerHTML = `<p class="muted small empty"><a href="#/welcome">Sign up</a> to keep your chats.</p>`; }
+  else {
+    const list = (await API.listChats()).filter(chatInNotebook);
+    menu.innerHTML = list.map(c => `<button type="button" data-open-chat="${esc(c.id)}" class="${state.chatId === c.id ? "on" : ""}">${ico("chat")}<span class="ellipsis">${esc(c.title)}</span></button>`).join("")
+      || `<p class="muted small empty">No chats yet.</p>`;
+  }
+  menu.hidden = false; $("#chatsBtn").setAttribute("aria-expanded", "true"); $("button", menu)?.focus();
+});
+function closeChatsMenu() { $("#chatsMenu").hidden = true; $("#chatsBtn").setAttribute("aria-expanded", "false"); }
+document.addEventListener("click", (e) => { if (!e.target.closest("#chatsMenu, #chatsBtn")) closeChatsMenu(); });
+$("#chatsMenu").addEventListener("keydown", (e) => { if (e.key === "Escape") { closeChatsMenu(); $("#chatsBtn").focus(); } });
+$("#chatsMenu").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-open-chat]"); if (!b) return;
+  closeChatsMenu(); openChat(b.dataset.openChat);
+});
+const openChat = safe(async (id) => {
+  const c = await API.getChat(id);
+  if (viewNb.dataset.tab !== "chat") await navigate(`#/nb/${state.nb.id}/chat`);
+  const msgs = c.messages || [], old = readChatCache()[c.id] || [];
+  const same = (o, m) => o && o.role === m.role && (o.text === m.text || old.length === msgs.length);
+  state.chatId = c.id; lessonId = null; msgStore = msgs.map((m, i) => same(old[i], m) ? { ...old[i], text: m.text } : { role: m.role, text: m.text });
+  $("#goalBar").hidden = true;
+  // checklist của buổi học (nếu có) không nằm trong lịch sử tin nhắn: lấy lại và gắn vào câu trả lời cuối
+  const plan = await API.checklist(c.id).catch(() => null);
+  if (plan?.items?.length) {
+    lessonId = plan.lesson_id || null;
+    const last = [...msgStore].reverse().find(m => m.role === "assistant");
+    if (last) last.widgets = [...(last.widgets || []).filter(w => w.kind !== "checklist"), toWidget({ widget_type: "session_checklist", ...plan })];
+    if (plan.goal_reached && !plan.confirmed) showGoalBar({ session_id: plan.session_id || c.id, banner_message: `You finished “${plan.goal_title}”.` });
+  }
+  renderMessages();
+});
+$("#newChatBtn").onclick = async () => { if (viewNb.dataset.tab !== "chat") await navigate(`#/nb/${state.nb.id}/chat`); startNewChat(); chatComposer.focus(); };
+
+// Câu trả lời kèm thẻ / quiz / roadmap / bản đồ: ghi chú chứa cả nội dung đó, không chỉ câu dẫn "Here you go"
+function noteText(m) {
+  const parts = [m.text];
+  for (const w of m.widgets || []) {
+    if (w.kind === "flashcards") parts.push(`**Flashcards · ${w.topic}**\n` + w.cards.map(c => `- ${c.front} — ${c.back}`).join("\n"));
+    if (w.kind === "quiz") parts.push(`**${w.topic}**\n` + w.questions.map((q, k) => `${k + 1}. ${q.question || q.prompt || ""}` + (q.options || []).map(o => `\n   - ${o}`).join("")).join("\n"));
+    if (w.kind === "roadmap") parts.push(`**${w.topic}**\n` + w.steps.map((s, k) => `${k + 1}. ${s.title}`).join("\n"));
+    if (w.kind === "map") parts.push(`**${w.topic}**\n` + w.nodes.map(n => `- ${n.label}`).join("\n"));
+  }
+  return parts.filter(Boolean).join("\n\n");
 }
 
-/* ---------- Active recall: chọn dạng câu hỏi + số câu + nguồn -> làm bài ---------- */
-const RECALL_FORMS = [["mix", "Mix of all"], ["quiz", "Quiz"], ["short", "Short answer"], ["connect", "Idea connections"]];
-const FORM_NOTE = { mix: "A bit of everything.", quiz: "Single choice, multiple choice and true / false. Checked instantly.",
-  short: "Answer in your own words. The AI grades it, and you can overrule it.", connect: "Match each term to its meaning. Each set of 4 counts as 2 questions." };
-const recallCfg = { form: "mix", count: 5 };
-const recallSetup = safe(async () => {
-  const hist = await API.recallHistory(state.nb.course);
-  const FORM_NAME = Object.fromEntries(RECALL_FORMS);
-  studioBody.innerHTML = `
-    <div class="field"><span>Question type</span>${segHTML("form", RECALL_FORMS, recallCfg.form)}</div>
-    <p class="muted small" id="formNote">${FORM_NOTE[recallCfg.form]}</p>
-    <div class="field"><span>How many</span>${segHTML("count", [[5, "5"], [10, "10"], [15, "15"]], recallCfg.count)}</div>
-    <div class="field"><span>From these sources</span><div class="src-pick"></div></div>
-    <button type="button" class="send" id="recallGo">${ico("recall")}Start</button>
-    <h4 class="sub-title">Your past sets</h4>
-    ${hist.length ? `<ul class="history">${hist.map(h => `<li><span>${esc(FORM_NAME[h.form] || h.form)} · ${h.count} questions</span>
-        <b class="num">${h.score} / ${h.total}</b><small class="muted num">${esc(h.created)}</small></li>`).join("")}</ul>`
-      : `<p class="muted small">No sets yet. Your scores show up here.</p>`}`;
-  renderSourcePickers();
-  studioBody.onclick = (e) => { if (segClick(e, studioBody, recallCfg)) $("#formNote").textContent = FORM_NOTE[recallCfg.form]; };
-  $("#recallGo").onclick = safe(async () => {
-    const ids = selectedIds();
-    if (!ids.length) return toast("Tick at least one source first");
-    studioBody.innerHTML = `<div class="empty-note"><span class="spinner"></span> Writing your questions…</div>`;
-    runRecall(await API.recall({ course: state.nb.course, source_ids: ids, form: recallCfg.form, count: recallCfg.count }));
-  });
-});
+/* Nút trong câu trả lời */
+messagesEl.addEventListener("click", safe(async (e) => {
+  const save = e.target.closest("[data-save-note]");
+  if (save) {
+    const m = msgStore[+save.dataset.saveNote];
+    const q = msgStore[+save.dataset.saveNote - 1]?.text || "";
+    await API.addNote({ course: state.nb.course, title: q.slice(0, 80) || "Saved answer", text: noteText(m), chat_id: state.chatId, lesson_id: lessonId || undefined });
+    m.saved = true; renderMessages(); toast("Saved to Notes");
+    return;
+  }
+  const rt = e.target.closest("[data-retry]");
+  if (rt) { const i = +rt.dataset.retry, text = msgStore[i].retry; msgStore.splice(i - 1, 2); renderMessages(); return sendMessage(text); }
+  const fb = e.target.closest("[data-fb]");
+  if (fb) {
+    const [i, v] = fb.dataset.fb.split(":").map(Number), m = msgStore[i];
+    m.useful = v === 1;
+    await API.feedback({ chat_id: state.chatId, message_index: i, useful: m.useful, model: m.model });
+    renderMessages(); return toast("Thanks for the feedback!");
+  }
+  const cite = e.target.closest("[data-cite]");
+  if (cite) {
+    const [i, j] = cite.dataset.cite.split(":").map(Number), c = msgStore[i].citations[j];
+    const s = state.sources.find(x => (c.source_id && x.id === c.source_id) || x.name === c.source);
+    return s ? openPreview(s.id, c.page) : toast(`${c.source}${c.page ? ", page " + c.page : ""}: “${(c.snippet || "").slice(0, 140)}”`);
+  }
+  const wb = e.target.closest("[data-chat-widget]");
+  if (wb) { const [i, j] = wb.dataset.chatWidget.split(":").map(Number); return openWidget(msgStore[i].widgets[j]); }
+  const cc = e.target.closest("[data-concept]");
+  if (cc) { const [i, j, k] = cc.dataset.concept.split(":").map(Number); return openConcept(cc, msgStore[i].widgets[j].concepts[k]); }
+  const qc = e.target.closest("[data-qc]");
+  if (qc) return answerQuickCheck(qc);
+}));
 
-/* Làm một bộ câu hỏi. Mỗi mục: single / truefalse chấm ngay khi bấm; multi / short / connect bấm "Check".
-   Điểm: mỗi câu 1, bộ nối ý 2 (chia đều theo cặp). Làm hết thì "Finish" lưu điểm (cập nhật Progress của notebook). */
-function runRecall(set) {
-  const pts = (it) => it.type === "connect" ? 2 : 1;
-  const res = set.items.map(() => null);          // điểm đạt được của từng mục (null = chưa trả lời)
-  const total = set.items.reduce((n, it) => n + pts(it), 0);
-  const concepts = [];
-  const card = (it, i) => {
-    const head = `<b>${i + 1}. ${esc(it.q || "Match each term to its meaning")}</b>`;
-    if (it.type === "single") return head + it.options.map((o, j) => `<button type="button" class="option" data-i="${i}" data-o="${j}">${esc(o)}</button>`).join("");
-    if (it.type === "truefalse") return head + `<div class="tf"><button type="button" class="option" data-i="${i}" data-tf="1">True</button><button type="button" class="option" data-i="${i}" data-tf="0">False</button></div>`;
-    if (it.type === "multi") return head + it.options.map((o, j) => `<button type="button" class="option" data-i="${i}" data-m="${j}" aria-pressed="false">${esc(o)}</button>`).join("")
-      + `<button type="button" class="pill-btn check-btn" data-check="${i}">Check</button>`;
-    if (it.type === "short") return head + `<label class="field"><span class="sr">Your answer</span><textarea rows="2" data-short="${i}" maxlength="500" placeholder="Type your answer"></textarea></label>
-      <button type="button" class="pill-btn check-btn" data-check="${i}">Check</button><div class="short-result" data-sr="${i}"></div>`;
-    return head + `<div data-conn="${i}"></div><button type="button" class="pill-btn check-btn" data-check="${i}" disabled>Check</button>`;
-  };
-  studioBody.innerHTML = `<p class="muted small recall-status" id="recallStatus" aria-live="polite"></p>
-    <div class="studio-result">${set.items.map((it, i) => `<div class="quiz-q" data-q="${i}">${card(it, i)}</div>`).join("")}</div>
-    <div class="planner-actions"><button type="button" class="pill-btn" id="recallAgain">${ico("refresh")}New set</button>
-      <button type="button" class="send" id="recallFinish" disabled>Finish</button></div>`;
-  const conns = {};
-  set.items.forEach((it, i) => { if (it.type === "connect")
-    conns[i] = mountConnections($(`[data-conn="${i}"]`, studioBody), it.terms, it.meanings, (ok) => ($(`[data-check="${i}"]`, studioBody).disabled = !ok)); });
-  const status = () => {
-    const done = res.filter(r => r !== null).length, got = res.reduce((n, r) => n + (r || 0), 0);
-    $("#recallStatus").textContent = `${done} of ${set.items.length} answered · ${Math.round(got * 10) / 10} / ${total} points`;
-    $("#recallFinish").disabled = done < set.items.length;
-  };
-  const lock = (i) => $$(`[data-q="${i}"] button:not([data-override]), [data-q="${i}"] textarea`, studioBody).forEach(x => (x.disabled = true));
-  const mark = (i, ok, concept) => { res[i] = ok ? pts(set.items[i]) : 0; if (concept) concepts.push({ name: concept, correct: ok }); lock(i); status(); };
-  studioBody.onclick = safe(async (e) => {
-    const o = e.target.closest(".option");
-    if (o && !o.disabled) {
-      const i = +o.dataset.i, it = set.items[i];
-      if ("m" in o.dataset) { const on = o.getAttribute("aria-pressed") !== "true"; o.setAttribute("aria-pressed", on); o.classList.toggle("picked", on); return; }
-      pop(o);
-      if (it.type === "single") {
-        $$(`[data-i="${i}"][data-o]`, studioBody)[it.answer].classList.add("right");
-        if (+o.dataset.o !== it.answer) o.classList.add("wrong");
-        return mark(i, +o.dataset.o === it.answer);
-      }
-      const pick = o.dataset.tf === "1";
-      $(`[data-i="${i}"][data-tf="${it.answer ? 1 : 0}"]`, studioBody).classList.add("right");
-      if (pick !== it.answer) o.classList.add("wrong");
-      return mark(i, pick === it.answer, it.concept);
-    }
-    const c = e.target.closest("[data-check]");
-    if (c && !c.disabled) {
-      const i = +c.dataset.check, it = set.items[i];
-      if (it.type === "multi") {
-        const picked = $$(`[data-i="${i}"][data-m]`, studioBody).filter(x => x.getAttribute("aria-pressed") === "true").map(x => +x.dataset.m);
-        if (!picked.length) return toast("Pick at least one answer");
-        $$(`[data-i="${i}"][data-m]`, studioBody).forEach(x => { const j = +x.dataset.m; x.classList.remove("picked");
-          if (it.answer.includes(j)) x.classList.add("right"); else if (picked.includes(j)) x.classList.add("wrong"); });
-        return mark(i, picked.length === it.answer.length && picked.every(j => it.answer.includes(j)));
-      }
-      if (it.type === "connect") {
-        const got = conns[i].pairs(); conns[i].grade(it.answer);
-        const right = got.filter((x, k) => x === it.answer[k]).length;
-        it.terms.forEach((t, k) => concepts.push({ name: t, correct: got[k] === it.answer[k] }));
-        res[i] = right / it.terms.length * 2; lock(i); return status();
-      }
-      // tự luận: AI chấm -> nhãn "AI-graded", nhận xét, đáp án mẫu; sai thì cho người dùng "Mark as correct"
-      const ans = $(`[data-short="${i}"]`, studioBody).value.trim();
-      if (!ans) return toast("Write an answer first");
-      c.disabled = true; c.textContent = "Checking…";
-      let g;
-      try { g = await API.gradeShort(set.id, i, ans); } catch (err) { c.disabled = false; c.textContent = "Check"; throw err; }
-      c.remove();
-      $(`[data-sr="${i}"]`, studioBody).innerHTML = `<div class="${g.correct ? "success" : "warning"}">${ico(g.correct ? "check" : "alert")}<span>
-          <span class="route">AI-graded</span> ${esc(g.feedback)}<br><small>Model answer: ${esc(g.model_answer)}</small></span></div>
-        ${g.correct ? "" : `<button type="button" class="pill-btn" data-override="${i}">I was right – mark as correct</button>`}`;
-      return mark(i, g.correct, it.concept);
-    }
-    const ov = e.target.closest("[data-override]");
-    if (ov) {                                    // người dùng sửa điểm AI chấm (chỉ luyện tập, không ảnh hưởng phần thưởng)
-      const i = +ov.dataset.override; res[i] = 1;
-      const c2 = concepts.find(x => x.name === set.items[i].concept); if (c2) c2.correct = true;
-      ov.replaceWith(Object.assign(document.createElement("small"), { className: "muted", textContent: "Marked as correct by you." }));
-      return status();
-    }
-    if (e.target.closest("#recallAgain")) return recallSetup();
-    if (e.target.closest("#recallFinish")) {
-      const score = Math.round(res.reduce((n, r) => n + r, 0) * 10) / 10;
-      await API.recallResult(set.id, { score, total, concepts });
-      studioBody.innerHTML = `<div class="success">${ico("check")}<span>You scored <b class="num">${score} / ${total}</b>. ${score / total >= .8 ? "Great recall." : "Practise the red ones again soon – spacing helps."}</span></div>
-        <div class="planner-actions"><button type="button" class="pill-btn" data-module-back>Done</button><button type="button" class="send" id="recallAgain">${ico("refresh")}New set</button></div>`;
-      pop($(".success", studioBody));
-    }
-    if (e.target.closest("[data-module-back]")) studioDialog.close();
-  });
-  status();
-  stagger(studioBody, ".quiz-q", 50);
+/* Quick check trong bài học: chấm ở server (cập nhật mức thành thạo) */
+async function answerQuickCheck(btn) {
+  const [i, j] = btn.dataset.qc.split(":").map(Number), w = msgStore[i].widgets[j];
+  const body = { note_id: w.note_id, node_id: w.node_id, course: w.source_course || state.nb.course, concept: w.concept, expected_answer: w.expected_answer };
+  if ("qcOpt" in btn.dataset) Object.assign(body, { selected_index: +btn.dataset.qcOpt, answer_index: w.answer_index });
+  else { const v = $(`[data-qc-input="${i}:${j}"]`).value.trim(); if (!v) return toast("Type an answer first"); body.student_answer = v; }
+  btn.disabled = true;
+  const r = await API.quickCheck(body);
+  w.result = { correct: !!(r.correct ?? r.isCorrect) };
+  renderMessages();
 }
 
-/* ---------- Flashcards ---------- */
-const flashSetup = () => {
-  studioBody.innerHTML = `<div class="field"><span>From these sources</span><div class="src-pick"></div></div>
-    <button type="button" class="send" id="flashGo">${ico("cards")}Make cards</button><div id="studioResult" class="studio-result"></div>`;
-  renderSourcePickers();
-  $("#flashGo").onclick = safe(async () => {
-    const ids = selectedIds();
-    if (!ids.length) return toast("Tick at least one source first");
-    showFlashcards(await API.flashcards(ids, 6), $("#studioResult"));
+/* Khái niệm mới: bấm chip -> giải thích ngắn + Learn more (chat mới) / Save (lưu vào Little Facts) */
+let conceptPop = null;
+function openConcept(chip, c) {
+  conceptPop?.remove();
+  conceptPop = Object.assign(document.createElement("div"), { className: "card concept-pop", popover: "auto" });
+  conceptPop.innerHTML = `<b>${esc(c.term)}</b><p class="muted small">${esc(c.short_explanation || "A new idea in this answer.")}</p>
+    <div class="actions" style="margin:0"><button type="button" class="btn small" data-c-save>${ico("bookmark")}Save</button><button type="button" class="btn primary small" data-c-learn>Learn more</button></div>`;
+  document.body.append(conceptPop); conceptPop.showPopover();
+  const r = chip.getBoundingClientRect();
+  conceptPop.style.left = Math.max(8, Math.min(innerWidth - conceptPop.offsetWidth - 8, r.left)) + "px";
+  conceptPop.style.top = (r.bottom + conceptPop.offsetHeight + 8 < innerHeight ? r.bottom + 6 : r.top - conceptPop.offsetHeight - 6) + "px";
+  conceptPop.onclick = safe(async (e) => {
+    if (e.target.closest("[data-c-save]")) {
+      // lưu vào notebook đang mở (notebook mặc định "Little Facts" của server không phải notebook nào của người dùng nên không ai thấy)
+      const into = state.nb.course || c.default_notebook || "Little Facts";
+      await API.saveConcept({ term: c.term, explanation: c.short_explanation, notebook: into, chat_id: state.chatId });
+      conceptPop.hidePopover(); toast(`Saved “${c.term}” to ${into} notes`);
+    }
+    if (e.target.closest("[data-c-learn]")) {
+      const d = await API.discoverConcept(c.term, state.nb.course);
+      conceptPop.hidePopover(); startNewChat(); setMode("tutor"); sendMessage(d.initial_prompt || `Teach me ${c.term}`);
+    }
   });
-};
-function showFlashcards(cards, box) {
+}
+
+/* Chọn chữ trong câu trả lời -> thanh nhỏ: "Save to note" / "Explain more" */
+const selBar = Object.assign(document.createElement("div"), { className: "card concept-pop", popover: "manual" });
+selBar.style.flexDirection = "row"; selBar.style.width = "auto"; selBar.style.padding = "6px";
+selBar.innerHTML = `<button type="button" class="btn small ghost" data-sel="save">${ico("bookmark")}Save to note</button><button type="button" class="btn small ghost" data-sel="explain">${ico("sparkle")}Explain more</button>`;
+document.body.append(selBar);
+messagesEl.addEventListener("mouseup", () => setTimeout(() => {
+  const s = getSelection(), text = s.toString().trim();
+  if (!text || text.length < 3 || !s.anchorNode?.parentElement?.closest(".msg.bot .md")) return selBar.hidePopover?.();
+  selBar.dataset.text = text.slice(0, 2000);
+  $("[data-sel=save]", selBar).hidden = !state.nb?.course || isGuest();
+  selBar.showPopover();
+  const r = s.getRangeAt(0).getBoundingClientRect();
+  selBar.style.left = Math.max(8, Math.min(innerWidth - selBar.offsetWidth - 8, r.left)) + "px";
+  selBar.style.top = Math.max(8, r.top - selBar.offsetHeight - 6) + "px";
+}));
+document.addEventListener("mousedown", (e) => { if (!e.target.closest(".concept-pop")) { if (selBar.matches(":popover-open")) selBar.hidePopover(); } });
+selBar.addEventListener("click", safe(async (e) => {
+  const b = e.target.closest("[data-sel]"); if (!b) return;
+  const text = selBar.dataset.text; selBar.hidePopover();
+  if (b.dataset.sel === "save") { await API.addNote({ course: state.nb.course, title: text.slice(0, 60), text, chat_id: state.chatId }); return toast("Saved to Notes"); }
+  sendMessage(`Explain this in more detail: "${text}"`);
+}));
+
+/* Widget lớn mở trong hộp thoại */
+function openWidget(w) {
+  if (w.kind === "flashcards") return showFlashcards(openSheet(w.topic, ""), w.cards.map(c => ({ front: c.front, back: c.back })));
+  if (w.kind === "quiz") return runReview(openSheet(w.topic, ""), w.questions.map(q => ({ type: "mcq", question: q.question, options: q.options, answer_index: q.answer_index, explanation: q.explanation })), true);
+  if (w.kind === "roadmap") return openSheet(w.topic, `<ol class="timeline">${w.steps.map(s => `<li><span class="dot" aria-hidden="true"></span><div><b>${esc(s.title)}</b><small>${s.after.length ? "After: " + esc(s.after.join(", ")) : "Start here"}</small></div></li>`).join("")}</ol>`);
+  openSheet(w.topic, knowledgeMapSVG(w));
+}
+
+/* Bản đồ kiến thức: khái niệm xếp trên vòng tròn, đường nối = liên kết. Tên đầy đủ trong <title>. */
+function knowledgeMapSVG(w) {
+  if (!w.nodes.length) return `<p class="muted">No linked concepts yet. They appear as you save notes and finish lessons.</p>`;
+  const n = w.nodes.length, r = n > 1 ? 130 : 0, pos = {};
+  w.nodes.forEach((v, k) => { const a = 2 * Math.PI * k / n - Math.PI / 2; pos[v.id] = [210 + r * Math.cos(a), 165 + r * Math.sin(a)]; });
+  const lines = w.edges.map(e => `<line x1="${pos[e.from][0]}" y1="${pos[e.from][1]}" x2="${pos[e.to][0]}" y2="${pos[e.to][1]}"/>`).join("");
+  const dots = w.nodes.map(v => { const [x, y] = pos[v.id], label = v.label.length > 22 ? v.label.slice(0, 21) + "…" : v.label;
+    return `<g><title>${esc(v.label)}</title><circle cx="${x}" cy="${y}" r="6"/><text x="${x}" y="${y + 20}" text-anchor="middle">${esc(label)}</text></g>`; }).join("");
+  return `<svg class="kmap" viewBox="0 0 420 340" role="img" aria-label="Knowledge map: ${n} concepts, ${w.edges.length} links">${lines}${dots}</svg>`;
+}
+
+/* =====================================================================
+ * NOTES – danh sách (giấy kẻ dòng) hoặc đồ thị
+ * ===================================================================== */
+let notesView = "list";
+const renderNotes = safe(async () => {
+  const pane = $("#notesPane"), nb = state.nb;
+  pane.innerHTML = `<div class="notes-head"><div class="seg" role="radiogroup" aria-label="View">
+      <button type="button" role="radio" data-notes-view="list" class="${notesView === "list" ? "on" : ""}" aria-checked="${notesView === "list"}">${ico("list")} List</button>
+      <button type="button" role="radio" data-notes-view="graph" class="${notesView === "graph" ? "on" : ""}" aria-checked="${notesView === "graph"}">${ico("graph")} Graph</button></div>
+      <span class="grow"></span><button type="button" class="btn small" data-share-notes>${ico("people")}Share notes</button></div>
+    <div id="notesBody"><span class="spinner"></span></div>`;
+  const body = $("#notesBody");
+  if (notesView === "graph") {
+    const g = await API.graph(nb.course);
+    body.innerHTML = knowledgeMapSVG(toWidget({ widget_type: "dot_map_canvas", ...g }));
+    return;
+  }
+  const notes = await API.listNotes(nb.course);
+  if (state.nb !== nb) return;
+  body.innerHTML = notes.map(n => `<article class="note ruled">
+      ${n.title ? `<h3>${esc(n.title)}</h3>` : ""}<div class="md">${richText(n.text || n.main_theory || "")}</div>
+      <div class="note-foot">${(n.tags || []).map(t => `<span class="chip">${esc(t)}</span>`).join("")}${n.is_finalized ? `<span class="chip green">Lesson summary</span>` : ""}
+        <span class="grow"></span><small class="muted">${esc((n.created_at || n.created || "").slice(0, 10))}</small>
+        <button type="button" class="icon-btn" data-del-note="${esc(n.id)}" aria-label="Delete note" title="Delete">${ico("trash")}</button></div></article>`).join("")
+    || `<div class="empty-state ruled card"><span class="hand">No notes yet</span>Press <b>Save to notes</b> under an answer, or select text in an answer to save just that part.</div>`;
+  typesetMath(body);
+});
+$("#notesPane").addEventListener("click", safe(async (e) => {
+  const v = e.target.closest("[data-notes-view]"); if (v) { notesView = v.dataset.notesView; return renderNotes(); }
+  const d = e.target.closest("[data-del-note]");
+  if (d) { if (!(await ask("Delete this note?", "It will be removed from this notebook."))) return; await API.deleteNote(d.dataset.delNote); return renderNotes(); }
+  if (e.target.closest("[data-share-notes]")) return shareDialog("notes");   // js/community.js
+}));
+
+/* =====================================================================
+ * REVIEW – thẻ đến hạn (SM-2) + bài luyện nhanh (server tạo và chấm)
+ * ===================================================================== */
+const renderReviewHome = safe(async () => {
+  const pane = $("#reviewPane"), nb = state.nb;
+  pane.innerHTML = `<span class="spinner"></span>`;
+  const due = await API.dueFlashcards(nb.course);
+  if (state.nb !== nb) return;
+  pane.innerHTML = `<div class="card" style="margin-bottom:14px"><div class="card-head"><h2 class="hand">Flashcards due</h2></div>
+      ${due.length ? `<p>${plural(due.length, "card")} ready to review.</p><div class="actions"><button type="button" class="btn primary" data-start-cards>${ico("cards")}Review cards</button></div>`
+        : `<p class="muted">Nothing due. Cards come back here when it's time to see them again.</p>`}</div>
+    <div class="card"><div class="card-head"><h2 class="hand">Practice quiz</h2></div>
+      <p class="muted">A short mix of questions from your notes and finished lessons. Your score updates your roadmap.</p>
+      <div class="actions"><button type="button" class="btn primary" data-start-quiz>${ico("recall")}Start a quiz</button></div></div>`;
+  pane.onclick = (e) => {
+    if (e.target.closest("[data-start-cards]")) return startCards(due);
+    if (e.target.closest("[data-start-quiz]")) return startQuiz();
+  };
+});
+const startCards = safe(async (due) => {
+  due ||= await API.dueFlashcards(state.nb.course);
+  if (!due.length) return toast("No flashcards are due right now");
+  showFlashcards($("#reviewPane"), due, true);
+});
+const startQuiz = safe(async () => {
+  const pane = $("#reviewPane");
+  pane.innerHTML = `<span class="spinner"></span> Writing your questions…`;
+  const set = await API.makeReview(state.nb.course, "mix", 6);
+  if (!set.items?.length) { pane.innerHTML = `<div class="empty-state card ruled"><span class="hand">Not enough to quiz you on yet</span>Save a few notes or finish a lesson first.</div>`; return; }
+  runReview(pane, set.items);
+});
+
+/* Thẻ ghi nhớ. srs = true: thẻ thật từ server -> nút Again/Hard/Good/Easy gửi POST /api/flashcards/review */
+function showFlashcards(box, cards, srs = false) {
   let i = 0, flipped = false;
   const draw = () => {
-    box.innerHTML = `<button class="flash ${flipped ? "flipped" : ""}" id="card">${esc(flipped ? cards[i].back : cards[i].front)}</button>
-      <p class="muted center small">${i + 1} / ${cards.length} · click the card to flip</p>
-      <div class="center"><button class="pill-btn" id="prev" aria-label="Previous card">${ico("arrow-left")}</button> <button class="pill-btn" id="next" aria-label="Next card">${ico("arrow-right")}</button></div>`;
-    $("#card").onclick = () => { flipped = !flipped; draw(); $("#card").classList.add("turn"); };
-    $("#prev").onclick = () => { i = (i - 1 + cards.length) % cards.length; flipped = false; draw(); };
-    $("#next").onclick = () => { i = (i + 1) % cards.length; flipped = false; draw(); };
+    if (i >= cards.length) { box.innerHTML = `<div class="empty-state"><span class="hand">All done!</span>See you at the next review.</div>`; if (srs) box.onclick = null; return; }
+    const c = cards[i];
+    box.innerHTML = `<button type="button" class="flash ${flipped ? "back turn" : ""}" data-flip>${esc(flipped ? c.back : c.front)}</button>
+      <p class="muted center small" style="margin-top:8px">${i + 1} / ${cards.length} · tap the card to flip</p>
+      ${srs && flipped ? `<div class="rate-row">${["again", "hard", "good", "easy"].map(r => `<button type="button" class="btn small ${r === "good" ? "primary" : ""}" data-rate="${r}">${r[0].toUpperCase() + r.slice(1)}</button>`).join("")}</div>`
+        : !srs ? `<div class="rate-row"><button type="button" class="btn small" data-step="-1" aria-label="Previous">${ico("arrow-left")}</button><button type="button" class="btn small" data-step="1" aria-label="Next">${ico("arrow-right")}</button></div>` : ""}`;
   };
+  box.onclick = safe(async (e) => {
+    if (e.target.closest("[data-flip]")) { flipped = !flipped; return draw(); }
+    const st = e.target.closest("[data-step]"); if (st) { i = (i + +st.dataset.step + cards.length) % cards.length; flipped = false; return draw(); }
+    const r = e.target.closest("[data-rate]"); if (r) { await API.reviewFlashcard(cards[i].id, r.dataset.rate); i++; flipped = false; draw(); }
+  });
   draw();
 }
 
-/* ---------- Notes ---------- */
-const showNotes = safe(async () => {
-  const notes = await API.listNotes(state.nb.course || "");
-  // notebook cộng đồng: ghi chú của người đăng (chỉ đọc) ở trên, ghi chú riêng của tôi ở dưới
-  const shared = state.nb.detail?.notes || [];
-  // ghi chú thường là câu trả lời của trợ lý -> hiển thị Markdown / công thức như trong chat
-  studioBody.innerHTML = (shared.length ? `<p class="muted small">From the author</p>` + shared.map(n => `<div class="note shared"><div class="md">${richText(n.text)}</div></div>`).join("")
-      + `<p class="muted small">Your notes</p>` : "")
-    + notes.map(n => `<div class="note">
-      <div class="md">${richText(n.text)}</div>
-      ${(n.citations || []).length ? `<div class="cites">${n.citations.map(c => `<span class="cite static">${esc(c.source)}${c.page ? " · p." + esc(c.page) : ""}</span>`).join("")}</div>` : ""}
-      <div class="note-foot"><small class="muted">${esc(n.created || "")}</small><button class="hide-btn" data-del-note="${n.id}" aria-label="Delete note" title="Delete">${ico("trash")}</button></div>
-    </div>`).join("") + (notes.length ? "" : `<div class="empty-note">No notes yet. Press <b>Save to notes</b> under an answer to keep it here.</div>`);
-  typesetMath(studioBody);
-  studioBody.onclick = safe(async (e) => {
-    const d = e.target.closest("[data-del-note]"); if (!d) return;
-    await API.deleteNote(d.dataset.delNote); showNotes();
-  });
-});
-
-/* ---------- Resources ---------- */
-let studioRecs = [];
-const showResources = safe(async () => {
-  studioRecs = await API.recommendations(state.nb.tag || state.nb.course);   // notebook cộng đồng: theo thẻ môn thật
-  studioBody.innerHTML = `<p class="muted small">Picked for ${esc(state.nb.name)}. Thumbs-down hides a suggestion.</p>`
-    + (studioRecs.map(recCardHTML).join("") || `<div class="empty-note">No suggestions yet.</div>`);
-  stagger(studioBody, ".rec", 50);
-});
-
-/* ---------- Plan this course: bản nháp chỉ cho môn này -> sang Plan bước duyệt ---------- */
-function planSetup() {
-  studioBody.innerHTML = `<p>Draft study sessions for <b>${esc(state.nb.name)}</b> over the next 7 days, using its ${selectedIds().length} ticked source(s), its deadlines and your free time.</p>
-    <p class="muted small">You review every session in Plan before anything is added to your calendar.</p>
-    <button type="button" class="send" id="planGo">${ico("calendar")}Draft plan</button>`;
-  $("#planGo").onclick = safe(async (e) => {
-    e.currentTarget.disabled = true;
-    const d = await API.draftPlan({ source_ids: selectedIds(), course: state.nb.course, note: "" });
-    state.planCourse = state.nb.course; studioDialog.close();
-    openDraft(d);
+/* Bài luyện: mcq / truefalse / short / connect. Nộp một lần -> server chấm (POST /api/review/grade).
+   local = true: quiz do trợ lý tạo trong chat -> chấm ngay tại chỗ (mcq) */
+function runReview(box, items, local = false) {
+  const answers = items.map(() => null);
+  box.innerHTML = items.map((it, i) => `<div class="review-q" data-q="${i}"><b>${i + 1}. ${esc(it.question)}</b>${
+      it.type === "mcq" ? it.options.map((o, k) => `<button type="button" class="option" data-ans="${i}" data-val="${k}">${esc(o)}</button>`).join("")
+    : it.type === "truefalse" ? `<div class="two">${[true, false].map(v => `<button type="button" class="option" data-ans="${i}" data-val="${v}">${v ? "True" : "False"}</button>`).join("")}</div>`
+    : it.type === "short" ? `<label class="field"><span class="sr">Your answer</span><input data-short="${i}" maxlength="300" placeholder="Your answer"></label>`
+    : it.terms.map((t, k) => `<div class="connect-row"><span>${esc(t)}</span><select data-conn="${i}:${k}" aria-label="Meaning of ${esc(t)}"><option value="">Pick a meaning…</option>${it.meanings.map((m, x) => `<option value="${x}">${esc(m)}</option>`).join("")}</select></div>`).join("")
+    }<div class="q-result"></div></div>`).join("")
+    + `<div class="actions"><button type="button" class="btn primary" data-submit-review>${ico("check")}Check my answers</button></div>`;
+  box.onclick = safe(async (e) => {
+    if (e.target.closest("[data-review-home]")) return renderReviewHome();
+    const o = e.target.closest("[data-ans]");
+    if (o && !o.disabled) {
+      const i = +o.dataset.ans;
+      answers[i] = items[i].type === "truefalse" ? o.dataset.val === "true" : +o.dataset.val;
+      $$(`[data-ans="${i}"]`, box).forEach(x => x.classList.toggle("picked", x === o));
+      return;
+    }
+    if (!e.target.closest("[data-submit-review]")) return;
+    items.forEach((it, i) => {
+      if (it.type === "short") answers[i] = $(`[data-short="${i}"]`, box).value.trim();
+      if (it.type === "connect") answers[i] = it.terms.map((_, k) => { const v = $(`[data-conn="${i}:${k}"]`, box).value; return v === "" ? null : +v; });
+    });
+    const left = answers.filter(a => a === null || a === "" || (Array.isArray(a) && a.includes(null))).length;
+    if (left) return toast(`Answer ${left === 1 ? "the last question" : `the ${left} remaining questions`} first`);
+    const graded = local ? items.map((it, i) => ({ correct: answers[i] === it.answer_index, explanation: it.explanation }))
+                         : (await API.gradeReview(state.nb.course, items, answers)).graded;
+    graded.forEach((g, i) => {
+      $$(`[data-q="${i}"] button, [data-q="${i}"] input, [data-q="${i}"] select`, box).forEach(x => (x.disabled = true));
+      if (items[i].type === "mcq") $$(`[data-ans="${i}"]`, box)[items[i].answer_index]?.classList.add("right");
+      $(`[data-q="${i}"] .q-result`, box).innerHTML = `<div class="notice ${g.correct ? "ok" : "warn"}" style="margin-top:8px">${ico(g.correct ? "check" : "alert")}<span>${g.correct ? "Correct." : "Not quite."} ${esc(g.explanation || g.detail || "")}</span></div>`;
+    });
+    const score = graded.filter(g => g.correct).length;
+    e.target.closest(".actions").innerHTML = `<b class="grow">You got ${score} / ${items.length}.</b>${local ? "" : `<button type="button" class="btn" data-review-home>Done</button>`}`;
   });
 }

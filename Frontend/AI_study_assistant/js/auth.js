@@ -1,7 +1,7 @@
 /* =====================================================================
  * js/auth.js – TÀI KHOẢN: trang #/welcome (đăng ký / đăng nhập / dùng thử) + chế độ KHÁCH
  *   Lần đầu mở (chưa đăng nhập, chưa chọn "Continue as guest" trên thiết bị này) -> #/welcome.
- *   Khách chỉ dùng được chat General (+ Appearance theo thiết bị). Mục khác vẫn hiện nhưng có khóa;
+ *   Khách chỉ dùng được chat General. Mục khác vẫn hiện nhưng có khóa;
  *   bấm vào -> hộp thoại "Create a free account to use …" (showLock).
  *   Đăng ký / đăng nhập / đăng xuất xong -> tải lại trang để mọi dữ liệu nạp lại từ đầu (đơn giản, không sót trạng thái cũ).
  * [FRONTEND] Khóa ở giao diện CHỈ để dễ dùng. Trang không bao giờ lưu mật khẩu.
@@ -11,11 +11,9 @@ const GUEST_KEY = "sc.guest";            // "1" = người dùng đã chọn dù
 const isGuest = () => !state.account;
 const GUEST_HOME = "#/nb/general/chat";
 
-/* Khách được vào đâu: chat General, Appearance (cài đặt theo thiết bị), và chính trang welcome */
-const guestAllowed = (r) => r.view === "welcome"
-  || (r.view === "notebook" && r.params[0] === "general")
-  || (r.view === "profile" && r.params[0] === "appearance");
-const FEATURE_NAME = { home: "Home", plan: "Plan", community: "Community", profile: "your profile", notebook: "course notebooks" };
+/* Khách được vào đâu: chat General và chính trang welcome */
+const guestAllowed = (r) => r.view === "welcome" || (r.view === "notebook" && r.params[0] === "general");
+const FEATURE_NAME = { home: "Home", plan: "Plan", community: "Community", settings: "settings", notebook: "course notebooks", notebooks: "notebooks" };
 
 /* Router gọi trước khi đổi trang: trả về hash cần chuyển tới (null = cho qua) */
 function authGate(r) {
@@ -42,11 +40,11 @@ lockDialog.addEventListener("click", (e) => {
 /* Đánh dấu mục bị khóa ở sidebar (khách): thêm icon ổ khóa + mô tả cho trình đọc màn hình */
 function markLocked() {
   if (!isGuest()) return;
-  $$(".sidebar [data-nav]:not(.user-row), .sidebar [data-new-notebook], #newNotebookBtn").forEach(a => {   // hàng "Guest · Sign up" là lối vào, không khóa
+  $$(".sidebar [data-nav]:not(.user-row)").forEach(a => {   // hàng "Guest · Sign up" là lối vào, không khóa
     const key = a.dataset.nav || "";
     if (key === "nb-general") return;
     a.classList.add("locked");
-    if (a.id !== "newNotebookBtn" && !a.querySelector(".lock-ico")) a.insertAdjacentHTML("beforeend", `<svg class="ico lock-ico" aria-hidden="true"><use href="#i-lock"/></svg>`);
+    if (!a.querySelector(".lock-ico")) a.insertAdjacentHTML("beforeend", `<svg class="ico lock-ico" aria-hidden="true"><use href="#i-lock"/></svg>`);
     a.setAttribute("aria-description", "Needs a free account");
   });
 }
@@ -104,7 +102,7 @@ $("#loginForm").onsubmit = (e) => {
     ["password", f.password ? "" : "Enter your password"]]);
 };
 
-/* Đăng xuất (Profile › Profile) */
+/* Đăng xuất (Settings › Account) */
 const logout = safe(async () => {
   await API.logout();
   lsSet(GUEST_KEY, "");

@@ -47,7 +47,7 @@ function tinyPdf(textLine = 'Hello PDF page one') {
 test('Guests get 401 on every personal route; unknown paths 404; wrong method 405', async () => {
   await withApp(async ({ appUrl }) => {
     for (const [m, p] of [['GET', '/api/me/preferences'], ['GET', '/api/courses'], ['GET', '/api/bookmarks'], ['GET', '/api/sources'],
-      ['GET', '/api/me/layout'], ['GET', '/api/me/avatar'], ['DELETE', '/api/notes/x'], ['PATCH', '/api/roadmap/nodes/x'],
+      ['GET', '/api/me/layout'], ['GET', '/api/me/avatar'], ['DELETE', '/api/courses/x/notes/y'], ['PATCH', '/api/roadmap/nodes/x'],
       ['GET', '/api/admin/settings'], ['PUT', '/api/admin/settings'], ['PUT', '/api/admin/secrets/provider:groq:api_key']]) {
       assert.equal((await call(appUrl, m, p)).status, 401, `${m} ${p}`);
     }
@@ -215,8 +215,11 @@ test('Sources: upload txt + pdf, list, content (pages + original file), move, 41
     assert.match(content.json.pages[0].text, /Hello PDF page one/);
     const file = await call(appUrl, 'GET', `/api/sources/${pdf.json.id}/content?format=file`, { cookie: alice.cookie });
     assert.equal(file.headers.get('content-type'), 'application/pdf');
-    assert.match(file.headers.get('content-security-policy'), /sandbox/);
+    // PDFs must not be sandboxed (Chromium's viewer refuses to run) but may only be framed by our own page
+    assert.equal(file.headers.get('content-security-policy'), "frame-ancestors 'self'");
     assert.ok(file.text.startsWith('%PDF-'));
+    const txtFile = await call(appUrl, 'GET', `/api/sources/${txt.json.id}/content?format=file`, { cookie: alice.cookie });
+    assert.match(txtFile.headers.get('content-security-policy'), /sandbox/);
 
     assert.equal((await upload({}, { name: 'virus.exe', type: 'application/octet-stream', data: 'MZ\x00\x01' })).status, 415);
     assert.equal((await upload({}, { name: 'fake.pdf', type: 'application/pdf', data: 'not a pdf' })).status, 415);
@@ -267,10 +270,10 @@ test('Notes (course_notes): list with enabled flag, toggle memory, delete own on
     const g = await call(appUrl, 'GET', `/api/courses/${c.id}/notes`, { cookie: alice.cookie });
     assert.equal(g.json.enabled, true);
     assert.deepEqual(g.json.items.map((n) => [n.kind, n.text]), [['learning_style', 'Prefers timelines']]);
-    assert.equal((await call(appUrl, 'PATCH', `/api/notes/${note.id}`, { cookie: alice.cookie, body: { text: 'edited' } })).status, 405);
-    assert.equal((await call(appUrl, 'DELETE', `/api/notes/${note.id}`, { cookie: bob.cookie })).status, 404);
+    assert.equal((await call(appUrl, 'PATCH', `/api/courses/${c.id}/notes/${note.id}`, { cookie: alice.cookie, body: { text: 'edited' } })).status, 405);
+    assert.equal((await call(appUrl, 'DELETE', `/api/courses/${c.id}/notes/${note.id}`, { cookie: bob.cookie })).status, 404);
     assert.equal((await call(appUrl, 'GET', `/api/courses/${c.id}/notes`, { cookie: bob.cookie })).status, 404);
-    assert.equal((await call(appUrl, 'DELETE', `/api/notes/${note.id}`, { cookie: alice.cookie })).status, 200);
+    assert.equal((await call(appUrl, 'DELETE', `/api/courses/${c.id}/notes/${note.id}`, { cookie: alice.cookie })).status, 200);
 
     assert.equal((await call(appUrl, 'PUT', `/api/courses/${c.id}/notes`, { cookie: alice.cookie, body: { enabled: false } })).status, 200);
     assert.equal((await call(appUrl, 'GET', `/api/courses/${c.id}/notes`, { cookie: alice.cookie })).json.enabled, false);

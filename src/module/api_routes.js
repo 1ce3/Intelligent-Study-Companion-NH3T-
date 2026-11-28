@@ -214,8 +214,10 @@ export function createApiRoutes({ storage, config, lessonRoadmap = null }) {
       if (!(await storage.updateCourse(ctx.userId, m[1], { memory_enabled: enabled }))) throw bad('Notebook not found', 404);
       return { ok: true };
     }],
-    ['DELETE', /^\/api\/notes\/([^/]+)$/, async (m, ctx) => {
-      if (!(await storage.deleteCourseNote(ctx.userId, m[1]))) throw bad('Note not found', 404);
+    // Scoped under the course: plain DELETE /api/notes/:id belongs to the structured-notes router (routes/api_routes.js)
+    ['DELETE', /^\/api\/courses\/([^/]+)\/notes\/([^/]+)$/, async (m, ctx) => {
+      await ownCourse(ctx.userId, m[1]);
+      if (!(await storage.deleteCourseNote(ctx.userId, m[2]))) throw bad('Note not found', 404);
       return { ok: true };
     }],
 
@@ -295,7 +297,9 @@ export function createApiRoutes({ storage, config, lessonRoadmap = null }) {
         'Content-Length': s.file.length,
         'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(s.name)}`,
         'X-Content-Type-Options': 'nosniff',
-        'Content-Security-Policy': "default-src 'none'; sandbox",
+        // CSP `sandbox` makes Chromium refuse to run its PDF viewer (blank iframe). PDFs are signature-checked on
+        // upload (source_upload.js) and the viewer is sandboxed by the browser, so they only get frame-ancestors.
+        'Content-Security-Policy': s.mime_type === 'application/pdf' ? "frame-ancestors 'self'" : "default-src 'none'; sandbox",
         'Cache-Control': 'private, no-store',
       });
       ctx.res.end(s.file);
