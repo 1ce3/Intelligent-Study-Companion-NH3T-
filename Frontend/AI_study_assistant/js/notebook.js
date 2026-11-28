@@ -251,7 +251,7 @@ document.addEventListener("click", safe(async (e) => {
     const status = item.done ? (roadmapData.kind === "lessons" ? "todo" : "not_started") : "done";
     await (roadmapData.kind === "lessons" ? API.setLessonStatus(state.nb.id, item.id, status) : API.setRoadmapStatus(item.id, status));
     item.done = !item.done; renderRoadmap(item.done ? item.id : null);
-    if (item.done) toast(`Nice – “${item.title}” done`);
+    if (item.done) { toast(`Nice – “${item.title}” done`); celebrate(); }
     return;
   }
   if (viewNb.dataset.tab !== "chat") await navigate(`#/nb/${state.nb.id}/chat`);
@@ -428,7 +428,7 @@ $("#goalBar").addEventListener("click", safe(async (e) => {
   const yes = b.dataset.goal === "1", bar = $("#goalBar");
   await API.confirmGoal(bar.dataset.session, yes);
   bar.hidden = true;
-  if (yes) { toast("Lesson done – summary saved to Notes"); loadRoadmap(); }
+  if (yes) { toast("Lesson done – summary saved to Notes"); loadRoadmap(); celebrate("big"); }
 }));
 
 /* Danh sách chat cũ của notebook (menu ở thanh tab) */

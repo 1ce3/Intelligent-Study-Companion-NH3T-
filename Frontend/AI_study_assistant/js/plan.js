@@ -164,7 +164,7 @@ async function approveDraft() {
     state.draft = null; planner.step = 4;
     state.events = await API.listEvents();
     renderPlanner(); renderCalendar(); renderDeadlines();
-    toast(`Calendar updated: ${plural(newEventIds.size, "session")}`);
+    toast(`Calendar updated: ${plural(newEventIds.size, "session")}`); celebrate();
   } catch (err) { btn.disabled = false; btn.textContent = "Approve & add"; throw err; }
 }
 
@@ -239,7 +239,7 @@ $("#eventList").addEventListener("click", (e) => { const del = e.target.closest(
 $("#eventList").addEventListener("change", safe(async (e) => {
   const prev = e.target.dataset.prev; if (!e.target.dataset.ev) return;
   const r = await API.setEventStatus(e.target.dataset.ev, e.target.checked ? "done" : (prev === "done" ? "todo" : prev));
-  if (r?.streak_update?.user_streak?.incremented) toast(`Day complete! Streak: ${plural(r.streak_update.user_streak.current_streak, "day")}`);
+  if (r?.streak_update?.user_streak?.incremented) { toast(`Day complete! Streak: ${plural(r.streak_update.user_streak.current_streak, "day")}`); celebrate("big"); }
   state.events = await API.listEvents(); renderCalendar(); renderDeadlines();
 }));
 

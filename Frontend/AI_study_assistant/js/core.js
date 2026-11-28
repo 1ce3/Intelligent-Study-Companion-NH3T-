@@ -24,7 +24,7 @@ const COURSE_HUES = [205, 145, 185, 225, 120, 165, 250, 95];
 const courseHue = (name) => name ? COURSE_HUES[[...String(name)].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) % COURSE_HUES.length] : 205;
 const courseTag = (name) => `<em class="tag" style="--h:${courseHue(name)}">${esc(name || "General")}</em>`;
 // "Week 1 Day 2: Physics — Foundations…" -> "Foundations…" (tuần/ngày và tên môn đã hiện ở chỗ khác)
-const lessonTitle = (t, course) => { let s = String(t || "").replace(/^Week\s*\d+\s*[·,]?\s*Day\s*\d+\s*[:·–-]\s*/i, "");
+const lessonTitle = (t, course) => { let s = String(t || "").replace(/^(?:Week|Tuần)\s*\d+\s*(?:[·,]?\s*(?:Day|Ngày)\s*\d+)?\s*[:·–-]\s*/i, "");
   if (course && s.startsWith(course)) s = s.slice(course.length).replace(/^\s*[—–:-]\s*/, ""); return s || String(t || ""); };
 /* Recommended material (Home widget + Studio): video / bài đọc đã được server kiểm chứng.
    r = {type, title, url, source, reason, verification:{live, title_match, relevance, matched[]}} */
@@ -41,6 +41,38 @@ function materialHTML(data, { course = "" } = {}) {
 }
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 function greeting() { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; }
+
+/* Ăn mừng (canvas-confetti, vendor/confetti – tải lần đầu cần): "small" khi xong một bài, "big" khi xong cả ngày / buổi học.
+   Tắt khi người dùng chọn giảm chuyển động. */
+const CORE_SCRIPT = document.currentScript?.src || location.href;
+let confettiReady = null;
+function celebrate(size = "small") {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  confettiReady ||= new Promise((ok, no) => {
+    const s = document.createElement("script");
+    s.src = new URL("../vendor/confetti/confetti.browser.js", CORE_SCRIPT).href;
+    s.onload = () => ok(window.confetti); s.onerror = () => { confettiReady = null; no(new Error("confetti failed to load")); };
+    document.head.append(s);
+  });
+  const colors = ["#2f6fb5", "#4cae6e", "#e0a11b", "#8a63c9", "#9fd0f5", "#ffd34d"];
+  confettiReady.then((fire) => {
+    const base = { colors, disableForReducedMotion: true, zIndex: 9999 };
+    if (size !== "big") return fire({ ...base, particleCount: 60, spread: 70, startVelocity: 32, origin: { y: 0.75 }, scalar: 0.9 });
+    fire({ ...base, particleCount: 120, spread: 100, origin: { y: 0.7 } });
+    setTimeout(() => fire({ ...base, particleCount: 70, angle: 60, spread: 65, origin: { x: 0, y: 0.8 } }), 180);
+    setTimeout(() => fire({ ...base, particleCount: 70, angle: 120, spread: 65, origin: { x: 1, y: 0.8 } }), 320);
+  }).catch((err) => console.warn("[celebrate]", err.message));
+}
+
+/* Theme: "system" theo hệ điều hành (đổi theo ngay khi máy đổi), "light" / "dark" cố định. Lưu ở profile.theme + localStorage (vẽ lần đầu). */
+const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+let themePref = lsGet("sc.theme") || "system";
+function applyTheme(pref = themePref) {
+  themePref = ["light", "dark"].includes(pref) ? pref : "system";
+  lsSet("sc.theme", themePref);
+  document.documentElement.dataset.theme = themePref === "dark" || (themePref === "system" && darkQuery.matches) ? "dark" : "light";
+}
+darkQuery.addEventListener("change", () => themePref === "system" && applyTheme());
 
 function toast(msg) {
   const t = $("#toast"); t.textContent = msg; t.hidden = false;

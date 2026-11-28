@@ -21,7 +21,7 @@ const fmtDur = (m) => `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60}` : ""}`;
 const CONFIDENCE_LABELS = ["", "Lost", "Shaky", "Okay", "Good", "Confident"];
 let settingsTab = "account", rulesNb = null;
 
-async function loadPrefs() { state.prefs = await API.getPrefs(); return state.prefs; }
+async function loadPrefs() { state.prefs = await API.getPrefs(); applyTheme(state.prefs.profile?.theme); return state.prefs; }
 
 async function loadSettings(tab) {
   settingsTab = tab in SETTINGS_TABS ? tab : ({ profile: "account", personalize: "study" }[tab] || "account");
@@ -65,6 +65,9 @@ function accountTab() {
       `<label class="field"><span>Display name</span><input data-k="display_name" data-text="profile.display_name" value="${esc(p.display_name)}" maxlength="40" autocomplete="nickname"></label>
        <div class="two"><label class="field"><span>Program</span><input data-k="program" data-text="profile.program" value="${esc(p.program)}" maxlength="60" placeholder="e.g. Computer Science"></label>
          <label class="field"><span>Year</span><select data-k="year" data-text="profile.year">${years.map(y => `<option ${y === p.year ? "selected" : ""}>${y}</option>`).join("")}</select></label></div>`)
+    + setRow("Appearance", "System follows your device's light or dark setting.",
+      `<div class="seg" role="radiogroup" aria-label="Theme">${[["system", "System"], ["light", "Light"], ["dark", "Dark"]].map(([v, l]) =>
+        `<button type="button" role="radio" data-k="theme:${v}" data-theme-pick="${v}" class="${(p.theme || "system") === v ? "on" : ""}" aria-checked="${(p.theme || "system") === v}">${l}</button>`).join("")}</div>`)
     + setRow("Avatar color", "Your initial shows in this color next to your name.",
       `<div class="swatches" role="radiogroup" aria-label="Avatar color">${Object.keys(AVATAR_COLORS).map(id =>
         `<button type="button" class="swatch ${id === face ? "on" : ""}" role="radio" aria-checked="${id === face}" aria-label="${id}" data-k="face:${id}" data-face="${id}" style="${avatarStyle(id)}">${esc(name[0].toUpperCase())}</button>`).join("")}</div>`)
@@ -197,6 +200,7 @@ const settingsBody = $("#settingsBody");
 settingsBody.addEventListener("click", safe(async (e) => {
   const b = e.target.closest("button"); if (!b) return;
   const d = b.dataset;
+  if (d.themePick) { applyTheme(d.themePick); return updatePrefs(p => (p.profile.theme = d.themePick)); }
   if (d.rangeDel) { const [i, k] = d.rangeDel.split(":").map(Number); return updatePrefs(p => p.study.availability[i].splice(k, 1)); }
   if (d.rangeAdd) {   // thêm khoảng 1 giờ sau khoảng cuối (mặc định 19:00–21:00)
     const i = +d.rangeAdd, day = state.prefs.study.availability[i], last = day.length ? rangeMin(day.at(-1)).end : 18 * 60;

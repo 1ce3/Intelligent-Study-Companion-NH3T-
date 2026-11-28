@@ -133,7 +133,7 @@ board.addEventListener("change", safe(async (e) => {
   renderToday($('[data-widget="today"] .w-body'));
   // streak_update = {user_completed_day, user_streak:{current_streak, incremented}, updated_groups}
   const us = r?.streak_update?.user_streak;
-  if (us?.incremented) toast(`Day complete! Streak: ${plural(us.current_streak, "day")}`);
+  if (us?.incremented) { toast(`Day complete! Streak: ${plural(us.current_streak, "day")}`); celebrate("big"); }
   // các widget đọc /api/dashboard cũng phải thấy mục vừa tick
   dashCache = null;
   ["streak", "rhythm", "progress"].forEach(k => { const w = $(`[data-widget="${k}"] .w-body`); if (w) safe(WIDGETS[k].render)(w); });

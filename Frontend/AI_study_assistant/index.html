@@ -7,6 +7,9 @@
   <title>Study Companion</title>
   <!-- [FRONTEND] Phông tự lưu trong fonts/ (không phụ thuộc mạng): Nunito cho toàn bộ chữ, Caveat (viết tay) chỉ cho tiêu đề. -->
   <link rel="preload" href="fonts/nunito-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <!-- áp theme (System / Light / Dark) trước khi vẽ trang để không nháy nền sáng; js/core.js › applyTheme giữ đồng bộ -->
+  <script>(function () { try { var t = localStorage.getItem("sc.theme") || "system";
+    document.documentElement.dataset.theme = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light"; } catch (e) {} })();</script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>

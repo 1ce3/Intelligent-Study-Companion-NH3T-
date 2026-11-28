@@ -163,9 +163,15 @@ async function lessonsFromLLM({ aiClient, material, courseName, goal }) {
 /** Xếp bài đã kiểm chứng thành tuần/ngày + DAG. Dùng chung cho nút "Build roadmap" và công cụ chat. */
 export function layoutRoadmap({ courseId, courseName, goal = '', durationWeeks = null, lessons, daysPerWeek = 3, origin = 'files' }) {
   const perWeek = Math.max(1, Math.min(7, Number(daysPerWeek) || 3));
+  // tài liệu tự ghi tuần ("Week 2: …", "Tuần 3 …") cho phần lớn bài -> theo đúng tuần đó, không tự chia 3 bài / tuần
+  const said = lessons.map((l) => Number((`${l.title} ${l.evidence?.quote || ''}`.match(/^\s*(?:week|tuần)\s*(\d{1,2})\b/i) || [])[1]) || null);
+  const useSaid = said.filter(Boolean).length * 2 >= lessons.length;
+  const dayInWeek = new Map();
+  let lastWeek = 1;
   const idByTitle = new Map();
   const raw = lessons.map((l, idx) => {
-    const w = Math.floor(idx / perWeek) + 1, d = (idx % perWeek) + 1;
+    let w = Math.floor(idx / perWeek) + 1, d = (idx % perWeek) + 1;
+    if (useSaid) { w = Math.max(said[idx] || lastWeek, lastWeek); lastWeek = w; d = (dayInWeek.get(w) || 0) + 1; dayInWeek.set(w, d); }
     const id = `lesson_${idx + 1}`;
     idByTitle.set(norm(l.title), id);
     return { ...l, id, lesson_id: id, week_number: w, day_number: d, order_index: idx + 1, estimated_minutes: 45, status: 'todo', summary_note_id: null, completed_at: null };
@@ -204,7 +210,7 @@ export function layoutRoadmap({ courseId, courseName, goal = '', durationWeeks =
  */
 export async function generateNotebookRoadmap({ courseId, courseName, goal = '', durationWeeks = null, material = [], daysPerWeek = 3, aiClient = null }) {
   const chars = material.reduce((n, m) => n + String(m.text).length, 0);
-  if (chars < 120) throw new RoadmapDeclined();
+  if (!chars) throw new RoadmapDeclined();   // ngưỡng thật là ≥ MIN_LESSONS bài có trích dẫn (danh sách dán vào có thể rất ngắn)
   let proposed = null;
   if (aiClient && typeof aiClient.streamChatStep === 'function') {
     const r = await lessonsFromLLM({ aiClient, material, courseName, goal }).catch(() => null);

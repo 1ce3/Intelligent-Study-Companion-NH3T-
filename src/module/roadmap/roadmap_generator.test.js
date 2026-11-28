@@ -75,3 +75,8 @@ test('without AI, headings in the syllabus become the lessons', async () => {
   assert.equal(rm.lessons.length, 4);
   assert.match(rm.lessons[3].title, /Linked lists/);
 });
+
+test('weeks written in the material are kept (not regrouped three per week)', async () => {
+  const rm = await generateNotebookRoadmap({ courseId: 'c', courseName: 'DSA', material: [{ source_id: null, name: 'Your lesson list', page: null, text: 'Week 1: Recursion\nWeek 2: Sorting\nWeek 2: Sorting (cont)\nWeek 3: Trees' }] });
+  assert.deepEqual(rm.lessons.map((l) => [l.week_number, l.day_number]), [[1, 1], [2, 1], [2, 2], [3, 1]]);
+});
