@@ -802,3 +802,74 @@ test('Hallucination Check (4 Layers): Quiz Subject Checker auto-correct, RAG cit
   const streamedText = turn.packets.filter((p) => p.type === 'text_delta').map((p) => p.data.delta).join('');
   assert.equal(streamedText, 'According to dynamics.txt page 99, 12 * 4 = 52.');
 });
+
+test('Frontend Contract REST Routes: chats list/get/move, feedback, course instructions, dashboard heatmap/stats, goal toggle, recall history & R7 export/IDOR', async () => {
+  await withStack(async ({ appUrl }) => {
+    const todayStr = formatLocalDate();
+    const alice = await signUp(appUrl, 'UiAlice', 'uialice@fe.test');
+    const bob = await signUp(appUrl, 'UiBob', 'uibob@fe.test');
+
+    // 1. Notebook + GET/PUT /api/courses/:id/instructions
+    const nb = await api(appUrl, 'POST', '/api/courses', { name: 'Physics', goal: 'Mechanics', use_llm: false }, alice.cookie);
+    const putInst = await api(appUrl, 'PUT', `/api/courses/${nb.json.id}/instructions`, { text: 'Always show SI units.' }, alice.cookie);
+    assert.equal(putInst.res.status, 200);
+    const getInst = await api(appUrl, 'GET', `/api/courses/${nb.json.id}/instructions`, null, alice.cookie);
+    assert.equal(getInst.json.text, 'Always show SI units.');
+
+    // 2. Chat auto-records metadata -> GET /api/chats, GET /api/chats/:id, PATCH /api/chats/:id (move folder)
+    const chatRes = await fetch(`${appUrl}/api/v1/sessions/chat_fe_1/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: alice.cookie },
+      body: JSON.stringify({ message: 'Explain Newton laws', course_tag: 'Physics' }),
+    });
+    assert.equal(chatRes.status, 200);
+    await chatRes.text();
+
+    const chats = await api(appUrl, 'GET', '/api/chats', null, alice.cookie);
+    assert.equal(chats.res.status, 200);
+    assert.equal(chats.json.length, 1);
+    assert.equal(chats.json[0].id, 'chat_fe_1');
+    assert.equal(chats.json[0].folder, 'Physics');
+
+    const chatDetail = await api(appUrl, 'GET', '/api/chats/chat_fe_1', null, alice.cookie);
+    assert.equal(chatDetail.res.status, 200);
+    assert.ok(chatDetail.json.messages.length >= 2);
+
+    const moved = await api(appUrl, 'PATCH', '/api/chats/chat_fe_1', { folder: null }, alice.cookie);
+    assert.equal(moved.res.status, 200);
+    assert.equal(moved.json.chat.folder, null);
+
+    // Cross-user IDOR blocked (404)
+    assert.equal((await api(appUrl, 'GET', '/api/chats/chat_fe_1', null, bob.cookie)).res.status, 404);
+    assert.equal((await api(appUrl, 'PATCH', '/api/chats/chat_fe_1', { folder: 'Hacked' }, bob.cookie)).res.status, 404);
+
+    // 3. Feedback (works for both signed-in and guests per contract) + recommendation feedback
+    assert.equal((await api(appUrl, 'POST', '/api/feedback', { chat_id: 'chat_fe_1', message_index: 1, useful: true, route: 'chat', model: 'auto' }, alice.cookie)).res.status, 200);
+    assert.equal((await api(appUrl, 'POST', '/api/feedback', { chat_id: null, message_index: 0, useful: false, route: 'chat', model: 'auto' })).res.status, 200);
+    assert.equal((await api(appUrl, 'POST', '/api/recommendations/1/feedback', { useful: true }, alice.cookie)).res.status, 200);
+
+    // 4. Today's goal toggle via PATCH /api/goals/:id + Dashboard engagement heatmap & stats
+    const ev = await api(appUrl, 'POST', '/api/events', { title: 'Physics Lab', course: 'Physics', date: todayStr, time: '10:00', kind: 'study' }, alice.cookie);
+    const toggled = await api(appUrl, 'PATCH', `/api/goals/${ev.json.id}`, { done: true }, alice.cookie);
+    assert.equal(toggled.res.status, 200);
+    assert.equal(toggled.json.event.status, 'done');
+
+    const dash = await api(appUrl, 'GET', '/api/dashboard', null, alice.cookie);
+    assert.equal(dash.res.status, 200);
+    assert.equal(dash.json.engagement.columns.length, 28);
+    assert.ok(dash.json.engagement.rows.some((r) => r.label === 'Physics' && r.levels[27] >= 1));
+    assert.ok(Array.isArray(dash.json.stats) && dash.json.stats.length >= 3);
+
+    // 5. Recall history GET /api/recall + Data Export GET /api/me/export (401 for guests)
+    const recallHist = await api(appUrl, 'GET', '/api/recall?course=Physics', null, alice.cookie);
+    assert.equal(recallHist.res.status, 200);
+    assert.ok(Array.isArray(recallHist.json));
+
+    assert.equal((await api(appUrl, 'GET', '/api/me/export')).res.status, 401);
+    const exp = await api(appUrl, 'GET', '/api/me/export', null, alice.cookie);
+    assert.equal(exp.res.status, 200);
+    assert.equal(exp.json.courses.length, 1);
+    assert.equal(exp.json.chats.length, 1);
+    assert.equal(exp.json.feedback.length, 1);
+  });
+});
