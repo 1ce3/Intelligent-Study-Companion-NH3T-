@@ -18,13 +18,13 @@ Lý do của từng quyết định: [DESIGN.md](DESIGN.md).
 
 ## Notebooks (`#/notebooks`)
 1. Lưới notebook: tên, mục tiêu, số tệp, % bài roadmap đã xong. Tìm theo tên/mục tiêu; sắp xếp Recent / Name / Progress.
-2. Ô **＋ New notebook** → nhập tên (+ mục tiêu nếu muốn) → Create → mở notebook. Có mục tiêu → server dựng roadmap theo tuần/ngày.
+2. Ô **＋ New notebook** → nhập tên (+ mục tiêu nếu muốn) → Create → mở notebook. **Không** tự dựng roadmap (chưa có tài liệu thì mọi bài đều là bịa).
 
 ## Notebook (`#/nb/<id>`)
 1. Thanh trên: **Overview · Chat · Notes · Review**, ＋ chat mới, ≡ chat cũ. Góc trên phải: **Edit goal** và xóa notebook (hỏi lại trước khi xóa).
    - **Overview** (mặc định, kiểu Claude Project): ô bắt đầu chat • **Studio** (Flashcards, Practice quiz, Notes, Knowledge map, Recommended reads, Plan this notebook) • chat cũ | **Sources** • **Roadmap** + cách trợ lý đang dạy, chủ đề yếu/mạnh • **Memory** (điều notebook nhớ về bạn; xóa từng mục, bật/tắt) • **Instructions** riêng của notebook.
    - Sources: tệp chưa thuộc notebook nào nằm trong "N unsorted files" → **Add here**. Mỗi tệp có nút xóa. Bấm tên tệp → sang Chat, mở khung xem (màn hẹp: phủ lên trang).
-2. Cột phải (trang Chat): **Resources** (＋ thêm tệp; ô tick = dùng để trả lời; bấm tên = xem tệp) và **Roadmap** (● xong · ◉ hiện tại · ○ chưa học). Roadmap trống → nhập mục tiêu → **Build roadmap**.
+2. Cột phải (trang Chat): **Resources** (＋ thêm tệp; ô tick = dùng để trả lời; bấm tên = xem tệp) và **Roadmap** (● xong · ◉ hiện tại · ○ chưa học). Roadmap trống → **Build roadmap** (mục tiêu + danh sách bài tùy chọn). Chỉ dựng từ tệp của notebook (syllabus / mục lục / danh sách bài) hoặc danh sách dán vào; mỗi bài kèm trích dẫn nguyên văn (bấm tên tệp dưới bài → mở đúng trang). Không đủ tài liệu → báo lý do ngay trong form. Roadmap cũ dựng theo mẫu hiện nhãn "Not based on your files" + **Rebuild from your files**. Trong chat, trợ lý chỉ dựng roadmap khi được nhờ, theo cùng luật trích dẫn.
    - Bấm chấm → đánh dấu xong / chưa. Bấm tên bài → chat mới ở chế độ Tutor, ô chat điền sẵn "Let's start the lesson: …".
    - Nút ⊟ (hoặc phím `]`) thu cột thành dải 2 icon.
 3. **Chat**: Answer (trả lời thẳng) hoặc Tutor (gợi mở từng bước). Trong câu trả lời có thể có:

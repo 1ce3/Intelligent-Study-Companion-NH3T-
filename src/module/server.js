@@ -204,6 +204,11 @@ export function createAppServer({
     storage,
     featureStore,
     aiClient,
+    // client LLM cho việc nền (vd. dựng roadmap): theo route admin cấu hình; không có route -> aiClient cố định (test) hoặc null
+    getAiClient: async (role) => {
+      const cfg = await runtime.get();
+      return cfg.routes?.default ? createRoutedClient({ config: cfg, role }) : aiClient;
+    },
     knowledgeGraphEngine,
     sessionSecret: secret,
     readJsonBody,

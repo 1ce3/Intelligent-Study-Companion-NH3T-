@@ -1,7 +1,7 @@
 /* =====================================================================
  * js/notebooks.js – NOTEBOOKS (#/notebooks): lưới notebook + tìm + sắp xếp + ô ＋ tạo mới
  *   Mỗi ô: gáy màu, tên, số tệp, thanh tiến độ = bài roadmap đã xong / tổng (roadmap_progress có sẵn trong GET /api/courses).
- *   Ô ＋ mở form ngay trong ô (không hộp thoại): tên + mục tiêu (tùy chọn – có mục tiêu thì server tự tạo lộ trình).
+ *   Ô ＋ mở form ngay trong ô (không hộp thoại): tên + mục tiêu (tùy chọn). Roadmap KHÔNG tự dựng: dựng sau từ tệp (Overview › Roadmap).
  * [BACKEND] GET /api/courses (kèm roadmap_progress {done,total}), POST /api/courses {name, goal?}, GET /api/sources.
  * ===================================================================== */
 let creating = false;
@@ -37,7 +37,7 @@ function renderNbGrid() {
 }
 const newTileForm = () => `<div class="tile new"><form id="newNbForm">
     <label class="sr" for="newNbName">Notebook name</label><input id="newNbName" required maxlength="60" placeholder="e.g. Linear Algebra" autocomplete="off">
-    <label class="sr" for="newNbGoal">Goal (optional)</label><input id="newNbGoal" maxlength="200" placeholder="Goal (optional) – builds a roadmap">
+    <label class="sr" for="newNbGoal">Goal (optional)</label><input id="newNbGoal" maxlength="200" placeholder="Goal (optional)">
     <div class="actions" style="margin:0"><button type="button" class="btn ghost small" id="cancelNew">Cancel</button><button class="btn primary small">Create</button></div>
   </form></div>`;
 

@@ -104,7 +104,7 @@ function dispatchFrontendSideEffects(toolName, toolOutput, sseWriter) {
       nodes: toolOutput.nodes || [],
       edges: toolOutput.edges || [],
     });
-  } else if (toolName === 'generate_study_roadmap' || toolOutput.widget_type === 'study_roadmap') {
+  } else if ((toolName === 'generate_study_roadmap' && Array.isArray(toolOutput.nodes)) || toolOutput.widget_type === 'study_roadmap') {   // từ chối (không có nodes) -> không hiện widget
     sseWriter.emitUIWidget('study_roadmap', {
       topic: toolOutput.topic || 'Study Roadmap',
       nodes: toolOutput.nodes || [],

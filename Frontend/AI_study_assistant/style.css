@@ -603,3 +603,16 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--green-700)
 }
 button.chip { font: inherit; cursor: pointer; }
 button.chip:hover { background: var(--blue-50); }
+.rm-build .field { margin: 0; }
+.rm-build textarea { resize: vertical; }
+.roadmap-list .rm-warn { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; margin-bottom: 8px; border-radius: 10px; background: #fff6e0; color: #6b4a00; }
+.roadmap-list .rm-warn::before { display: none; }
+/* form dựng roadmap nằm trong danh sách dòng thời gian: bỏ thụt lề của chấm, không bị giới hạn chiều cao */
+.roadmap-list li:has(.rm-build) { padding-left: 0; }
+.roadmap-list li:has(.rm-build)::before, .roadmap-list li:has(.rm-build)::after { display: none; }
+.roadmap-scroll:has(.rm-build) { max-height: none; }
+.rm-build .field input, .rm-build .field textarea { width: 100%; }
+.rm-build { width: 100%; }
+.rm-build .field { align-items: stretch; }
+.rm-build > .btn { align-self: flex-start; }
+.inline-form.rm-build { align-items: stretch; flex-wrap: nowrap; }   /* thắng .inline-form { align-items: center } khai báo sau */

@@ -52,7 +52,8 @@ const API = {
   setRoadmapStatus: (nodeId, status) => request("PATCH", `/api/roadmap/nodes/${enc(nodeId)}`, { status }),
   setLessonStatus: (id, lessonId, status) => request("PATCH", `/api/courses/${enc(id)}/roadmap/lessons/${enc(lessonId)}`, { status }),
   graph:          (id)              => request("GET",    `/api/courses/${enc(id)}/graph`),
-  generateRoadmap: (id, body)       => request("POST",   `/api/courses/${enc(id)}/roadmap/generate`, body),   // {goal, duration_weeks, days_per_week}
+  // {goal?, lesson_list?, duration_weeks?, days_per_week?} – AI đọc cả tài liệu nên cho chờ tới 2 phút; 422 = tài liệu không đủ
+  generateRoadmap: (id, body)       => request("POST",   `/api/courses/${enc(id)}/roadmap/generate`, body, 120000),
   adaptiveProfile: (id)             => request("GET",    `/api/courses/${enc(id)}/adaptive-profile`),
   checklist:      (sessionId)       => request("GET",    `/api/sessions/${enc(sessionId)}/checklist`),
   // Memory: điều trợ lý tự ghi nhớ về người học trong notebook (course notes) – người dùng chỉ xem / xóa / tắt
@@ -224,10 +225,10 @@ function toWidget(d) {
 
 const UNREACHABLE = "Can't reach the server. Check your connection and try again";
 /* Gọi HTTP thật. Lỗi mạng / timeout / mã != 2xx đều được ném ra để giao diện hiện thông báo (R7). */
-async function request(method, path, body) {
+async function request(method, path, body, timeoutMs = CONFIG.TIMEOUT_MS) {
   const isForm = body instanceof FormData;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), CONFIG.TIMEOUT_MS);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(CONFIG.BASE_URL + path, {
       method, signal: ctrl.signal,

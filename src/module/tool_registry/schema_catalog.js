@@ -196,27 +196,30 @@ export const DEFAULT_PUBLIC_TOOL_SCHEMAS = Object.freeze([
   {
     name: CORE_TOOL_NAMES.GENERATE_STUDY_ROADMAP,
     description:
-      'Builds a ranked prerequisite knowledge roadmap DAG for a subject and emits a study_roadmap widget.',
+      'Saves the lesson roadmap of the active notebook. Call ONLY when the student explicitly asks for a roadmap. ' +
+      'First read the notebook files (search_study_materials) and take the lessons from the syllabus, table of contents or lesson list they contain, in their order. ' +
+      'Each lesson needs "evidence": 5–25 words copied word for word from the file text. Lessons whose evidence is not in the files are dropped; ' +
+      'with fewer than 3 the request is declined. Never invent lessons or topics.',
     parameters: {
       type: 'object',
       properties: {
         course_tag: { type: 'string' },
-        topic: { type: 'string' },
-        nodes: {
+        topic: { type: 'string', description: 'The goal or title of the roadmap' },
+        lessons: {
           type: 'array',
           items: {
             type: 'object',
             properties: {
-              id: { type: 'string' },
               title: { type: 'string' },
-              priority_rank: { type: 'integer' },
-              prerequisite_ids: { type: 'array', items: { type: 'string' } },
+              description: { type: 'string' },
+              evidence: { type: 'string', description: 'Exact quote from the notebook files naming this lesson' },
+              prerequisite_titles: { type: 'array', items: { type: 'string' } },
             },
-            required: ['id', 'title', 'priority_rank'],
+            required: ['title', 'evidence'],
           },
         },
       },
-      required: ['course_tag', 'topic', 'nodes'],
+      required: ['course_tag', 'lessons'],
       additionalProperties: false,
     },
   },

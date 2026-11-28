@@ -42,10 +42,11 @@ const QUIZ_ARGS = JSON.stringify({
 
 // [keyword in user text, tool name, arguments] – one per remaining Module 5 tool
 const FAKE_TOOLS = [
-  ['roadmap', 'generate_study_roadmap', { course_tag: 'CSC10014', topic: 'Programming basics', nodes: [
-    { id: 'loops', title: 'Loops', priority_rank: 2, prerequisite_ids: ['vars'] },
-    { id: 'vars', title: 'Variables', priority_rank: 1 },
-    { id: 'funcs', title: 'Functions', priority_rank: 3, prerequisite_ids: ['vars', 'loops'] },
+  // bài nào không có trích dẫn trong tệp của notebook bị server loại (thiếu tài liệu -> từ chối)
+  ['roadmap', 'generate_study_roadmap', { course_tag: 'CSC10014', topic: 'Programming basics', lessons: [
+    { title: 'Variables', evidence: 'Week 1: Variables and data types' },
+    { title: 'Loops', evidence: 'Week 2: Loops and iteration', prerequisite_titles: ['Variables'] },
+    { title: 'Functions', evidence: 'Week 3: Functions and scope', prerequisite_titles: ['Variables', 'Loops'] },
   ] }],
   ['map', 'export_dot_map', { course_tag: 'CSC10014' }],
   ['game', 'start_study_minigame', { course_tag: 'CSC10014', topic: 'Decomposition', game_type: 'boss_quiz' }],

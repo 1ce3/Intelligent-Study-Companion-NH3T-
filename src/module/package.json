@@ -4,8 +4,8 @@
     "type": "module",
     "scripts": {
         "start": "node --env-file-if-exists=.env server.js",
-        "test": "node --test run_mock_tests.js run_server_tests.js run_backend_e2e_tests.js run_adaptive_tests.js db/test_storage_contract.js session_auth.test.js api_routes.test.js llm_routing.test.js email_policy.test.js db/test_app_storage_contract.js db/test_app_storage_pg.js storage/feature_store.test.js",
-        "test:watch": "node --test --watch run_mock_tests.js run_server_tests.js run_backend_e2e_tests.js run_adaptive_tests.js db/test_storage_contract.js session_auth.test.js api_routes.test.js llm_routing.test.js email_policy.test.js db/test_app_storage_contract.js db/test_app_storage_pg.js storage/feature_store.test.js",
+        "test": "node --test run_mock_tests.js run_server_tests.js run_backend_e2e_tests.js run_adaptive_tests.js db/test_storage_contract.js session_auth.test.js api_routes.test.js llm_routing.test.js email_policy.test.js db/test_app_storage_contract.js db/test_app_storage_pg.js storage/feature_store.test.js roadmap/roadmap_generator.test.js",
+        "test:watch": "node --test --watch run_mock_tests.js run_server_tests.js run_backend_e2e_tests.js run_adaptive_tests.js db/test_storage_contract.js session_auth.test.js api_routes.test.js llm_routing.test.js email_policy.test.js db/test_app_storage_contract.js db/test_app_storage_pg.js storage/feature_store.test.js roadmap/roadmap_generator.test.js",
         "test:db": "node --env-file-if-exists=.env --test db/test_postgres_storage.js db/test_app_storage_pg.js",
         "db:setup": "node --env-file-if-exists=.env db/setup.js",
         "db:dry-run": "node --env-file-if-exists=.env db/dry_run_migrations.js",

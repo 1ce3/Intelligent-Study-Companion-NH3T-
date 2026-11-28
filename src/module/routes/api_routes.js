@@ -9,7 +9,7 @@
  */
 
 import { ingestDocument, parseMultipartFormData } from '../rag/document_ingestor.js';
-import { generateNotebookRoadmap } from '../roadmap/roadmap_generator.js';
+import { generateNotebookRoadmap, loadRoadmapMaterial, RoadmapDeclined } from '../roadmap/roadmap_generator.js';
 import {
   buildWeeklyDraft,
   validateDraftItem,
@@ -70,6 +70,7 @@ export function createApiRouter({
   storage,
   featureStore,
   aiClient = null,
+  getAiClient = null,   // async (role) => client LLM theo cấu hình admin (route "planning"…); null -> dùng aiClient cố định
   knowledgeGraphEngine = null,
   sessionSecret,
   readJsonBody,
@@ -142,32 +143,9 @@ export function createApiRouter({
         throw err;
       }
 
-      // If student provided a goal (e.g. "Learn OpenGL in 3 months"), auto-generate the Week/Day Roadmap!
-      let roadmap = null;
-      if (goal || body.auto_generate_roadmap) {
-        const sources = await featureStore.listSources(uid, course.name);
-        roadmap = await generateNotebookRoadmap({
-          courseId: course.id,
-          courseName: course.name,
-          goal: goal || course.name,
-          durationWeeks,
-          sources,
-          daysPerWeek: Number(body.days_per_week || 3),
-          aiClient: body.use_llm === false ? null : aiClient,
-          useLLM: body.use_llm !== false,
-        });
-        roadmap = await featureStore.saveNotebookRoadmap(uid, course.id, roadmap);
-        if (knowledgeGraphEngine) {
-          await knowledgeGraphEngine.buildStudyRoadmap({
-            userId: uid,
-            courseTag: course.name,
-            topic: roadmap.title,
-            nodes: roadmap.lessons,
-          }).catch(() => {});
-        }
-      }
-
-      sendJson(res, 201, { ...course, roadmap });
+      // Không tự dựng roadmap khi tạo notebook: chưa có tài liệu thì mọi bài học đều là bịa.
+      // Roadmap chỉ dựng khi người dùng yêu cầu: POST /api/courses/:id/roadmap/generate (nút Build roadmap / trợ lý).
+      sendJson(res, 201, { ...course, roadmap: null });
       return true;
     }
 
@@ -179,20 +157,31 @@ export function createApiRouter({
       if (!course) { fail(res, 404, 'NOT_FOUND', 'Notebook not found'); return true; }
 
       const body = await readJsonBody(req);
-      const goal = sanitizePlainText(body.goal || course.goal || course.name, { maxLength: 500 });
-      const durationWeeks = body.duration_weeks ? Number(body.duration_weeks) : course.duration_weeks;
-      const sources = await featureStore.listSources(uid, course.name);
-
-      const roadmap = await generateNotebookRoadmap({
-        courseId: course.id,
-        courseName: course.name,
-        goal,
-        durationWeeks,
-        sources,
-        daysPerWeek: Number(body.days_per_week || 3),
-        aiClient: body.use_llm === false ? null : aiClient,
-        useLLM: body.use_llm !== false,
+      const goal = sanitizePlainText(body.goal || course.goal || '', { maxLength: 500 });
+      const durationWeeks = body.duration_weeks ? Number(body.duration_weeks) : null;   // không ghi -> đọc từ mục tiêu ("in 3 months")
+      // tài liệu = chữ trong tệp của notebook (syllabus trước) + danh sách bài người dùng dán (lesson_list)
+      const material = await loadRoadmapMaterial({
+        storage, userId: uid, courseName: course.name,
+        sourceIds: Array.isArray(body.source_ids) ? body.source_ids : null,
+        lessonListText: sanitizePlainText(body.lesson_list || '', { maxLength: 8000 }),
       });
+      const llm = body.use_llm === false ? null : (getAiClient ? await getAiClient('planning').catch(() => null) : aiClient);
+
+      let roadmap;
+      try {
+        roadmap = await generateNotebookRoadmap({
+          courseId: course.id,
+          courseName: course.name,
+          goal,
+          durationWeeks,
+          material,
+          daysPerWeek: Number(body.days_per_week || 3),
+          aiClient: llm,
+        });
+      } catch (err) {
+        if (err instanceof RoadmapDeclined) { fail(res, 422, err.code, err.message); return true; }
+        throw err;
+      }
       const saved = await featureStore.saveNotebookRoadmap(uid, course.id, roadmap);
       if (knowledgeGraphEngine) {
         await knowledgeGraphEngine.buildStudyRoadmap({

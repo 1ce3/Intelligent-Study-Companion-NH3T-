@@ -67,6 +67,15 @@ async function api(appUrl, method, path, body, cookie = '') {
   return { res, json, text, cookie: (res.headers.get('set-cookie') || '').split(';')[0] };
 }
 
+// Notebook + roadmap: roadmap không còn tự dựng khi tạo notebook -> dựng từ danh sách bài dán vào (đề mục có thật)
+async function createNotebookWithRoadmap(appUrl, body, cookie, lessons = 12) {
+  const nb = await api(appUrl, 'POST', '/api/courses', body, cookie);
+  const lesson_list = Array.from({ length: lessons }, (_, i) => `Week ${Math.floor(i / 3) + 1}: ${body.name} topic ${i + 1}`).join('\n');
+  const rm = await api(appUrl, 'POST', `/api/courses/${nb.json.id}/roadmap/generate`, { lesson_list, use_llm: false }, cookie);
+  assert.equal(rm.res.status, 201, rm.text);
+  return { res: nb.res, json: { ...nb.json, roadmap: rm.json } };
+}
+
 async function signUp(appUrl, name, email) {
   const r = await api(appUrl, 'POST', '/api/auth/signup', { display_name: name, email, password: 'strongpassword123' });
   assert.equal(r.res.status, 201);
@@ -77,8 +86,8 @@ test('E2E 1: Notebook goal ("Learn OpenGL in 3 months") generates Week/Day roadm
   await withStack(async ({ appUrl, fake, featureStore }) => {
     const { cookie, user } = await signUp(appUrl, 'Alice', 'alice@opengl.test');
 
-    // 1. Create notebook with goal & rules -> auto-generates 12-week roadmap
-    const nb = await api(appUrl, 'POST', '/api/courses', {
+    // 1. Create notebook with goal & rules, then build its roadmap from a pasted lesson list
+    const nb = await createNotebookWithRoadmap(appUrl, {
       name: 'OpenGL',
       goal: 'Learn OpenGL in 3 months',
       rules: 'Use C++20 and GLFW examples',
@@ -227,8 +236,8 @@ test('E2E 3: Weekly Planner pulls ONLY selected notebooks roadmaps -> Draft (no 
     const { cookie } = await signUp(appUrl, 'Dan', 'dan@plan.test');
     const todayStr = formatLocalDate();
 
-    const nb1 = await api(appUrl, 'POST', '/api/courses', { name: 'OpenGL', goal: 'Learn OpenGL in 4 weeks', use_llm: false }, cookie);
-    const nb2 = await api(appUrl, 'POST', '/api/courses', { name: 'History', goal: 'World History in 4 weeks', use_llm: false }, cookie);
+    const nb1 = await createNotebookWithRoadmap(appUrl, { name: 'OpenGL', goal: 'Learn OpenGL in 4 weeks', use_llm: false }, cookie);
+    const nb2 = await createNotebookWithRoadmap(appUrl, { name: 'History', goal: 'World History in 4 weeks', use_llm: false }, cookie);
 
     // Select ONLY OpenGL in Plan tab (exclude History!)
     const draft = await api(appUrl, 'POST', '/api/plan/drafts', { notebook_ids: [nb1.json.id] }, cookie);
@@ -413,7 +422,7 @@ test('Planner Algorithm: strictly honors Profile availability (08-11/14-17/19-22
     assert.equal(prefRes.res.status, 200);
 
     const todayStr = formatLocalDate();
-    const nb = await api(appUrl, 'POST', '/api/courses', { name: 'Physics', goal: 'Physics in 4 weeks', use_llm: false }, cookie);
+    const nb = await createNotebookWithRoadmap(appUrl, { name: 'Physics', goal: 'Physics in 4 weeks', use_llm: false }, cookie);
     await api(appUrl, 'POST', '/api/events', {
       title: 'Physics Exam', course: 'Physics', date: addDaysToDateStr(todayStr, 4), time: '10:00', kind: 'deadline',
     }, cookie);
@@ -455,7 +464,7 @@ test('Level-3 In-Session Checklist: agent builds session plan -> ticking last st
     const bob = await signUp(appUrl, 'BobL3', 'bobl3@plan.test');
 
     // 1. Create OpenGL notebook + roadmap + today's planned study event
-    const nb = await api(appUrl, 'POST', '/api/courses', {
+    const nb = await createNotebookWithRoadmap(appUrl, {
       name: 'OpenGL', goal: 'Learn OpenGL in 3 months', use_llm: false,
     }, alice.cookie);
     const lesson1 = nb.json.roadmap.lessons[0];
@@ -877,5 +886,42 @@ test('Frontend Contract REST Routes: chats list/get/move, feedback, course instr
     assert.equal(exp.json.courses.length, 1);
     assert.equal(exp.json.chats.length, 1);
     assert.equal(exp.json.feedback.length, 1);
+  });
+});
+
+test('Grounded roadmap: built only from the notebook files (chat tool + Build roadmap), declined without them', async () => {
+  await withStack(async ({ appUrl }) => {
+    const { cookie } = await signUp(appUrl, 'Grace', 'grace@roadmap.test');
+
+    // tạo notebook có mục tiêu: KHÔNG tự dựng roadmap
+    const nb = await api(appUrl, 'POST', '/api/courses', { name: 'CSC10014', goal: 'Pass the final' }, cookie);
+    assert.equal(nb.res.status, 201);
+    assert.equal(nb.json.roadmap, null);
+    assert.ok(!(await api(appUrl, 'GET', `/api/courses/${nb.json.id}/roadmap`, null, cookie)).json?.lessons?.length);
+
+    // chưa có tệp -> Build roadmap bị từ chối, nói rõ cần tải gì
+    const declined = await api(appUrl, 'POST', `/api/courses/${nb.json.id}/roadmap/generate`, { use_llm: false }, cookie);
+    assert.equal(declined.res.status, 422);
+    assert.match(declined.json.error, /syllabus/i);
+
+    // tải syllabus lên -> trợ lý dựng roadmap trong chat; mỗi bài có trích dẫn tìm thấy trong tệp
+    const form = new FormData();
+    form.append('course', 'CSC10014');
+    form.append('file', new Blob(['Course schedule\nWeek 1: Variables and data types\nWeek 2: Loops and iteration\nWeek 3: Functions and scope\n']), 'syllabus.txt');
+    assert.equal((await api(appUrl, 'POST', '/api/sources', form, cookie)).res.status, 201);
+
+    const chatRes = await fetch(`${appUrl}/api/v1/sessions/sess_rm_1/chat`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ message: 'please make roadmap', course_tag: 'CSC10014' }),
+    });
+    const packets = (await chatRes.text()).split('\n').filter((l) => l.startsWith('data: ')).map((l) => JSON.parse(l.slice(6)));
+    const widget = packets.find((p) => p.type === 'ui_widget' && p.data.widget_type === 'study_roadmap');
+    assert.ok(widget, 'roadmap widget emitted');
+    assert.deepEqual(widget.data.nodes.map((n) => n.title), ['Variables', 'Loops', 'Functions']);
+
+    const saved = await api(appUrl, 'GET', `/api/courses/${nb.json.id}/roadmap`, null, cookie);
+    assert.equal(saved.json.lessons.length, 3);
+    assert.equal(saved.json.lessons[0].evidence.source_name, 'syllabus.txt');
+    assert.equal(saved.json.grounded, true);
   });
 });

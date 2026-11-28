@@ -26,6 +26,7 @@ import { createToolAuditLogger } from './tool_audit_logger.js';
 import { isAllowedExternalUrl } from '../security/guardrails.js';
 import { verifyPracticeQuizPayload } from '../security/hallucination_checker.js';
 import { buildAdaptiveLearnerProfile } from '../adaptive/learner_profile.js';
+import { groundLessons, layoutRoadmap, loadRoadmapMaterial, MIN_LESSONS } from '../roadmap/roadmap_generator.js';
 import { randomUUID } from 'node:crypto';
 
 /**
@@ -327,43 +328,32 @@ export function createCoreToolHandlers({
     /**
      * Extended Tool 6: `generate_study_roadmap` (Priority-Ranked Knowledge DAG)
      */
+    // Chống bịa: mỗi bài phải có trích dẫn nguyên văn tìm thấy trong tệp của notebook; còn < MIN_LESSONS bài -> từ chối.
+    // Lưu thành roadmap của notebook (giống nút "Build roadmap"), không phải sơ đồ tạm trong chat.
     async [CORE_TOOL_NAMES.GENERATE_STUDY_ROADMAP](args, context) {
-      if (knowledgeGraphEngine && typeof knowledgeGraphEngine.buildStudyRoadmap === 'function') {
-        return await knowledgeGraphEngine.buildStudyRoadmap({
-          userId: context.userId,
-          courseTag: args.course_tag,
-          topic: args.topic,
-          nodes: args.nodes,
-        });
+      const course = featureStore && (await featureStore.getCourse(context.userId, args.course_tag || context.courseTag));
+      if (!course) return { status: 'declined', message: 'Roadmaps belong to a notebook. Ask the student to open the notebook for this course first.' };
+      const material = await loadRoadmapMaterial({ storage: storagePort, userId: context.userId, courseName: course.name });
+      const { kept, dropped } = groundLessons(args.lessons || [], material);
+      if (kept.length < MIN_LESSONS) {
+        return {
+          status: 'declined',
+          message: `Only ${kept.length} lesson(s) could be traced to the notebook's files. Do not list lessons yourself. Tell the student to upload a syllabus, table of contents or lesson list, or to paste one in Overview › Roadmap › Build roadmap.`,
+          dropped,
+        };
       }
-
-      const sortedNodes = [...(args.nodes || [])].sort(
-        (a, b) => Number(a.priority_rank ?? 99) - Number(b.priority_rank ?? 99)
-      );
-      const edges = [];
-      for (const node of sortedNodes) {
-        for (const prereqId of node.prerequisite_ids || []) {
-          edges.push({
-            id: `edge_${prereqId}_${node.id}`,
-            fromNode: prereqId,
-            toNode: node.id,
-            relation: 'prerequisite',
-          });
-        }
+      const roadmap = layoutRoadmap({ courseId: course.id, courseName: course.name, goal: args.topic || course.goal || '', lessons: kept, origin: 'assistant_from_files' });
+      const saved = await featureStore.saveNotebookRoadmap(context.userId, course.id, roadmap);
+      if (knowledgeGraphEngine?.buildStudyRoadmap) {
+        await knowledgeGraphEngine.buildStudyRoadmap({ userId: context.userId, courseTag: course.name, topic: saved.title, nodes: saved.lessons }).catch(() => {});
       }
-
+      const nodes = saved.lessons.map((l) => ({ id: l.id, title: l.title, prerequisite_ids: l.prerequisite_ids, evidence: l.evidence }));
       return {
-        course_tag: args.course_tag,
-        topic: args.topic,
-        nodes: sortedNodes,
-        edges,
-        ui_widget: {
-          widget_type: 'study_roadmap',
-          course_tag: args.course_tag,
-          topic: args.topic,
-          nodes: sortedNodes,
-          edges,
-        },
+        status: 'saved',
+        course_tag: course.name,
+        lessons_saved: nodes.length,
+        dropped,
+        ui_widget: { widget_type: 'study_roadmap', course_tag: course.name, topic: saved.title, nodes, edges: saved.edges },
       };
     },
 

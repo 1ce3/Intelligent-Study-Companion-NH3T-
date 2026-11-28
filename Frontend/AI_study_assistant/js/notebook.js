@@ -174,7 +174,7 @@ $("#sideCollapse").onclick = () => toggleSidePanel();
 $$("[data-rail]").forEach(b => (b.onclick = () => { toggleSidePanel(true); $(b.dataset.rail === "roadmap" ? "#secRoadmap" : "#secResources").scrollIntoView({ block: "start", behavior: "smooth" }); }));
 
 /* ---------- khung xem tệp ---------- */
-document.addEventListener("click", (e) => { const b = e.target.closest("[data-preview]"); if (b) openPreview(b.dataset.preview); });
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-preview]"); if (b) openPreview(b.dataset.preview, b.dataset.page || undefined); });
 const openPreview = safe(async (sourceId, page) => {
   const s = state.sources.find(x => String(x.id) === String(sourceId));
   if (!s) return toast("That file isn't in this notebook anymore");
@@ -209,8 +209,10 @@ $("#preview").addEventListener("click", (e) => { if (e.target.closest("[data-clo
 const loadRoadmap = safe(async () => {
   const nb = state.nb, r = await API.roadmap(nb.id).catch(() => null);
   if (state.nb !== nb) return;
+  // grounded = dựng từ tệp của notebook (mỗi bài có evidence); roadmap cũ dựng theo mẫu thì không
   roadmapData = r?.lessons?.length
-    ? { kind: "lessons", items: r.lessons.map(l => ({ id: l.lesson_id || l.id, title: lessonTitle(l.title, nb.course), done: l.status === "done", sub: l.week_number ? `Week ${l.week_number}${l.day_number ? ` · Day ${l.day_number}` : ""}` : "" })) }
+    ? { kind: "lessons", grounded: r.grounded === true, items: r.lessons.map(l => ({ id: l.lesson_id || l.id, title: lessonTitle(l.title, nb.course), done: l.status === "done", evidence: l.evidence,
+        sub: l.week_number ? `Week ${l.week_number}${l.day_number ? ` · Day ${l.day_number}` : ""}` : "" })) }
     : { kind: "nodes", items: (r?.nodes || []).map(n => ({ id: n.id, title: n.title, done: n.status === "done", sub: n.status === "in_progress" ? "In progress" : "" })) };
   renderRoadmap();
 });
@@ -220,12 +222,14 @@ function renderRoadmap(tickedId) {
   $("#ovRoadmapCount").textContent = items.length ? `${done} / ${items.length} done` : "";
   $("#ovRoadmapBar").hidden = !items.length;
   $("#ovRoadmapBar i").style.setProperty("--p", items.length ? `${Math.round(done / items.length * 100)}%` : "0%");
-  const html = items.map(x => `<li class="${x.done ? "done" : ""} ${x.id === cur ? "current" : ""} ${x.id === tickedId ? "ticked" : ""}">
+  const from = (ev) => ev?.source_name ? `From ${ev.source_name}${ev.page ? `, page ${ev.page}` : ""}: “${ev.quote}”` : "";
+  const html = (roadmapData?.kind === "lessons" && !roadmapData.grounded && items.length
+      ? `<li class="rm-warn small">${ico("alert")}<span>Not based on your files. <button type="button" class="text-link" data-rm-rebuild>Rebuild from your files</button></span></li>` : "")
+    + items.map(x => `<li class="${x.done ? "done" : ""} ${x.id === cur ? "current" : ""} ${x.id === tickedId ? "ticked" : ""}">
       <button type="button" class="dot" data-rm-tick="${esc(x.id)}" aria-pressed="${x.done}" aria-label="${x.done ? "Mark not done" : "Mark done"}: ${esc(x.title)}"></button>
-      <div><button type="button" class="step" data-rm-learn="${esc(x.id)}">${esc(x.title)}</button>${x.sub ? `<small>${esc(x.sub)}</small>` : ""}</div></li>`).join("")
-    || `<li class="small"><form class="rm-build inline-form"><span class="muted">No roadmap yet. What's your goal?</span>
-        <label class="sr">Goal for this notebook</label><input maxlength="200" placeholder="e.g. Pass the midterm on chapters 1–4" value="${esc(state.nb?.goal || "")}">
-        <button class="btn small primary">Build roadmap</button></form></li>`;
+      <div><button type="button" class="step" data-rm-learn="${esc(x.id)}" title="${esc(from(x.evidence))}">${esc(x.title)}</button>
+        ${x.sub || x.evidence?.source_id ? `<small>${esc(x.sub)}${x.evidence?.source_id ? `${x.sub ? " · " : ""}<button type="button" class="text-link" data-preview="${esc(x.evidence.source_id)}" data-page="${esc(x.evidence.page ?? "")}" title="${esc(from(x.evidence))}">${esc(x.evidence.source_name)}${x.evidence.page ? ` p.${esc(x.evidence.page)}` : ""}</button>` : ""}</small>` : ""}</div></li>`).join("")
+    || `<li class="small">${buildForm()}</li>`;
   $$(".roadmap-list").forEach(el => (el.innerHTML = html));
   // cuộn tới bài hiện tại trong khung roadmap (không cuộn cả trang)
   $$(".roadmap-list").forEach(el => { const c = $(".current", el); if (c) el.scrollTop = Math.max(0, c.offsetTop - el.offsetTop - 40); });
@@ -250,17 +254,34 @@ function startLesson(id, title) {
   startNewChat(); lessonId = id || null; setMode("tutor");
   chatComposer.setText(`Let's start the lesson: ${title}`);
 }
-// Roadmap trống: dựng lộ trình từ mục tiêu (POST /api/courses/:id/roadmap/generate)
+/* Dựng roadmap CHỈ từ tài liệu: syllabus / mục lục / danh sách bài trong tệp, hoặc danh sách người dùng dán vào.
+   POST /api/courses/:id/roadmap/generate {goal, lesson_list}. 422 = tài liệu không đủ -> hiện lý do ngay trong form. */
+const buildForm = () => `<form class="rm-build inline-form">
+    <span class="muted">${roadmapData?.items?.length ? "This replaces the current roadmap." : "No roadmap yet."} It's built only from your files: a syllabus, table of contents or lesson list.</span>
+    <label class="field"><span>Goal <small class="muted">(optional)</small></span><input name="goal" maxlength="200" placeholder="e.g. Pass the midterm on chapters 1–4" value="${esc(state.nb?.goal || "")}"></label>
+    <label class="field"><span>Lesson list <small class="muted">(optional – paste one if your files don't have it)</small></span>
+      <textarea name="lessons" rows="3" maxlength="8000" placeholder="Week 1: Introduction&#10;Week 2: Recursion&#10;…"></textarea></label>
+    <p class="rm-msg notice warn small" role="alert" hidden></p>
+    <button class="btn small primary">Build roadmap</button></form>`;
+document.addEventListener("click", (e) => {
+  if (!e.target.closest("[data-rm-rebuild]")) return;
+  openSheet(`Rebuild the roadmap for ${state.nb.name}`, buildForm());
+});
 document.addEventListener("submit", safe(async (e) => {
   if (!e.target.matches(".rm-build")) return;
   e.preventDefault();
-  const goal = $("input", e.target).value.trim(), btn = $("button", e.target);
-  btn.disabled = true; btn.textContent = "Building…";
+  const f = e.target, goal = f.goal.value.trim(), btn = $("button.primary", f), msg = $(".rm-msg", f);
+  btn.disabled = true; btn.textContent = "Reading your files…"; msg.hidden = true;
   try {
     if (goal && goal !== state.nb.goal) await saveGoal(goal);
-    await API.generateRoadmap(state.nb.id, { goal: goal || undefined }); toast("Roadmap ready"); await loadRoadmap();
-  }
-  finally { btn.disabled = false; btn.textContent = "Build roadmap"; }
+    const rm = await API.generateRoadmap(state.nb.id, { goal: goal || undefined, lesson_list: f.lessons.value.trim() || undefined });
+    toast(`Roadmap ready – ${plural(rm.lessons?.length || 0, "lesson")} from your files`);
+    if (f.closest("#sheet")) $("#sheet").close();
+    await loadRoadmap();
+  } catch (err) {
+    if (err.status !== 422) throw err;
+    msg.textContent = err.message; msg.hidden = false;   // từ chối có lý do: không đủ tài liệu
+  } finally { btn.disabled = false; btn.textContent = "Build roadmap"; }
 }));
 
 /* =====================================================================
