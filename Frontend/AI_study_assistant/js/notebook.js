@@ -103,7 +103,7 @@ async function renderOverview() {
 function renderMemory(mem) {
   const sw = $("#nbMemorySwitch");
   sw.setAttribute("aria-checked", mem.enabled); sw.dataset.on = mem.enabled;
-  const KIND = { concept: "Understanding", preference: "Preference", milestone: "Milestone" };
+  const KIND = { concept: "Understanding", preference: "Preference", milestone: "Milestone", learning_style: "Learning style" };
   $("#nbMemory").innerHTML = (mem.enabled ? "" : `<p class="muted small">Memory is off. The assistant won't remember anything new here.</p>`)
     + (mem.items.length ? `<ul class="memory-list">${mem.items.map(m => `<li><div><small class="muted">${KIND[m.kind] || m.kind}</small><p>${esc(m.text)}</p></div>
         <button type="button" class="hide-btn" data-forget="${m.id}" aria-label="Forget: ${esc(m.text)}" title="Forget">${ico("trash")}</button></li>`).join("")}</ul>`

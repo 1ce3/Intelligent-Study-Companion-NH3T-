@@ -1033,3 +1033,11 @@ dialog[open]::backdrop { animation: fade .2s ease; }
 /* công tắc "Reduce motion" trong Profile -> Appearance: tác dụng giống hệt cài đặt của hệ điều hành */
 .reduce-motion *, .reduce-motion *::before, .reduce-motion *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
 .reduce-motion::view-transition-old(root), .reduce-motion::view-transition-new(root) { animation: none; }
+
+/* ---------- Admin tab (js/profile.js › adminTabHTML) ---------- */
+.table-scroll { overflow-x: auto; max-width: 100%; }
+.admin-table { border-collapse: collapse; width: 100%; min-width: 520px; font-size: .92em; }
+.admin-table th, .admin-table td { padding: 6px 8px; border-bottom: 1px solid var(--rule); text-align: left; vertical-align: middle; }
+.admin-table input, .admin-table select { width: 100%; min-width: 0; }
+.inline-form { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.inline-form input { min-width: 0; width: 14em; max-width: 100%; }

@@ -240,7 +240,9 @@ function renderSourcePickers() {
 }
 document.addEventListener("change", (e) => {
   if (!e.target.dataset.src) return;
-  const id = Number(e.target.dataset.src);
+  // id thật là UUID (chuỗi), id mock là số: lấy đúng giá trị từ danh sách thay vì ép kiểu
+  const id = state.sources.find(s => String(s.id) === e.target.dataset.src)?.id;
+  if (id === undefined) return;
   e.target.checked ? state.selected.add(id) : state.selected.delete(id);
   renderSourcePickers();
 });

@@ -370,6 +370,8 @@
         <a class="tab" role="tab" data-profile-tab="personalize" href="#/profile/personalize">Personalize</a>
         <a class="tab" role="tab" data-profile-tab="appearance" href="#/profile/appearance">Appearance</a>
         <a class="tab" role="tab" data-profile-tab="data" href="#/profile/data">Data &amp; privacy</a>
+        <!-- chỉ hiện khi /api/auth/me trả user.is_admin (js/profile.js) -->
+        <a class="tab" role="tab" data-profile-tab="admin" href="#/profile/admin" hidden>Admin</a>
       </div>
       <div id="profileBody" class="settings"></div>
     </main>

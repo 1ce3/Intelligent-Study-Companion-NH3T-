@@ -28,7 +28,27 @@ const CONFIG = {
   // [BACKEND] Đăng ký / đăng nhập / đăng xuất / me (/api/auth/*) đi server thật (cookie HTTP-only), cũng tự quay về mock
   //   khi server không chạy. Chat của người đã đăng nhập chạy dưới tài khoản đó; khách chỉ chat ở General.
   LIVE_AUTH: true,
+  // [BACKEND] Nhóm endpoint đã có ở server thật (src/module/api_routes.js). Bật = đi server thật dù USE_MOCK = true.
+  //   KHÔNG còn quay về mock khi server tắt: giao diện báo "Server unreachable" (dữ liệu thật, không dữ liệu giả).
+  //   Đặt false để nhóm đó dùng lại mock (chỉ để dev giao diện khi không chạy backend).
+  LIVE_PROFILE: true,     // /api/me/preferences · /api/me/layout · /api/me/avatar
+  LIVE_NOTEBOOKS: true,   // /api/courses (+ /instructions, /notes, /roadmap) · /api/notes/:id · /api/roadmap/nodes/:id
+  LIVE_BOOKMARKS: true,   // /api/bookmarks
+  LIVE_SOURCES: true,     // /api/sources (+ /content)
+  LIVE_ADMIN: true,       // /api/admin/* (chỉ admin)
 };
+// Endpoint nào thuộc nhóm live nào. Endpoint KHÔNG có ở đây (dashboard, plan, recall, progress, chats, community…) vẫn là mock.
+const LIVE_ROUTES = [
+  ["LIVE_AUTH",      /^\/api\/auth\//],
+  ["LIVE_CHAT",      /^\/api\/models$/],
+  ["LIVE_PROFILE",   /^\/api\/me\/(preferences|layout|avatar)$/],
+  ["LIVE_NOTEBOOKS", /^\/api\/courses(\/[^/]+(\/(instructions|notes|roadmap))?)?$/],
+  ["LIVE_NOTEBOOKS", /^\/api\/(notes|roadmap\/nodes)\/[^/]+$/],
+  ["LIVE_BOOKMARKS", /^\/api\/bookmarks(\/[^/?]+)?(\?.*)?$/],
+  ["LIVE_SOURCES",   /^\/api\/sources(\/[^/]+(\/content)?)?(\?.*)?$/],
+  ["LIVE_ADMIN",     /^\/api\/admin\//],
+];
+const isLive = (path) => LIVE_ROUTES.some(([flag, re]) => CONFIG[flag] && re.test(path));
 
 
 /* ---------------------------------------------------------------------
@@ -64,8 +84,9 @@ const CONFIG = {
  * POST   /api/auth/signup {display_name, email, password} -> {user:{id, display_name, email}}
  * POST   /api/auth/login  {email, password}               -> {user}
  * POST   /api/auth/logout                                  -> {ok:true}
- * GET    /api/auth/me                                      -> {user} | 401 "Not signed in"
+ * GET    /api/auth/me                                      -> {user:{id, display_name, email, is_admin}} | 401 "Not signed in"
  *   // Lỗi: 400 "Enter a valid email" | "Password must be at least 8 characters" | "Enter your name"
+ *   //      400 (chỉ khi đăng ký) "Use a real email address" | "Disposable email addresses are not accepted" | "This email domain can't receive mail"
  *   //      409 "An account with this email already exists" · 401 "Wrong email or password"
  *   // [BACKEND] BẮT BUỘC: băm mật khẩu ở server (bcrypt hoặc argon2), KHÔNG BAO GIỜ lưu / trả mật khẩu gốc.
  *   //   Phiên đăng nhập = cookie HTTP-only, Secure, SameSite=Lax (frontend gửi credentials: "include").
@@ -100,13 +121,13 @@ const CONFIG = {
  *        // Tải toàn bộ dữ liệu của người dùng dưới dạng JSON (trang Profile -> Data & privacy). Quyền dữ liệu (R7).
  *
  * ── Môn học (= Notebook) & nguồn tài liệu ──────────────────────────────
- * GET    /api/courses           -> [{id, name}]
+ * GET    /api/courses           -> [{id, name, source_count, updated}]     // id = UUID; updated = lần đổi gần nhất (notebook/nguồn/chat)
  *        // Mỗi môn là MỘT notebook ở sidebar (URL #/nb/<id>). Frontend tự thêm notebook "General" (id "general")
  *        // cho câu hỏi không thuộc môn nào; với General, trường course gửi lên là null (chat) hoặc "" (notes).
  * POST   /api/courses           {name} -> {id, name}
  *        // Người dùng tạo notebook bằng nút "＋ New notebook". Backend: tên 1–60 ký tự, không trùng (trả 409 + error).
  * DELETE /api/courses/:id       -> {ok:true}
- *        // Xóa notebook. Backend tự quyết xử lý dữ liệu con (nguồn, chat, ghi chú): xóa hẳn hoặc chuyển về General.
+ *        // Xóa notebook: notes, bookmarks, roadmap của nó bị xóa; nguồn và chat chuyển về General (không mất tệp).
  * GET    /api/sources           -> [{id, name, type, pages, course}]   // course = một name trong /api/courses
  * POST   /api/sources           multipart "file" + "course" -> {id, name, type, pages, course, suggested_course?}
  *        // suggested_course = backend đọc tên + nội dung tệp và thấy tệp thuộc MÔN KHÁC (phải là một môn có trong /api/courses).
@@ -115,9 +136,17 @@ const CONFIG = {
  * PATCH  /api/sources/:id       {course} -> {ok:true}                  // chuyển tệp sang môn khác (chỉ khi người dùng bấm "Move")
  * DELETE /api/sources/:id       -> {ok:true}
  *        // "Sources" = thư viện tài liệu LÂU DÀI của môn học (dùng cho RAG, quiz, lập kế hoạch).
+ *        // Tệp: pdf | docx | txt | md, tối đa 10 MB (413 nếu lớn hơn, 415 nếu loại khác). course "" = General.
+ * GET    /api/sources/:id/content            -> {id, name, type, mime_type, byte_size, pages:[{page, text}]}
+ *        // Chữ từng trang để xem trước + tô sáng trích dẫn. docx: pages = [] (chỉ có tệp gốc). Chỉ chủ tệp (404 với người khác).
+ * GET    /api/sources/:id/content?format=file -> tệp gốc (Content-Type theo loại, CSP sandbox)
  *
  * ── AI Assistant (chat) ────────────────────────────────────────────────
  * GET    /api/models            -> [{id, label, description, default?}]
+ *        // id "auto" (mặc định: server tự chọn model theo câu hỏi) + mỗi vai trò đã cấu hình: default | reasoning | code |
+ *        // vision | planning | quiz | research. description = model id đang dùng. Khách gọi được.
+ *        // Chat thật: POST /api/v1/sessions/:id/chat {message, course_tag, model} – gói SSE "route" {route, model, provider,
+ *        // fallback_used} cho biết model nào trả lời -> kết quả API.chat có thêm model, fallback_used.
  *        // Danh sách model cho ô chọn model trong thanh chat. Backend tự ánh xạ id -> model thật.
  *        // Nên có id "auto" = để bộ định tuyến (router, R5) tự chọn.
  * POST   /api/attachments       multipart "file" -> {id, name, kind:"image"|"file", size, url?}
@@ -150,10 +179,22 @@ const CONFIG = {
  *        // Nút 👍/👎 dưới mỗi câu trả lời. Đây là dữ liệu cho tầng "Observability & Evaluation" (R8):
  *        // backend nên LƯU LOG để thống kê tỉ lệ hữu ích theo route/model và tìm lỗi cần cải thiện.
  *
- * ── Ghi chú trong notebook (nút "📌 Save to notes" dưới câu trả lời) ───
- * GET    /api/notes?course=Physics   -> [{id, course, text, citations:[...], chat_id, created}]   // course="" = General
- * POST   /api/notes             {course, text, citations, chat_id} -> note
- * DELETE /api/notes/:id         -> {ok:true}
+ * ── Bookmarks: mục người dùng tự lưu (trước đây là "notes" /api/notes – ĐÃ ĐỔI) ───
+ * GET    /api/bookmarks?course=Physics -> [{id, kind, ref_id, snapshot, course, created}]   // course="" = General; bỏ ?course = mọi notebook
+ *        // kind: "quiz" | "answer" | "article" | "source" | "flashcard"; ref_id = id của mục gốc (≤ 200 ký tự, có thể null);
+ *        // snapshot = bản chụp JSON của mục lúc lưu (≤ 60 KB), vd answer: {text, citations, chat_id}.
+ * POST   /api/bookmarks         {kind, ref_id?, snapshot, course} -> bookmark
+ * DELETE /api/bookmarks/:id     -> {ok:true}
+ *        // API.listNotes/addNote/deleteNote = bookmark kind "answer" ở dạng note cũ {id, course, text, citations, chat_id, created}.
+ *
+ * ── Quản trị (chỉ users.is_admin; khách 401, người thường 403) ─────────
+ * GET    /api/admin/settings    -> {settings:{llm_providers, llm_routes, quota_defaults?, redis?},
+ *                                   secrets:[{name, set:true, masked:"••••abcd", updated_at}], source:"db"|"env"|"none"}
+ *        // KHÔNG BAO GIỜ trả giá trị khóa: chỉ 4 ký tự cuối. llm_providers {"<tên>": {kind:"openai_compatible", base_url, secret_name}},
+ *        // llm_routes {"<vai trò>": {provider, model, fallback:"<vai trò>"|null}}, quota_defaults {token_limit} (chỉ quota mới).
+ * PUT    /api/admin/settings    {llm_providers?, llm_routes?, quota_defaults?, redis?} -> {ok:true, updated:[key]}
+ *        // Có hiệu lực ở lượt chat kế tiếp (cache cấu hình ≤ 60 giây, xóa ngay khi lưu) – không cần khởi động lại.
+ * PUT    /api/admin/secrets/:name {value} -> {ok:true, name}   // CHỈ GHI vào Supabase Vault; name = provider:<tên>:api_key
  *
  * ── Lịch (Plan) ────────────────────────────────────────────────────────
  * GET    /api/events            -> [{id, title, course, date, time, minutes?, description,
@@ -197,10 +238,16 @@ const CONFIG = {
  * ── Trang tổng quan notebook: chỉ dẫn, trí nhớ, tiến độ (:id = id môn trong /api/courses) ─────────
  * GET    /api/courses/:id/instructions -> {text}        PUT {text} -> {ok:true}   // ≤ 2000 ký tự
  *        // [BACKEND] Đưa vào system prompt mọi chat của notebook này; ưu tiên hơn chỉ dẫn chung (/api/me/preferences) khi mâu thuẫn.
- * GET    /api/courses/:id/memory -> {enabled, items:[{id, kind:"concept"|"preference"|"milestone", text, created}]}
- * PUT    /api/courses/:id/memory {enabled} -> {ok:true}   // tắt = không ghi nhớ thêm (mục cũ vẫn giữ tới khi xóa)
- * DELETE /api/memory/:item_id -> {ok:true}
- *        // [BACKEND] Trợ lý tự ghi mục nhớ từ chat và kết quả ôn tập; người dùng chỉ XEM và XÓA (không sửa).
+ * GET    /api/courses/:id/notes -> {enabled, items:[{id, kind:"concept"|"preference"|"milestone"|"learning_style", text, created}]}
+ * PUT    /api/courses/:id/notes {enabled} -> {ok:true}   // tắt = không ghi nhớ thêm (mục cũ vẫn giữ tới khi xóa)
+ * DELETE /api/notes/:note_id -> {ok:true}
+ *        // ĐÃ ĐỔI từ /api/courses/:id/memory và /api/memory/:id. "Notes" = nhận xét của trợ lý về người học trong notebook
+ *        // (tool record_learning_note, chỉ khi enabled); người dùng chỉ XEM và XÓA (không sửa). Đưa vào system prompt mỗi chat.
+ * GET    /api/courses/:id/roadmap -> {nodes:[{id, title, description, status:"not_started"|"in_progress"|"done", done_at, x, y}],
+ *                                     edges:[{id, from, to}]}     // edge: from là điều kiện tiên quyết của to
+ * PUT    /api/courses/:id/roadmap {nodes:[{id, title, description?, status?, x, y}], edges:[{from, to}]} -> roadmap đã lưu
+ *        // Thay TOÀN BỘ roadmap; id trong body chỉ là tham chiếu tạm, server cấp UUID mới. ≤ 100 bước, ≤ 300 cạnh.
+ * PATCH  /api/roadmap/nodes/:id {status} -> node        // done -> done_at = bây giờ; trạng thái khác -> done_at = null
  * GET    /api/courses/:id/progress -> {
  *     concepts:[{name, status:"not_started"|"learning"|"learned"}],
  *     milestones:[{title, date, done}],            // deadline của môn trên lịch
@@ -329,7 +376,8 @@ const API = {
   // hồ sơ & tùy chọn học
   me:             ()                => request("GET",    "/api/auth/me"),
   // hồ sơ (/api/me/preferences) vẫn là mock: ghi tên vừa đăng ký vào đó như mockSignup làm (lời chào ở Home)
-  signup:         (body)            => request("POST",   "/api/auth/signup", body).then(r => (CONFIG.USE_MOCK && _setPrefsName(body.display_name), r)),
+  // server thật tự tạo hồ sơ mặc định khi đăng ký; mock thì ghi tên vào hồ sơ giả
+  signup:         (body)            => request("POST",   "/api/auth/signup", body).then(r => (!isLive("/api/me/preferences") && _setPrefsName(body.display_name), r)),
   login:          (body)            => request("POST",   "/api/auth/login", body),
   logout:         ()                => request("POST",   "/api/auth/logout"),
   getPrefs:       ()                => request("GET",    "/api/me/preferences"),
@@ -353,10 +401,16 @@ const API = {
   getChat:        (id)              => request("GET",    `/api/chats/${id}`),
   moveChat:       (id, folder)      => request("PATCH",  `/api/chats/${id}`, { folder }),
   feedback:       (f)               => request("POST",   "/api/feedback", f),
-  // ghi chú notebook
-  listNotes:      (course)          => request("GET",    `/api/notes?course=${encodeURIComponent(course || "")}`),
-  addNote:        (note)            => request("POST",   "/api/notes", note),
-  deleteNote:     (id)              => request("DELETE", `/api/notes/${id}`),
+  // Bookmarks (mục người dùng lưu). listNotes/addNote/deleteNote = bookmark kind "answer" ở dạng note cũ
+  // {id, course, text, citations, chat_id, created} để giao diện "Save to notes" chạy tiếp cho tới khi đổi tên tab.
+  bookmarks:      (course, kind)    => request("GET",    "/api/bookmarks" + (course === undefined ? "" : `?course=${encodeURIComponent(course || "")}`))
+                                         .then(list => kind ? list.filter(b => b.kind === kind) : list),
+  addBookmark:    (b)               => request("POST",   "/api/bookmarks", b),
+  deleteBookmark: (id)              => request("DELETE", `/api/bookmarks/${id}`),
+  listNotes:      (course)          => API.bookmarks(course || "", "answer").then(list => list.map(_bookmarkToNote)),
+  addNote:        (note)            => API.addBookmark({ kind: "answer", course: note.course || "", ref_id: note.chat_id == null ? null : String(note.chat_id),
+                                         snapshot: { text: note.text, citations: note.citations || [], chat_id: note.chat_id ?? null } }).then(_bookmarkToNote),
+  deleteNote:     (id)              => API.deleteBookmark(id),
   // lịch
   listEvents:     ()                => request("GET",    "/api/events"),
   addEvent:       (ev)              => request("POST",   "/api/events", ev),
@@ -371,9 +425,20 @@ const API = {
   flashcards:     (source_ids, count = 6) => request("POST", "/api/flashcards", { source_ids, count }),
   getInstructions: (id)            => request("GET",    `/api/courses/${id}/instructions`),
   saveInstructions: (id, text)     => request("PUT",    `/api/courses/${id}/instructions`, { text }),
-  memory:         (id)              => request("GET",    `/api/courses/${id}/memory`),
-  setMemory:      (id, enabled)     => request("PUT",    `/api/courses/${id}/memory`, { enabled }),
-  deleteMemory:   (itemId)          => request("DELETE", `/api/memory/${itemId}`),
+  // Notes của notebook = course_notes (trợ lý tự ghi; người dùng chỉ xem/xóa). Tên hàm cũ memory* vẫn giữ để giao diện chạy.
+  courseNotes:    (id)              => request("GET",    `/api/courses/${id}/notes`),
+  setCourseNotesEnabled: (id, enabled) => request("PUT", `/api/courses/${id}/notes`, { enabled }),
+  deleteCourseNote: (noteId)        => request("DELETE", `/api/notes/${noteId}`),
+  memory:         (id)              => API.courseNotes(id),
+  setMemory:      (id, enabled)     => API.setCourseNotesEnabled(id, enabled),
+  deleteMemory:   (itemId)          => API.deleteCourseNote(itemId),
+  // Roadmap của notebook
+  roadmap:        (id)              => request("GET",    `/api/courses/${id}/roadmap`),
+  saveRoadmap:    (id, rm)          => request("PUT",    `/api/courses/${id}/roadmap`, rm),
+  setRoadmapStatus: (nodeId, status) => request("PATCH", `/api/roadmap/nodes/${nodeId}`, { status }),
+  // Xem trước nguồn: chữ từng trang; sourceFileUrl = tệp gốc (mở trong tab/iframe, cookie gửi kèm)
+  sourceContent:  (id)              => request("GET",    `/api/sources/${id}/content`),
+  sourceFileUrl:  (id)              => `${CONFIG.BASE_URL}/api/sources/${encodeURIComponent(id)}/content?format=file`,
   progress:       (id)              => request("GET",    `/api/courses/${id}/progress`),
   recall:         (body)            => request("POST",   "/api/recall", body),
   gradeShort:     (recall_id, index, answer) => request("POST", "/api/recall/grade", { recall_id, index, answer }),
@@ -387,6 +452,10 @@ const API = {
   startQuest:       ()              => request("POST",   "/api/rewards/quest/start"),
   submitQuest:      (attempt_id, answers, pairs) => request("POST", "/api/rewards/quest/submit", { attempt_id, answers, pairs }),
   openBox:          ()              => request("POST",   "/api/rewards/boxes/open"),
+  // quản trị (chỉ admin – xem /api/auth/me -> user.is_admin)
+  adminSettings:  ()                => request("GET",    "/api/admin/settings"),
+  saveAdminSettings: (patch)        => request("PUT",    "/api/admin/settings", patch),
+  setAdminSecret: (name, value)     => request("PUT",    `/api/admin/secrets/${encodeURIComponent(name)}`, { value }),
   // avatar
   getAvatar:        ()              => request("GET",    "/api/me/avatar"),
   saveAvatar:       (a)             => request("PUT",    "/api/me/avatar", a),
@@ -404,6 +473,8 @@ const API = {
   reportNotebook:   (id, reason)    => request("POST",   `/api/community/notebooks/${id}/report`, { reason }),
 };
 
+const _bookmarkToNote = (b) => ({ id: b.id, course: b.course || "", text: b.snapshot?.text || "", citations: b.snapshot?.citations || [],
+                                   chat_id: b.snapshot?.chat_id ?? null, created: b.created });
 function formData(fields) { const f = new FormData(); for (const k in fields) f.append(k, fields[k]); return f; }
 const chatBody = (p) => ({ message: p.message, chat_id: p.chat_id ?? null, course: p.course ?? null,
                            source_ids: p.source_ids || [], model: p.model || "auto", mode: p.mode || "answer",
@@ -417,7 +488,9 @@ const chatBody = (p) => ({ message: p.message, chat_id: p.chat_id ?? null, cours
  *   route   = "retrieval" nếu đã gọi search_study_materials, "quiz" nếu tạo quiz/flashcard, còn lại "chat"
  *   citations = từ tool_end của search_study_materials (file, page, excerpt -> source, page, snippet)
  *   widgets = [{kind:"flashcards", topic, cards:[{front,back}]} | {kind:"quiz", topic, set:{id, items}}]  (mới)
- * Server agent CHƯA hỗ trợ: model, mode (Tutor), source_ids, attachment_ids, warning, plan_draft, redirect.
+ *   model   = gói "route" {route, model, provider, fallback_used}: model đã trả lời (hiện "answered by …")
+ * p.model ("auto" | id vai trò trong /api/models) được gửi lên để chọn model.
+ * Server agent CHƯA hỗ trợ: mode (Tutor), source_ids, attachment_ids, warning, plan_draft, redirect.
  * --------------------------------------------------------------------- */
 async function liveChat(p, onEvent = () => {}) {
   const chatId = p.chat_id ?? (crypto.randomUUID ? crypto.randomUUID() : "c" + Date.now());
@@ -428,19 +501,18 @@ async function liveChat(p, onEvent = () => {}) {
     res = await fetch(`${CONFIG.BASE_URL}/api/v1/sessions/${encodeURIComponent(chatId)}/chat`, {
       method: "POST", signal: ctrl.signal, credentials: "include",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: p.message, course_tag: p.course ?? null }),
+      body: JSON.stringify({ message: p.message, course_tag: p.course ?? null, model: p.model || "auto" }),
     });
   } catch (e) {
-    // server agent chưa bật -> dùng mock để app vẫn chạy (thông báo ở console cho dev)
-    console.warn("[api] Agent server unreachable at " + CONFIG.BASE_URL + " – using mock chat.", e.message);
-    return request("POST", "/api/chat", chatBody(p));
+    if (e.name === "AbortError") throw new Error("The server took too long to respond");
+    throw new Error(UNREACHABLE);   // không còn chat giả: dữ liệu thật hoặc báo lỗi
   } finally { clearTimeout(timer); }
   if (!res.ok) {
     const msg = await res.json().then(j => j.error || j.message).catch(() => null);
     throw new Error(msg || `Server error ${res.status}`);
   }
 
-  let reply = "", error = null, quota = null;
+  let reply = "", error = null, quota = null, routeInfo = null;
   const tools = new Set(), citations = [], widgets = [];
   const handle = (pkt) => {
     const d = pkt.data || {};
@@ -448,9 +520,10 @@ async function liveChat(p, onEvent = () => {}) {
     else if (pkt.type === "status" && d.state === "error") error = d.message || "Something went wrong";
     else if (pkt.type === "tool_start") tools.add(d.tool_name);
     else if (pkt.type === "tool_end" && d.tool_name === "search_study_materials" && d.status === "success")
-      for (const c of d.result?.chunks || []) citations.push({ source: c.file, page: c.page, snippet: c.excerpt });
+      for (const c of d.result?.chunks || []) citations.push({ source: c.file, page: c.page, snippet: c.excerpt, source_id: c.source_id || undefined });
     else if (pkt.type === "ui_widget") { const w = toWidget(d, p.course); if (w) widgets.push(w); else console.info("[api] widget has no UI yet:", d.widget_type); }
     else if (pkt.type === "done") quota = d.quota || null;
+    else if (pkt.type === "route") routeInfo = d;   // gửi lại nếu model dự phòng tiếp quản
     // client_command (start_pomodoro / stop_pomodoro / refresh_dot_map) không phải dữ liệu: giao diện xử lý ngay qua onEvent
     onEvent(pkt, reply);
   };
@@ -474,7 +547,8 @@ async function liveChat(p, onEvent = () => {}) {
   const route = tools.has("search_study_materials") ? "retrieval"
               : tools.has("generate_practice_quiz") || tools.has("create_flashcards") ? "quiz" : "chat";
   // quota = {token_limit, tokens_used, remaining_tokens} sau lượt này (gói "done")
-  const out = { chat_id: chatId, reply: reply || (widgets.length ? "Here it is:" : "(No answer)"), route, citations, widgets, quota };
+  const out = { chat_id: chatId, reply: reply || (widgets.length ? "Here it is:" : "(No answer)"), route, citations, widgets, quota,
+                model: routeInfo?.model, fallback_used: !!routeInfo?.fallback_used };
   // Danh sách chat / lịch sử vẫn là mock: ghi chat thật vào đó để sidebar và "mở lại chat" vẫn chạy trong phiên này.
   if (CONFIG.USE_MOCK) {
     if (!p.chat_id) _db.chats.unshift({ id: chatId, title: p.message.slice(0, 60), folder: p.course || null, updated: _d(0) });
@@ -520,9 +594,10 @@ function toWidget(d, course) {
   return null;
 }
 
+const UNREACHABLE = "Server unreachable – start the backend (cd src/module && npm start) and try again";
 /* Gọi HTTP thật. Lỗi mạng / timeout / mã != 2xx đều được ném ra để giao diện hiện thông báo (R7). */
 async function request(method, path, body) {
-  const live = CONFIG.LIVE_AUTH && path.startsWith("/api/auth/");   // tài khoản đi server thật dù USE_MOCK = true
+  const live = isLive(path);   // nhóm đã có ở server thật (LIVE_ROUTES) đi server dù USE_MOCK = true
   if (CONFIG.USE_MOCK && !live) return mockRequest(method, path, body);
   const isForm = body instanceof FormData;
   const ctrl = new AbortController();
@@ -541,11 +616,8 @@ async function request(method, path, body) {
     return res.status === 204 ? { ok: true } : res.json();
   } catch (e) {
     if (e.name === "AbortError") throw new Error("The server took too long to respond");
-    // server chưa bật (fetch lỗi mạng = TypeError) -> tài khoản giả trên trình duyệt, giống LIVE_CHAT
-    if (live && CONFIG.USE_MOCK && e instanceof TypeError) {
-      console.warn("[api] Server unreachable at " + CONFIG.BASE_URL + " – using mock accounts.");
-      return mockRequest(method, path, body);
-    }
+    // server chưa bật (fetch lỗi mạng = TypeError): báo lỗi thật, KHÔNG dùng dữ liệu giả
+    if (e instanceof TypeError) throw new Error(UNREACHABLE);
     throw e;
   } finally { clearTimeout(timer); }
 }
@@ -599,7 +671,7 @@ const _db = {
   // tries = theo event_id {used, last, claimed, seen}; quizzes = quiz đang mở kèm ĐÁP ÁN (chỉ server được biết)
   // progress = điểm đang góp cho hộp tiếp theo
   rewards: { boxes: 0, inventory: [], quest: null },
-  instructions: {}, memory: {},          // theo id môn: chỉ dẫn riêng của notebook, trí nhớ của trợ lý
+  instructions: {}, memory: {}, roadmaps: {},          // theo id môn: chỉ dẫn riêng của notebook, trí nhớ của trợ lý
   recallSets: {}, recallLog: {}, mastery: {},   // bộ Active recall đang mở; lịch sử theo môn; số lần đúng theo khái niệm   // quest = quest hôm nay (_todayQuest)
   avatar: { face: null, head: null, top: null },
   // community: xem _COMMUNITY_SEED ở cuối tệp. reports = báo cáo nội dung chờ kiểm duyệt.
@@ -769,9 +841,15 @@ const _routes = [
   ["POST",   /^\/api\/feedback$/, (b) => { _db.feedback.push({ ...b, at: Date.now() }); return { ok: true }; }],
   ["PATCH",  /^\/api\/chats\/([\w-]+)$/, (b, id) => { const c = _db.chats.find(c => c.id == id); if (c) c.folder = b.folder; return { ok: true }; }],
 
-  ["GET",    /^\/api\/notes\?course=(.*)$/, (b, course) => _db.notes.filter(n => (n.course || "") === decodeURIComponent(course)).reverse()],
-  ["POST",   /^\/api\/notes$/, (b) => { const n = { id: _db.nextId++, created: _d(0), ...b }; _db.notes.push(n); return n; }],
-  ["DELETE", /^\/api\/notes\/(\d+)$/, (b, id) => { _db.notes = _db.notes.filter(n => n.id != id); return { ok: true }; }],
+  // Bookmarks giả (chỉ khi LIVE_BOOKMARKS = false). Ghi chú cũ trong _db.notes hiện như bookmark kind "answer".
+  ["GET",    /^\/api\/bookmarks(?:\?course=(.*))?$/, (b, course) => _db.notes
+      .filter(n => course === undefined || (n.course || "") === decodeURIComponent(course)).slice().reverse()
+      .map(n => ({ id: n.id, kind: n.kind || "answer", ref_id: n.ref_id ?? null, course: n.course || "", created: n.created,
+                   snapshot: n.snapshot || { text: n.text, citations: n.citations || [], chat_id: n.chat_id ?? null } }))],
+  ["POST",   /^\/api\/bookmarks$/, (b) => { const n = { id: _db.nextId++, created: _d(0), kind: b.kind, ref_id: b.ref_id ?? null, course: b.course || "", snapshot: b.snapshot,
+                                                  text: b.snapshot?.text, citations: b.snapshot?.citations || [], chat_id: b.snapshot?.chat_id ?? null };
+                                       _db.notes.push(n); return { id: n.id, kind: n.kind, ref_id: n.ref_id, course: n.course, created: n.created, snapshot: n.snapshot }; }],
+  ["DELETE", /^\/api\/bookmarks\/(\d+)$/, (b, id) => { _db.notes = _db.notes.filter(n => n.id != id); return { ok: true }; }],
 
   ["GET",    /^\/api\/events$/, () => _db.events],
   ["POST",   /^\/api\/events$/, (b) => { const e = { id: _db.nextId++, status: "todo", kind: "activity", ...b }; _db.events.push(e); return e; }],
@@ -805,10 +883,19 @@ const _routes = [
     { q: "What does 'routing' decide?", options: ["Colors", "Which capability handles a request", "File names", "Database size"], answer: 1 }]],
   ["GET",    /^\/api\/courses\/(\d+)\/instructions$/, (b, id) => ({ text: _db.instructions[id] || "" })],
   ["PUT",    /^\/api\/courses\/(\d+)\/instructions$/, (b, id) => { const t = String(b?.text ?? ""); if (t.length > 2000) throw new Error("Instructions must be 2000 characters or fewer"); _db.instructions[id] = t; return { ok: true }; }],
-  ["GET",    /^\/api\/courses\/(\d+)\/memory$/, (b, id) => _memoryOf(id)],
-  ["PUT",    /^\/api\/courses\/(\d+)\/memory$/, (b, id) => { _memoryOf(id).enabled = !!b?.enabled; return { ok: true }; }],
-  ["DELETE", /^\/api\/memory\/(\d+)$/, (b, itemId) => { Object.values(_db.memory).forEach(m => (m.items = m.items.filter(x => x.id != itemId))); return { ok: true }; }],
-  ["GET",    /^\/api\/courses\/(\d+)\/progress$/, (b, id) => mockProgress(id)],
+  ["GET",    /^\/api\/courses\/(\d+)\/notes$/, (b, id) => _memoryOf(id)],
+  ["PUT",    /^\/api\/courses\/(\d+)\/notes$/, (b, id) => { _memoryOf(id).enabled = !!b?.enabled; return { ok: true }; }],
+  ["DELETE", /^\/api\/notes\/(\d+)$/, (b, itemId) => { Object.values(_db.memory).forEach(m => (m.items = m.items.filter(x => x.id != itemId))); return { ok: true }; }],
+  ["GET",    /^\/api\/courses\/(\d+)\/roadmap$/, (b, id) => _db.roadmaps[id] || { nodes: [], edges: [] }],
+  ["PUT",    /^\/api\/courses\/(\d+)\/roadmap$/, (b, id) => { const ids = {}; const nodes = (b.nodes || []).map(n => (ids[n.id] = { ...n, id: String(_db.nextId++), done_at: n.status === "done" ? new Date().toISOString() : null }));
+                                                    _db.roadmaps[id] = { nodes, edges: (b.edges || []).filter(e => ids[e.from] && ids[e.to]).map(e => ({ id: String(_db.nextId++), from: ids[e.from].id, to: ids[e.to].id })) };
+                                                    return _db.roadmaps[id]; }],
+  ["PATCH",  /^\/api\/roadmap\/nodes\/(\d+)$/, (b, nodeId) => { const n = Object.values(_db.roadmaps).flatMap(r => r.nodes).find(x => x.id == nodeId);
+                                                   if (!n) throw new Error("Roadmap step not found"); n.status = b.status; n.done_at = b.status === "done" ? new Date().toISOString() : null; return n; }],
+  ["GET",    /^\/api\/sources\/(\d+)\/content$/, (b, id) => { const s = _db.sources.find(x => x.id == id); if (!s) throw new Error("Source not found");
+                                                   return { id: s.id, name: s.name, type: s.type, pages: [{ page: 1, text: "(Mock source – start the backend to preview real file content.)" }] }; }],
+  // Tiến độ vẫn là mock. Notebook thật (id UUID) chưa có dữ liệu tiến độ -> trả rỗng thay vì lỗi.
+  ["GET",    /^\/api\/courses\/([\w-]+)\/progress$/, (b, id) => (_courseName(id) ? mockProgress(id) : { concepts: [], milestones: [], next: null })],
   ["POST",   /^\/api\/recall$/, (b) => mockRecall(b)],
   ["POST",   /^\/api\/recall\/grade$/, (b) => mockGradeShort(b)],
   ["POST",   /^\/api\/recall\/(\d+)\/result$/, (b, id) => mockRecallResult(id, b)],

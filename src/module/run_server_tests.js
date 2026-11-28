@@ -24,6 +24,9 @@ async function withStack(fn, { storage = createMemoryStorage(), withLLM = true }
     storage,
     aiClient: withLLM ? createOpenAICompatibleClient({ baseUrl: `${llmUrl}/v1`, apiKey: 'test-key', model: 'fake' }) : null,
     userId: 'u_test',
+    // Tests sign up with @example.test addresses: keep the old format-only rule here. The real policy
+    // (reserved / disposable domains, MX lookup) is tested in email_policy.test.js.
+    signupEmailCheck: async (e) => (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) ? null : 'Enter a valid email'),
   });
   const appUrl = await listen(app);
   try { await fn({ appUrl, fake }); }
