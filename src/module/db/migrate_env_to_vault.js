@@ -36,8 +36,8 @@ const ROUTES = {
   reasoning: { provider: 'openrouter', model: 'deepseek/deepseek-r1-0528', fallback: 'default' },
   code: { provider: 'cohere', model: 'north-mini-code-1.0', fallback: 'reasoning' },
   vision: { provider: 'gemini', model: GEMINI_MODEL, fallback: 'default' },
-  planning: { provider: 'gemini', model: GEMINI_MODEL, fallback: 'quiz' },                // -> Groq Llama 3.3 70B
-  quiz: { provider: 'groq', model: 'llama-3.3-70b-versatile', fallback: 'default' },
+  planning: { provider: 'gemini', model: GEMINI_MODEL, fallback: 'quiz' },                // -> Groq gpt-oss-120b
+  quiz: { provider: 'groq', model: 'openai/gpt-oss-120b', fallback: 'default' },
   // research: not set -> answered by `default` until a search provider exists
 };
 

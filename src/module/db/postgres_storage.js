@@ -106,10 +106,12 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
     async createUser({ email, displayName, passwordHash }) {
       try {
         return await withTransaction(async (client) => {
+          // app_settings.admin_emails (JSON array of lowercase emails) pre-authorizes admins before they sign up.
           const { rows } = await client.query(
-            `INSERT INTO users (email, display_name, password_hash)
-             VALUES (lower($1), $2, $3)
-             RETURNING user_id, email, display_name, password_hash`,
+            `INSERT INTO users (email, display_name, password_hash, is_admin)
+             VALUES (lower($1), $2, $3,
+               COALESCE((SELECT value ? lower($1) FROM app_settings WHERE key = 'admin_emails'), false))
+             RETURNING user_id, email, display_name, password_hash, is_admin`,
             [email, displayName, passwordHash]
           );
           // Default /api/me/preferences row (migration 001). SAVEPOINT: signup still works before 001 is applied.
@@ -124,7 +126,7 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
             if (err.code !== '42P01') throw err;           // undefined_table only
             await client.query('ROLLBACK TO SAVEPOINT prefs');
           }
-          return { ...rows[0], is_admin: false };
+          return rows[0];
         });
       } catch (err) {
         if (err.code === '23505') throw Object.assign(new Error('Email already registered'), { code: 'EMAIL_TAKEN' });

@@ -41,7 +41,8 @@ export function createMemoryStorage({ tokenLimit = 200000 } = {}) {
     async createUser({ email, displayName, passwordHash }) {
       const key = email.toLowerCase();
       if (users.has(key)) throw Object.assign(new Error('Email already registered'), { code: 'EMAIL_TAKEN' });
-      const user = { user_id: crypto.randomUUID(), email: key, display_name: displayName, password_hash: passwordHash, is_admin: false };
+      const isAdmin = (settings.get('admin_emails') || []).includes(key);   // same rule as postgres_storage.js
+      const user = { user_id: crypto.randomUUID(), email: key, display_name: displayName, password_hash: passwordHash, is_admin: isAdmin };
       users.set(key, user);
       prefs.set(user.user_id, emptyPrefs(displayName));   // signup creates the default preferences row
       return { ...user };

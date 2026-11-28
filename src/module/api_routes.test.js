@@ -327,3 +327,15 @@ test('Admin: 401 guest, 403 non-admin; settings masked; secrets write-only and n
     for (const p of ['/api/models', '/api/v1/health']) assert.ok(!(await call(appUrl, 'GET', p)).text.includes(SECRET), p);
   });
 });
+
+test('app_settings.admin_emails makes a listed email admin at signup; others are not', async () => {
+  const { appUrl, close } = await bootApp({ settings: { admin_emails: ['boss@example.com'] } });
+  try {
+    const boss = await signUp(appUrl, 'Boss@Example.com');
+    const pleb = await signUp(appUrl, 'pleb@example.com');
+    assert.equal((await call(appUrl, 'GET', '/api/auth/me', { cookie: boss.cookie })).json.user.is_admin, true);
+    assert.equal((await call(appUrl, 'GET', '/api/auth/me', { cookie: pleb.cookie })).json.user.is_admin, false);
+    assert.equal((await call(appUrl, 'GET', '/api/admin/settings', { cookie: boss.cookie })).status, 200);
+    assert.equal((await call(appUrl, 'GET', '/api/admin/settings', { cookie: pleb.cookie })).status, 403);
+  } finally { close(); }
+});
