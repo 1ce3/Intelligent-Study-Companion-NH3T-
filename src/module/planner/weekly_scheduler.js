@@ -146,6 +146,7 @@ export function buildWeeklyDraft({
   sourceIds = [],
   note = '',
   rescheduleEventIds = [],
+  weakTopicIds = [],
   todayStr = formatLocalDate(),
   nowMinutes = null,
 } = {}) {
@@ -238,22 +239,42 @@ export function buildWeeklyDraft({
       return true;
     });
 
+    const weakIdSet = new Set((Array.isArray(weakTopicIds) ? weakTopicIds : []).map((x) => String(x).toLowerCase()));
+
     for (const rm of matchedRoadmaps) {
       const conf = Number(confidence[rm.course_tag] ?? 3);
       const nextLessons = (rm.lessons || [])
         .filter((l) => l.status !== 'done')
-        .slice(0, 3); // Up to 3 upcoming lessons per notebook for a 7-day week
+        .sort((a, b) => {
+          const pA = Number(a.priority_rank ?? 999);
+          const pB = Number(b.priority_rank ?? 999);
+          if (pA !== pB) return pA - pB;
+          return Number(a.order_index ?? 0) - Number(b.order_index ?? 0);
+        })
+        .slice(0, 3); // Up to 3 highest-priority upcoming lessons per notebook for a 7-day week
 
       nextLessons.forEach((lesson, idx) => {
+        const lid = String(lesson.lesson_id || lesson.id || '').toLowerCase();
+        const titleLow = String(lesson.title || '').toLowerCase();
+        const mastery = lesson.mastery_score !== undefined && lesson.mastery_score !== null ? Number(lesson.mastery_score) : null;
+        const isWeak =
+          weakIdSet.has(lid) ||
+          weakIdSet.has(titleLow) ||
+          lesson.status_tag === 'needs_focus' ||
+          (mastery !== null && mastery > 0 && mastery < 0.6);
+
+        const weakBoost = isWeak ? 18 : 0;
         tasks.push({
           title: lesson.title,
           course: rm.course_tag,
           course_id: rm.course_id,
           lesson_id: lesson.lesson_id || lesson.id,
           minutes: Number(lesson.estimated_minutes || sessionMinutes),
-          priority: 80 + (6 - conf) * 5 - idx * 6,
+          priority: 80 + (6 - conf) * 5 + weakBoost - idx * 6,
           deadlineDate: days[6],
-          reason: `Roadmap W${lesson.week_number}D${lesson.day_number} from "${rm.course_tag}"`,
+          reason: isWeak
+            ? `Adaptive boost: weak topic (priority #${lesson.priority_rank ?? idx + 1}) from "${rm.course_tag}"`
+            : `Roadmap W${lesson.week_number}D${lesson.day_number} from "${rm.course_tag}"`,
         });
       });
     }

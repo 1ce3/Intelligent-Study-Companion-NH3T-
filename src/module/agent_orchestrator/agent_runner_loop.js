@@ -18,15 +18,53 @@ import {
   appendAndCacheMessage,
   QuotaExceededError,
 } from './context_hydrator.js';
-import {
-  wrapUntrustedRagChunks,
-  formatSafeToolMessageContent,
-} from './rag_delimiter_guard.js';
+import { formatSafeToolMessageContent } from './rag_delimiter_guard.js';
 import { createSSEWriter } from './sse_stream_emitter.js';
 
 export const MAX_ITERATIONS = 5;
 export const FALLBACK_CIRCUIT_BREAKER_MESSAGE =
   "I've gathered several study resources and updates for you, but reached the maximum number of tool steps for a single turn. Let me know which part you'd like to dive into next!";
+
+/**
+ * Safely parses LLM-supplied tool arguments without throwing on malformed JSON
+ * or non-object JSON values (e.g. `null`, arrays, or primitives).
+ *
+ * @param {Object} toolCall
+ * @returns {{ ok: true, args: Object } | { ok: false, error: string }}
+ */
+export function parseToolArguments(toolCall) {
+  const raw =
+    toolCall?.arguments !== undefined ? toolCall.arguments : toolCall?.function?.arguments;
+
+  if (raw === undefined || raw === null || raw === '') {
+    return { ok: true, args: {} };
+  }
+
+  let parsed = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return { ok: true, args: {} };
+    }
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (err) {
+      return {
+        ok: false,
+        error: `Malformed JSON in tool arguments (${err?.message || 'parse error'}).`,
+      };
+    }
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      error: 'Tool arguments must be a JSON object.',
+    };
+  }
+
+  return { ok: true, args: parsed };
+}
 
 /**
  * Inspects a tool execution output and emits corresponding SSE `ui_widget` or `client_command` events.
@@ -70,6 +108,14 @@ function dispatchFrontendSideEffects(toolName, toolOutput, sseWriter) {
       topic: toolOutput.topic || 'Study Roadmap',
       nodes: toolOutput.nodes || [],
       edges: toolOutput.edges || [],
+    });
+  } else if (toolName === 'complete_roadmap_lesson' || toolOutput.widget_type === 'lesson_completed') {
+    sseWriter.emitUIWidget('lesson_completed', {
+      lesson_id: toolOutput.lesson_id || null,
+      roadmap_id: toolOutput.roadmap_id || null,
+      course_tag: toolOutput.course_tag || null,
+      status: toolOutput.status || 'done',
+      summary_note: toolOutput.summary_note || null,
     });
   } else if (toolName === 'start_study_minigame' || toolOutput.widget_type === 'minigame_card') {
     sseWriter.emitUIWidget('minigame_card', {
@@ -115,10 +161,14 @@ export async function runAgentChatTurn({
   userId,
   userMessage,
   courseTag = null,
+  lessonId = null,
+  chatType = null,
   mode = 'answer',
-  sourceIds = [],
+  sourceIds = null,
   model = null,
+  modelLabel = null,
   roadmapContext = null,
+  adaptiveContext = null,
   resourceNames = [],
   customInstructions = null,
   conceptHighlighter = null,
@@ -127,6 +177,7 @@ export async function runAgentChatTurn({
   httpResponse = null,
   onSSEPacket = null,
   minRequiredTokens = 250,
+  signal = null,
 }) {
   if (!ports || !ports.storage || !ports.aiClient) {
     throw new Error('runAgentChatTurn requires ports.storage and ports.aiClient adapters.');
@@ -149,6 +200,12 @@ export async function runAgentChatTurn({
   sseWriter.emitStatus('thinking', 'Analyzing query...');
 
   // 3. Hydrate sliding-window context and persist the incoming user message
+  const normalizedMode = mode === 'tutor' ? 'tutor' : 'answer';
+  const normalizedSourceIds =
+    Array.isArray(sourceIds) && sourceIds.length > 0
+      ? sourceIds.map((id) => String(id).trim()).filter(Boolean)
+      : null;
+
   const { messages } = await hydrateSessionContext({
     cachePort: ports.cache,
     storagePort: ports.storage,
@@ -157,6 +214,7 @@ export async function runAgentChatTurn({
     courseTag,
     mode,
     roadmapContext,
+    adaptiveContext,
     resourceNames,
     customInstructions,
   });
@@ -166,6 +224,7 @@ export async function runAgentChatTurn({
     cachePort: ports.cache,
     sessionId,
     userId,
+    courseTag,
     message: {
       role: 'user',
       content: userMessage,
@@ -202,15 +261,25 @@ export async function runAgentChatTurn({
       const requestedToolCalls = [];
       let stepUsage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
 
+      if (signal?.aborted) {
+        finishReason = 'client_disconnected';
+        break;
+      }
+
       // Stream step from AI Department Port
       const streamIterator = ports.aiClient.streamChatStep({
         messages,
         tools: publicTools,
-        model: model && model !== 'auto' ? model : undefined,
         remainingTokens: Math.max(1, initialQuota.remainingTokens - cumulativeUsage.total_tokens),
+        model,
+        signal,
       });
 
       for await (const chunk of streamIterator) {
+        if (signal?.aborted) {
+          finishReason = 'client_disconnected';
+          break;
+        }
         if (!chunk || typeof chunk !== 'object') continue;
 
         if (chunk.type === 'text_delta' && typeof chunk.delta === 'string') {
@@ -224,7 +293,7 @@ export async function runAgentChatTurn({
             completion_tokens: Number(chunk.usage.completion_tokens ?? 0),
             total_tokens: Number(
               chunk.usage.total_tokens ??
-                Number(chunk.usage.prompt_tokens ?? 0) + Number(chunk.usage.completion_tokens ?? 0)
+              Number(chunk.usage.prompt_tokens ?? 0) + Number(chunk.usage.completion_tokens ?? 0)
             ),
           };
         }
@@ -235,6 +304,11 @@ export async function runAgentChatTurn({
       cumulativeUsage.completion_tokens += stepUsage.completion_tokens;
       cumulativeUsage.total_tokens += stepUsage.total_tokens;
 
+      if (signal?.aborted) {
+        finishReason = 'client_disconnected';
+        break;
+      }
+
       // Case A: LLM did not request any tool calls -> Final answer reached!
       if (requestedToolCalls.length === 0) {
         await appendAndCacheMessage({
@@ -242,6 +316,7 @@ export async function runAgentChatTurn({
           cachePort: ports.cache,
           sessionId,
           userId,
+          courseTag,
           message: {
             role: 'assistant',
             content: assistantTextBuffer,
@@ -251,67 +326,43 @@ export async function runAgentChatTurn({
         });
         finalAnswerProduced = true;
         finishReason = 'stop';
-
-        // TF-IDF + Trie Concept Highlighter & Coursera-style In-Lesson Quick Check
-        if (
-          conceptHighlighter &&
-          typeof conceptHighlighter.analyzeReply === 'function' &&
-          assistantTextBuffer.trim()
-        ) {
-          try {
-            const analysis = await conceptHighlighter.analyzeReply({
-              userId,
-              courseTag: courseTag || 'GENERAL',
-              text: assistantTextBuffer,
-            });
-            if (analysis?.concept_highlights?.length) {
-              sseWriter.emitUIWidget('concept_highlights', {
-                course_tag: courseTag || 'GENERAL',
-                concepts: analysis.concept_highlights,
-              });
-            }
-            if (analysis?.in_lesson_quick_check) {
-              sseWriter.emitUIWidget('in_lesson_quick_check', {
-                course_tag: courseTag || 'GENERAL',
-                ...analysis.in_lesson_quick_check,
-              });
-            }
-          } catch {
-            // Highlighter errors must never fail the chat stream
-          }
-        }
         break;
       }
 
       // Case B: LLM requested one or more tool calls
+      // Ensure every tool call has a stable ID before persisting so assistant tool_calls
+      // and subsequent `role: 'tool'` responses always match.
+      const normalizedToolCalls = requestedToolCalls.map((tc, idx) => ({
+        ...tc,
+        id: tc.id || `call_${iterations}_${Date.now()}_${idx}`,
+      }));
+
       await appendAndCacheMessage({
         storagePort: ports.storage,
         cachePort: ports.cache,
         sessionId,
         userId,
+        courseTag,
         message: {
           role: 'assistant',
           content: assistantTextBuffer || null,
-          tool_calls: requestedToolCalls,
+          tool_calls: normalizedToolCalls,
           tokens_used: stepUsage.total_tokens,
         },
       });
       messages.push({
         role: 'assistant',
         content: assistantTextBuffer || null,
-        tool_calls: requestedToolCalls,
+        tool_calls: normalizedToolCalls,
       });
 
-      for (const toolCall of requestedToolCalls) {
-        const toolCallId = toolCall.id || `call_${iterations}_${Date.now()}`;
-        const toolName = toolCall.name || toolCall.function?.name;
-        const rawArgs =
-          typeof toolCall.arguments === 'string'
-            ? JSON.parse(toolCall.arguments || '{}')
-            : toolCall.arguments || toolCall.function?.arguments || {};
+      for (const toolCall of normalizedToolCalls) {
+        const toolCallId = toolCall.id;
+        const toolName = toolCall.name || toolCall.function?.name || 'unknown_tool';
+        const parsedArgs = parseToolArguments(toolCall);
 
         // Strip any hallucinated user_id from LLM arguments (Mandatory Rule #1)
-        const sanitizedArgs = { ...rawArgs };
+        const sanitizedArgs = parsedArgs.ok ? { ...parsedArgs.args } : {};
         delete sanitizedArgs.user_id;
         delete sanitizedArgs.userId;
 
@@ -321,41 +372,45 @@ export async function runAgentChatTurn({
         let toolStatus = 'success';
         let toolResultPayload = {};
 
-        try {
-          if (!toolRegistry || typeof toolRegistry.executeToolSafely !== 'function') {
-            throw new Error(`Tool registry unavailable for tool: ${toolName}`);
-          }
-
-          // Execute via Module 5 Sandbox (which injects verified userId and enforces 5s timeout)
-          const execResponse = await toolRegistry.executeToolSafely(toolName, sanitizedArgs, {
-            userId,
-            sessionId,
-            courseTag,
-            sourceIds: Array.isArray(sourceIds) && sourceIds.length ? sourceIds : null,
-            toolCallId,
-          });
-
-          if (execResponse && execResponse.status === 'error') {
-            toolStatus = 'failed';
-          }
-          toolResultPayload = execResponse?.result ?? execResponse ?? { status: 'ok' };
-        } catch (toolErr) {
+        if (!parsedArgs.ok) {
           toolStatus = 'failed';
           toolResultPayload = {
             status: 'error',
-            message: toolErr?.message || 'Tool execution failed',
+            error_code: 'INVALID_TOOL_ARGUMENTS_JSON',
+            message: `${parsedArgs.error} Please fix the JSON syntax (especially escaped backslashes and quotes) and retry the tool call.`,
           };
+        } else {
+          try {
+            if (!toolRegistry || typeof toolRegistry.executeToolSafely !== 'function') {
+              throw new Error(`Tool registry unavailable for tool: ${toolName}`);
+            }
+
+            // Execute via Module 5 Sandbox (which injects verified userId/sourceIds/lessonId and enforces 5s timeout)
+            const execResponse = await toolRegistry.executeToolSafely(toolName, sanitizedArgs, {
+              userId,
+              sessionId,
+              courseTag,
+              lessonId,
+              sourceIds: normalizedSourceIds,
+              toolCallId,
+            });
+
+            if (execResponse && execResponse.status === 'error') {
+              toolStatus = 'failed';
+            }
+            toolResultPayload = execResponse?.result ?? execResponse ?? { status: 'ok' };
+          } catch (toolErr) {
+            toolStatus = 'failed';
+            toolResultPayload = {
+              status: 'error',
+              message: toolErr?.message || 'Tool execution failed',
+            };
+          }
         }
 
         const executionTimeMs = Date.now() - startTimeMs;
 
-        // If tool is search_study_materials, wrap chunks in <untrusted_document_content> before feeding to LLM
-        const llmSafeResult =
-          toolName === 'search_study_materials'
-            ? wrapUntrustedRagChunks(toolResultPayload)
-            : toolResultPayload;
-
-        // Emit tool_end SSE packet
+        // Emit tool_end SSE packet (raw excerpts for UI citation chips)
         sseWriter.emitToolEnd(toolCallId, toolName, toolStatus, toolResultPayload, executionTimeMs);
 
         // Emit UI widgets or Pomodoro client commands if the tool succeeded
@@ -363,13 +418,15 @@ export async function runAgentChatTurn({
           dispatchFrontendSideEffects(toolName, toolResultPayload, sseWriter);
         }
 
-        // Persist and append `role: 'tool'` message for the next iteration
-        const serializedToolContent = formatSafeToolMessageContent(toolName, llmSafeResult);
+        // Persist and append `role: 'tool'` message for the next iteration.
+        // formatSafeToolMessageContent applies `<untrusted_document_content>` wrapping once for RAG outputs.
+        const serializedToolContent = formatSafeToolMessageContent(toolName, toolResultPayload);
         const toolMsgRecord = await appendAndCacheMessage({
           storagePort: ports.storage,
           cachePort: ports.cache,
           sessionId,
           userId,
+          courseTag,
           message: {
             role: 'tool',
             content: serializedToolContent,
@@ -389,6 +446,7 @@ export async function runAgentChatTurn({
           cachePort: ports.cache,
           sessionId,
           userId,
+          courseTag,
           message: {
             role: 'assistant',
             content: FALLBACK_CIRCUIT_BREAKER_MESSAGE,
@@ -399,14 +457,17 @@ export async function runAgentChatTurn({
       }
     }
   } catch (err) {
-    if (err instanceof QuotaExceededError) {
+    if (signal?.aborted) {
+      finishReason = 'client_disconnected';
+    } else if (err instanceof QuotaExceededError) {
       finishReason = 'quota_exceeded';
       sseWriter.emitStatus('error', err.message);
+      throw err;
     } else {
       finishReason = 'error';
       sseWriter.emitStatus('error', err?.message || 'Unexpected orchestrator error');
+      throw err;
     }
-    throw err;
   } finally {
     // 5. Post-Flight Atomic Token Quota Update (Mandatory Rule #3)
     let updatedQuotaSnapshot = {
@@ -443,7 +504,10 @@ export async function runAgentChatTurn({
     }
 
     if (!sseWriter.isClosed()) {
-      sseWriter.emitDone(finishReason, cumulativeUsage, updatedQuotaSnapshot);
+      sseWriter.emitDone(finishReason, cumulativeUsage, updatedQuotaSnapshot, {
+        mode: normalizedMode,
+        model: modelLabel || model || null,
+      });
     }
   }
 

@@ -29,7 +29,11 @@ import {
   computeUpcomingReminders,
 } from '../external_hub/google_calendar_sync.js';
 import { checkSubjectAnswerEquivalence } from '../study_and_gamification/quiz_and_diagnostic.js';
-import { calculateNextFlashcardReview } from '../study_and_gamification/flashcard_srs.js';
+import { calculateNextFlashcardReview, getDueFlashcards } from '../study_and_gamification/flashcard_srs.js';
+import {
+  buildAdaptiveLearnerProfile,
+  applyAdaptiveMasteryUpdate,
+} from '../adaptive/learner_profile.js';
 import {
   MAX_UPLOAD_BYTES,
   MAX_INSTRUCTIONS_CHARS,
@@ -236,6 +240,51 @@ export function createApiRouter({
         ? await knowledgeGraphEngine.exportDotMap({ userId: uid, courseTag })
         : await featureStore.getKnowledgeSubgraph(uid, courseTag);
       sendJson(res, 200, data);
+      return true;
+    }
+
+    // Adaptive Course Progress & Learner Profile endpoints (R7: auth + ownership isolated)
+    const courseProgressMatch = path.match(/^\/api\/courses\/([^/]+)\/progress$/);
+    if (courseProgressMatch && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const course = await featureStore.getCourse(uid, decodeURIComponent(courseProgressMatch[1]));
+      if (!course) { fail(res, 404, 'NOT_FOUND', 'Notebook not found'); return true; }
+      const profile = await buildAdaptiveLearnerProfile({
+        userId: uid,
+        courseTag: course.name,
+        featureStore,
+        storagePort: storage,
+        knowledgeGraphEngine,
+      });
+      sendJson(res, 200, {
+        course_id: course.id,
+        course: course.name,
+        concepts: profile.concepts.map(({ name, status, mastery_score }) => ({ name, status, mastery_score })),
+        milestones: profile.milestones,
+        next: profile.next,
+        adaptive_strategy: profile.adaptive_strategy,
+        confidence: profile.confidence,
+        weak_topics: profile.weak_topics,
+        thriving_topics: profile.thriving_topics,
+        due_flashcards_count: profile.due_flashcards_count,
+        next_recommended_lesson: profile.next_recommended_lesson,
+      });
+      return true;
+    }
+
+    const courseAdaptiveMatch = path.match(/^\/api\/courses\/([^/]+)\/adaptive-profile$/);
+    if (courseAdaptiveMatch && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const course = await featureStore.getCourse(uid, decodeURIComponent(courseAdaptiveMatch[1]));
+      if (!course) { fail(res, 404, 'NOT_FOUND', 'Notebook not found'); return true; }
+      const profile = await buildAdaptiveLearnerProfile({
+        userId: uid,
+        courseTag: course.name,
+        featureStore,
+        storagePort: storage,
+        knowledgeGraphEngine,
+      });
+      sendJson(res, 200, profile);
       return true;
     }
 
@@ -511,13 +560,17 @@ export function createApiRouter({
     if (path === '/api/plan/drafts' && method === 'POST') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
-      const [courses, roadmaps, sources, events, prefs] = await Promise.all([
+      const [courses, roadmaps, sources, events, prefs, allSubgraph] = await Promise.all([
         featureStore.listCourses(uid),
         featureStore.listAllUserRoadmaps(uid),
         featureStore.listSources(uid),
         featureStore.listEvents(uid),
         featureStore.getPreferences(uid),
+        featureStore.getKnowledgeSubgraph(uid, null),
       ]);
+      const weakTopicIds = (allSubgraph?.nodes || [])
+        .filter((n) => n && ((n.mastery_score !== undefined && Number(n.mastery_score) > 0 && Number(n.mastery_score) < 0.6) || n.status_tag === 'needs_focus'))
+        .flatMap((n) => [n.id, n.title].filter(Boolean));
       const selectedCourseIds = Array.isArray(body.notebook_ids)
         ? body.notebook_ids
         : Array.isArray(body.course_ids)
@@ -535,6 +588,7 @@ export function createApiRouter({
         sourceIds: Array.isArray(body.source_ids) ? body.source_ids : [],
         note: sanitizePlainText(body.note || '', { maxLength: 300 }),
         rescheduleEventIds: Array.isArray(body.reschedule_event_ids) ? body.reschedule_event_ids : [],
+        weakTopicIds,
         todayStr: body.today || formatLocalDate(),
       });
       await featureStore.savePlanDraft(uid, draft);
@@ -647,22 +701,51 @@ export function createApiRouter({
     if (path === '/api/review/grade' && method === 'POST') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
+      const courseTag = sanitizePlainText(body.course || 'GENERAL', { maxLength: 100 }) || 'GENERAL';
+      const items = Array.isArray(body.items) ? body.items : [];
       const result = gradeReviewSet({
-        items: Array.isArray(body.items) ? body.items : [],
+        items,
         answers: Array.isArray(body.answers) ? body.answers : [],
       });
       await featureStore.recordReviewAttempt(uid, {
-        course: sanitizePlainText(body.course || 'GENERAL', { maxLength: 100 }),
+        course: courseTag,
         trigger: body.trigger || 'user_choice',
         score: result.score,
         total: result.total,
         percent: result.percent,
       });
-      sendJson(res, 200, result);
+
+      // Closed-loop adaptive mastery update -> Knowledge Graph + dynamic Roadmap re-ranking
+      const topicBuckets = new Map();
+      const gradedList = Array.isArray(result.graded) ? result.graded : Array.isArray(result.details) ? result.details : [];
+      gradedList.forEach((d, idx) => {
+        const srcItem = items[idx] || {};
+        const key = String(srcItem.topic_id || srcItem.lesson_id || srcItem.concept || srcItem.title || courseTag);
+        const title = String(srcItem.concept || srcItem.title || key);
+        if (!topicBuckets.has(key)) topicBuckets.set(key, { id: srcItem.topic_id || srcItem.lesson_id || null, title, sum: 0, total: 0 });
+        const b = topicBuckets.get(key);
+        b.sum += d.correct ? 1 : 0;
+        b.total += 1;
+      });
+      const topicOutcomes = [...topicBuckets.values()].map((b) => ({
+        id: b.id,
+        title: b.title,
+        // Use 0.1 floor for evaluated 0% failures so "attempted & weak" is distinct from "not started" (0)
+        score: b.total > 0 ? Math.max(0.1, b.sum / b.total) : 0.1,
+      }));
+      const adaptiveUpdate = await applyAdaptiveMasteryUpdate({
+        userId: uid,
+        courseTag,
+        topicOutcomes,
+        featureStore,
+        knowledgeGraphEngine,
+      });
+
+      sendJson(res, 200, { ...result, adaptive_update: adaptiveUpdate });
       return true;
     }
 
-    // Coursera-style In-Lesson Quick Check (graded against saved Note + Subject Checker + updates Graph mastery)
+    // Coursera-style In-Lesson Quick Check (graded against saved Note + Subject Checker + updates Graph mastery & roadmap)
     if (path === '/api/recall/quick-check' && method === 'POST') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
@@ -676,10 +759,31 @@ export function createApiRouter({
       if (body.node_id) {
         updatedNode = await featureStore.updateNodeMastery(uid, body.node_id, graded.correct ? 0.1 : -0.05);
       }
+
+      const qcCourse = sanitizePlainText(body.course || note?.course || '', { maxLength: 100 });
+      const qcConcept = sanitizePlainText(body.concept || note?.title || '', { maxLength: 120 });
+      let adaptiveUpdate = null;
+      if (qcCourse && (body.node_id || qcConcept)) {
+        adaptiveUpdate = await applyAdaptiveMasteryUpdate({
+          userId: uid,
+          courseTag: qcCourse,
+          topicOutcomes: [
+            {
+              id: body.node_id || (note ? `note_${note.id}` : null),
+              title: qcConcept || String(body.node_id),
+              score: updatedNode ? updatedNode.mastery_score : graded.correct ? 0.9 : 0.4,
+            },
+          ],
+          featureStore,
+          knowledgeGraphEngine,
+        });
+      }
+
       sendJson(res, 200, {
         ...graded,
         note_id: note?.id || body.note_id || null,
-        concept_mastery_updated: updatedNode ? updatedNode.mastery_score : null,
+        concept_mastery_updated: updatedNode ? updatedNode.mastery_score : (adaptiveUpdate?.updated_nodes?.[0]?.mastery_score ?? null),
+        adaptive_update: adaptiveUpdate,
       });
       return true;
     }
@@ -691,9 +795,26 @@ export function createApiRouter({
       return true;
     }
 
+    if (path === '/api/flashcards' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const courseParam = urlObj.searchParams.get('course') || null;
+      const dueOnly = urlObj.searchParams.get('due') === 'true';
+      const cards = await featureStore.listFlashcards(uid, courseParam);
+      sendJson(res, 200, dueOnly ? getDueFlashcards(cards) : cards);
+      return true;
+    }
+
     if (path === '/api/flashcards/review' && method === 'POST') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
+      if (body.card_id) {
+        const existing = await featureStore.getFlashcardById(uid, body.card_id);
+        if (!existing) { fail(res, 404, 'FLASHCARD_NOT_FOUND', 'Flashcard not found'); return true; }
+        const sm2 = calculateNextFlashcardReview(existing, body.rating || 'good');
+        const updated = await featureStore.updateFlashcard(uid, body.card_id, sm2);
+        sendJson(res, 200, updated);
+        return true;
+      }
       sendJson(res, 200, calculateNextFlashcardReview(body.card || {}, body.rating || 'good'));
       return true;
     }
