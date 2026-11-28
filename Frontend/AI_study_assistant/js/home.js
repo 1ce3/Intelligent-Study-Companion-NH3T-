@@ -1,7 +1,7 @@
 /* =====================================================================
  * js/home.js – HOME: chỉ những gì cần, người dùng tự thêm phần còn lại
  *   Mặc định 3 widget: Today (việc hôm nay, tick = xong), Streak, Continue (notebook học dở).
- *   "Add widget" thêm: Due reviews, Deadlines, Study rhythm, Progress, Recommended reads, Group streak.
+ *   "Add widget" thêm: Due reviews, Deadlines, Study rhythm, Progress, Recommended material, Group streak.
  *   Bỏ (X) / kéo tay nắm để đổi thứ tự (bàn phím: focus tay nắm rồi ↑/↓). Bố cục lưu qua PUT /api/me/layout.
  * [FRONTEND] Thêm widget: thêm một mục vào WIDGETS {title, wide?, render(el)}; id chỉ gồm [a-z0-9_-] (server kiểm tra).
  * [BACKEND]  GET /api/events, PATCH /api/events/:id, GET /api/streaks/me, GET /api/dashboard, GET /api/flashcards?due=true,
@@ -20,7 +20,7 @@ const WIDGETS = {
   deadlines: { title: "Deadlines", render: renderDeadlinesWidget },
   rhythm:   { title: "Study rhythm", render: renderRhythm },
   progress: { title: "Progress", render: renderProgressWidget },
-  reads:    { title: "Recommended reads", render: renderReads },
+  reads:    { title: "Recommended material", render: renderReads },
   groups:   { title: "Group streak", render: renderGroups },
 };
 
@@ -217,10 +217,10 @@ async function renderProgressWidget(el) {
 }
 
 async function renderReads(el) {
-  const recs = (await API.recommendations()).slice(0, 4);
-  el.innerHTML = recs.length ? recs.map(r => `<a class="rec" href="${esc(r.url)}" target="_blank" rel="noopener">${ico(r.type === "video" ? "external" : "article")}
-      <span class="grow"><b>${esc(r.title)}</b><br><small class="muted">${esc(r.reason || r.source || "")}${r.minutes ? ` · ${r.minutes} min` : ""}</small></span></a>`).join("")
-    : `<p class="muted">No suggestions yet. Add a notebook to get some.</p>`;
+  if (!state.courses.length) { el.innerHTML = `<p class="muted">Add a notebook to get videos and articles for it.</p>`; return; }
+  const data = await API.recommendations();
+  el.innerHTML = materialHTML({ ...data, items: data.items.slice(0, 4) });
+  if (data.refreshing && !el._poll) el._poll = setTimeout(() => { el._poll = 0; if (el.isConnected) safe(renderReads)(el); }, 20000);   // kiểm xong ở nền -> tự hiện
 }
 
 async function renderGroups(el) {

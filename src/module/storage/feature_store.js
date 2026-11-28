@@ -64,6 +64,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     chatMetas: {},         // userId -> ChatMeta[] ({ id, title, folder, updated })
     feedback: {},          // userId -> Feedback[]
     recFeedback: {},       // userId -> RecFeedback[]
+    materials: {},         // userId -> { [notebook name, chữ thường]: {items[], rejected, checked_at} } – Recommended material đã kiểm chứng
   };
 
   if (persistFilePath) {
@@ -937,6 +938,17 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     async listFeedback(userId) {
       return arrOf(state.feedback, userId).map((f) => ({ ...f }));
     },
+    // ── Recommended material (external_hub/material_finder.js): kết quả đã kiểm chứng, lưu theo notebook ──
+    async getMaterials(userId, course) {
+      const rec = state.materials[userId]?.[String(course).toLowerCase()];
+      return rec ? structuredClone(rec) : null;
+    },
+    async saveMaterials(userId, course, record) {
+      (state.materials[userId] ||= {})[String(course).toLowerCase()] = record;
+      await flush();
+      return structuredClone(record);
+    },
+
     async recordRecommendationFeedback(userId, recId, useful) {
       const rec = {
         id: String(recId),

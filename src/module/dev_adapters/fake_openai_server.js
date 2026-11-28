@@ -76,6 +76,12 @@ export function createFakeOpenAIServer() {
 
       if (last.role === 'tool') {
         packets.push(textChunk('Here you go – '), textChunk('open it below.'));
+      } else if (userText.includes('suggest up to 6 items')) {
+        // Recommended material: 1 link thật + 1 link bịa -> server phải giữ cái thật, loại cái bịa (cần mạng)
+        packets.push(textChunk(JSON.stringify([
+          { type: 'article', title: 'Recursion (computer science)', url: 'https://en.wikipedia.org/wiki/Recursion_(computer_science)', source: 'Wikipedia', why: 'Definitions and classic examples' },
+          { type: 'article', title: 'The Ultimate Recursion Guide', url: 'https://en.wikipedia.org/wiki/The_Ultimate_Recursion_Guide_That_Does_Not_Exist', source: 'Wikipedia', why: 'Made up' },
+        ])));
       } else if (FAKE_TOOLS.some(([kw]) => userText.includes(kw))) {
         const [kw, name, args] = FAKE_TOOLS.find(([k]) => userText.includes(k));
         packets.push(toolChunk(`call_${kw}_1`, name, JSON.stringify(args)));

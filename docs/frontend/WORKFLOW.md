@@ -13,7 +13,7 @@ Lý do của từng quyết định: [DESIGN.md](DESIGN.md).
 ## Home (`#/home`)
 1. Lời chào. Chưa có notebook → một thẻ "Start your first notebook".
 2. Mặc định 3 widget: **Today** (tick = xong; xong hết trong ngày → streak +1), **Streak** (số ngày + 7 ngày gần nhất), **Continue** (notebook học dở + bài kế tiếp).
-3. **Add widget** → Due reviews, Deadlines, Study rhythm, Progress, Recommended reads, Group streak. ✕ để bỏ; kéo ⠿ để đổi chỗ (bàn phím: ↑/↓).
+3. **Add widget** → Due reviews, Deadlines, Study rhythm, Progress, Recommended material, Group streak. ✕ để bỏ; kéo ⠿ để đổi chỗ (bàn phím: ↑/↓).
 4. Bố cục lưu theo tài khoản. "Reset to default" trong menu Add widget.
 
 ## Notebooks (`#/notebooks`)
@@ -22,7 +22,7 @@ Lý do của từng quyết định: [DESIGN.md](DESIGN.md).
 
 ## Notebook (`#/nb/<id>`)
 1. Thanh trên: **Overview · Chat · Notes · Review**, ＋ chat mới, ≡ chat cũ. Góc trên phải: **Edit goal** và xóa notebook (hỏi lại trước khi xóa).
-   - **Overview** (mặc định, kiểu Claude Project): ô bắt đầu chat • **Studio** (Flashcards, Practice quiz, Notes, Knowledge map, Recommended reads, Plan this notebook) • chat cũ | **Sources** • **Roadmap** + cách trợ lý đang dạy, chủ đề yếu/mạnh • **Memory** (điều notebook nhớ về bạn; xóa từng mục, bật/tắt) • **Instructions** riêng của notebook.
+   - **Overview** (mặc định, kiểu Claude Project): ô bắt đầu chat • **Studio** (Flashcards, Practice quiz, Notes, Knowledge map, Recommended material, Plan this notebook) • chat cũ | **Sources** • **Roadmap** + cách trợ lý đang dạy, chủ đề yếu/mạnh • **Memory** (điều notebook nhớ về bạn; xóa từng mục, bật/tắt) • **Instructions** riêng của notebook.
    - Sources: tệp chưa thuộc notebook nào nằm trong "N unsorted files" → **Add here**. Mỗi tệp có nút xóa. Bấm tên tệp → sang Chat, mở khung xem (màn hẹp: phủ lên trang).
 2. Cột phải (trang Chat): **Resources** (＋ thêm tệp; ô tick = dùng để trả lời; bấm tên = xem tệp) và **Roadmap** (● xong · ◉ hiện tại · ○ chưa học). Roadmap trống → **Build roadmap** (mục tiêu + danh sách bài tùy chọn). Chỉ dựng từ tệp của notebook (syllabus / mục lục / danh sách bài) hoặc danh sách dán vào; mỗi bài kèm trích dẫn nguyên văn (bấm tên tệp dưới bài → mở đúng trang). Không đủ tài liệu → báo lý do ngay trong form. Roadmap cũ dựng theo mẫu hiện nhãn "Not based on your files" + **Rebuild from your files**. Trong chat, trợ lý chỉ dựng roadmap khi được nhờ, theo cùng luật trích dẫn.
    - Bấm chấm → đánh dấu xong / chưa. Bấm tên bài → chat mới ở chế độ Tutor, ô chat điền sẵn "Let's start the lesson: …".

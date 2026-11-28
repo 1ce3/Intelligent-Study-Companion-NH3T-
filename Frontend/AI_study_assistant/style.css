@@ -679,3 +679,5 @@ mark.hl { background: #ffe066; color: inherit; border-radius: 3px; padding: 0 1p
 /* bong bóng có hình dùng đủ bề rộng (không co theo chữ) -> chữ trên trục đọc được */
 .msg .bubble:has(.viz) { width: min(680px, 88%); }
 .viz-tick { font-size: 12px; }
+.rec-ok { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--green-50); color: var(--green-700); }
+.rec-ok .ico { width: 14px; height: 14px; }

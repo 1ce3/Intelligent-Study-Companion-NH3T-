@@ -38,7 +38,8 @@ const API = {
   dashboard:      ()                => request("GET",    "/api/dashboard"),
   streak:         ()                => request("GET",    "/api/streaks/me"),
   reminders:      (days = 2)        => request("GET",    `/api/reminders${qs({ days })}`),
-  recommendations: (course)         => request("GET",    `/api/recommendations${qs({ course })}`),
+  // → {items, refreshing, checked_at}; mục nào cũng đã được server kiểm (link sống, đúng tiêu đề, đúng chủ đề)
+  recommendations: (course, refresh) => request("GET",   `/api/recommendations${qs({ course, refresh: refresh ? 1 : undefined })}`),
   recFeedback:    (id, useful)      => request("POST",   `/api/recommendations/${enc(id)}/feedback`, { useful }),
   // notebook = môn học
   courses:        ()                => request("GET",    "/api/courses"),

@@ -34,7 +34,7 @@ Tệp này chỉ ghi **quyết định + lý do** (mỗi dòng một ý). Luồn
 
 ## Quyết định theo màn hình
 - **Shell**: Home · Plan · Community · Notebooks + 4 notebook gần đây; phím `[` thu sidebar thành dải icon. Điện thoại: thanh icon trên cùng.
-- **Home**: mặc định chỉ Today, Streak, Continue; "Add widget" thêm Due reviews, Deadlines, Study rhythm, Progress, Recommended reads, Group streak.
+- **Home**: mặc định chỉ Today, Streak, Continue; "Add widget" thêm Due reviews, Deadlines, Study rhythm, Progress, Recommended material, Group streak.
 - **Home**: bỏ / kéo đổi chỗ (bàn phím: ↑/↓ trên tay nắm), lưu `PUT /api/me/layout` → theo tài khoản, đổi máy vẫn giữ.
 - **Notebooks**: lưới ô + tìm + sắp xếp; ô ＋ mở form ngay trong ô (tên + mục tiêu tùy chọn → server tự dựng roadmap).
 - **Notebook**: giữa = Chat | Notes | Review; phải = Resources + Roadmap; phím `]` thu cột phải thành dải 2 icon.

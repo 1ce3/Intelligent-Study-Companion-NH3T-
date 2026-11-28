@@ -67,7 +67,7 @@ const STUDIO_TOOLS = [
   { id: "quiz",  name: "Practice quiz",      icon: "recall",   desc: "Quick mixed questions, graded for you" },
   { id: "notes", name: "Notes",              icon: "bookmark", desc: "Everything you saved from chats" },
   { id: "map",   name: "Knowledge map",      icon: "graph",    desc: "How the ideas here connect" },
-  { id: "reads", name: "Recommended reads",  icon: "article",  desc: "Videos and articles picked for you" },
+  { id: "reads", name: "Recommended material", icon: "play",   desc: "Videos and articles, each link checked first" },
   { id: "plan",  name: "Plan this notebook", icon: "calendar", desc: "Draft study sessions for the next 7 days" },
 ];
 const renderOverview = safe(async () => {
@@ -125,9 +125,17 @@ $("#studioGrid").addEventListener("click", safe(async (e) => {
   if (t === "notes") return navigate(`#/nb/${nb.id}/notes`);
   if (t === "map") { const body = openSheet("Knowledge map", `<span class="spinner"></span>`); body.innerHTML = knowledgeMapSVG(toWidget({ widget_type: "dot_map_canvas", ...(await API.graph(nb.course)) })); return; }
   if (t === "reads") {
-    const body = openSheet(`Reads for ${nb.name}`, `<span class="spinner"></span>`), recs = await API.recommendations(nb.course);
-    body.innerHTML = recs.map(r => `<a class="rec" href="${esc(r.url)}" target="_blank" rel="noopener">${ico("article")}<span class="grow"><b>${esc(r.title)}</b><br>
-        <small class="muted">${esc(r.reason || r.source || "")}${r.minutes ? ` · ${r.minutes} min` : ""}</small></span></a>`).join("") || `<p class="muted">No suggestions yet.</p>`;
+    const body = openSheet(`Material for ${nb.name}`, `<span class="spinner"></span>`);
+    const show = safe(async (refresh) => {
+      const data = await API.recommendations(nb.course, refresh);
+      if (!body.isConnected || !$("#sheet").open) return;
+      body.innerHTML = materialHTML(data, { course: nb.name })
+        + `<p class="muted small" style="margin-top:10px">Picked for your next lessons. Every link is opened and checked before it shows here.${data.checked_at ? ` Last checked ${new Date(data.checked_at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.` : ""}</p>
+           <div class="actions"><button type="button" class="btn small" data-mat-refresh ${data.refreshing ? "disabled" : ""}>${ico("refresh")}Find new material</button></div>`;
+      $("[data-mat-refresh]", body).onclick = () => show(true);
+      if (data.refreshing) setTimeout(() => $("#sheet").open && body.isConnected && show(false), 15000);   // tự cập nhật khi kiểm xong
+    });
+    await show(false);
     return;
   }
   if (t === "plan") {

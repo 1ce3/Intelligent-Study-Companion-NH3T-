@@ -26,6 +26,19 @@ const courseTag = (name) => `<em class="tag" style="--h:${courseHue(name)}">${es
 // "Week 1 Day 2: Physics — Foundations…" -> "Foundations…" (tuần/ngày và tên môn đã hiện ở chỗ khác)
 const lessonTitle = (t, course) => { let s = String(t || "").replace(/^Week\s*\d+\s*[·,]?\s*Day\s*\d+\s*[:·–-]\s*/i, "");
   if (course && s.startsWith(course)) s = s.slice(course.length).replace(/^\s*[—–:-]\s*/, ""); return s || String(t || ""); };
+/* Recommended material (Home widget + Studio): video / bài đọc đã được server kiểm chứng.
+   r = {type, title, url, source, reason, verification:{live, title_match, relevance, matched[]}} */
+function materialHTML(data, { course = "" } = {}) {
+  const items = data?.items || [];
+  const why = (v) => v ? `Checked: link works · title matches${v.matched?.length ? ` · covers ${v.matched.slice(0, 4).join(", ")}` : ""}` : "";
+  if (!items.length) return data?.refreshing
+    ? `<p class="muted"><span class="spinner"></span> Finding videos and articles${course ? ` for ${esc(course)}` : ""} and checking each link… This takes about a minute.</p>`
+    : `<p class="muted">Nothing passed the checks yet. Each link must work, match its title and cover what you're studying.</p>`;
+  return items.map(r => `<a class="rec" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${ico(r.type === "video" ? "play" : "article")}
+      <span class="grow"><b>${esc(r.title)}</b><br><small class="muted">${r.type === "video" ? "Video" : "Article"} · ${esc(r.source || "")}${r.reason ? ` · ${esc(r.reason)}` : ""}</small></span>
+      ${r.verification?.ok ? `<span class="rec-ok" title="${esc(why(r.verification))}">${ico("check")}<span class="sr">${esc(why(r.verification))}</span></span>` : ""}</a>`).join("")
+    + (data.refreshing ? `<p class="muted small"><span class="spinner"></span> Checking more…</p>` : "");
+}
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 function greeting() { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; }
 
