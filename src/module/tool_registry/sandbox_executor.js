@@ -46,6 +46,7 @@ export function buildInternalToolContext(rawContext = {}) {
     userId,
     sessionId: rawContext.sessionId || rawContext.session_id || null,
     courseTag: rawContext.courseTag || rawContext.course_tag || null,
+    sourceIds: Array.isArray(rawContext.sourceIds) ? [...rawContext.sourceIds] : null,
     toolCallId: rawContext.toolCallId || rawContext.tool_call_id || null,
     timeoutMs: Number(rawContext.timeoutMs ?? DEFAULT_TOOL_TIMEOUT_MS),
   });

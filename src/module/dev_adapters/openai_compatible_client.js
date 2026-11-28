@@ -88,19 +88,29 @@ export async function* parseCompletionStream(body) {
   }
 }
 
-export function createOpenAICompatibleClient({ baseUrl, apiKey, model, timeoutMs = 60000, echoExtraContent = true }) {
+export function createOpenAICompatibleClient({
+  baseUrl,
+  apiKey,
+  model,
+  embeddingModel = null,
+  timeoutMs = 60000,
+  echoExtraContent = true,
+}) {
   if (!baseUrl || !apiKey || !model) {
     throw new Error('createOpenAICompatibleClient requires baseUrl, apiKey and model.');
   }
-  const url = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  const cleanBase = baseUrl.replace(/\/+$/, '');
+  const url = `${cleanBase}/chat/completions`;
+  const embedUrl = `${cleanBase}/embeddings`;
 
   return {
-    async *streamChatStep({ messages, tools = [] }) {
+    async *streamChatStep({ messages, tools = [], model: callModel = null }) {
+      const effectiveModel = callModel && callModel !== 'auto' ? callModel : model;
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({
-          model,
+          model: effectiveModel,
           stream: true,
           stream_options: { include_usage: true },
           messages: toWireMessages(messages, { echoExtraContent }),
@@ -110,13 +120,34 @@ export function createOpenAICompatibleClient({ baseUrl, apiKey, model, timeoutMs
       });
       if (!res.ok) {
         const raw = await res.text().catch(() => '');
-        console.error(`[aiClient] provider ${res.status} (${model}):`, raw.slice(0, 1000));
+        console.error(`[aiClient] provider ${res.status} (${effectiveModel}):`, raw.slice(0, 1000));
         // Providers wrap errors as {error:{message}} or [{error:{message}}]; show only the message to the user.
         let detail = raw.slice(0, 200);
         try { const j = JSON.parse(raw); detail = (Array.isArray(j) ? j[0] : j)?.error?.message || detail; } catch {}
         throw Object.assign(new Error(`AI provider error ${res.status}: ${detail.slice(0, 200)}`), { providerStatus: res.status });
       }
       yield* parseCompletionStream(res.body);
+    },
+
+    async generateEmbeddings(texts = [], { model: embedOverride = null } = {}) {
+      if (!Array.isArray(texts) || texts.length === 0) return [];
+      const targetModel = embedOverride || embeddingModel || process.env.EMBEDDING_MODEL || 'text-embedding-3-small';
+      try {
+        const res = await fetch(embedUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify({ model: targetModel, input: texts }),
+          signal: AbortSignal.timeout(Math.min(timeoutMs, 30000)),
+        });
+        if (!res.ok) return null;
+        const json = await res.json();
+        if (!Array.isArray(json?.data)) return null;
+        return json.data
+          .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+          .map((item) => item.embedding);
+      } catch {
+        return null;
+      }
     },
   };
 }

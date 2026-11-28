@@ -15,11 +15,46 @@ export const CORE_TOOL_NAMES = Object.freeze({
   SEARCH_STUDY_MATERIALS: 'search_study_materials',
   CREATE_FLASHCARDS: 'create_flashcards',
   GENERATE_PRACTICE_QUIZ: 'generate_practice_quiz',
-  MANAGE_FOCUS_SESSION: 'manage_focus_session',
   EXPORT_DOT_MAP: 'export_dot_map',
   GENERATE_STUDY_ROADMAP: 'generate_study_roadmap',
+  COMPLETE_ROADMAP_LESSON: 'complete_roadmap_lesson',
+  // Archived / deferred tools (kept behind opt-in flag)
+  MANAGE_FOCUS_SESSION: 'manage_focus_session',
   START_STUDY_MINIGAME: 'start_study_minigame',
 });
+
+export const ARCHIVED_TOOL_SCHEMAS = Object.freeze([
+  {
+    name: CORE_TOOL_NAMES.MANAGE_FOCUS_SESSION,
+    description:
+      'Starts or stops a live Pomodoro focus session in the database and triggers the Top-Bar Pomodoro Timer in the frontend.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['start', 'stop'] },
+        duration_mins: { type: 'integer', default: 25 },
+        task_label: { type: 'string' },
+      },
+      required: ['action', 'task_label'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: CORE_TOOL_NAMES.START_STUDY_MINIGAME,
+    description:
+      'Launches a motivational quick-study minigame card (speed_match, boss_quiz, or streak_challenge) in the UI.',
+    parameters: {
+      type: 'object',
+      properties: {
+        course_tag: { type: 'string' },
+        topic: { type: 'string' },
+        game_type: { type: 'string', enum: ['speed_match', 'boss_quiz', 'streak_challenge'], default: 'speed_match' },
+      },
+      required: ['course_tag', 'topic'],
+      additionalProperties: false,
+    },
+  },
+]);
 
 /**
  * Canonical LLM-facing tool definitions (OpenAI / Gemini / MCP compatible JSON Schema).
@@ -129,32 +164,6 @@ export const DEFAULT_PUBLIC_TOOL_SCHEMAS = Object.freeze([
     },
   },
   {
-    name: CORE_TOOL_NAMES.MANAGE_FOCUS_SESSION,
-    description:
-      'Starts or stops a live Pomodoro focus session in the database and triggers the Top-Bar Pomodoro Timer in the frontend.',
-    parameters: {
-      type: 'object',
-      properties: {
-        action: {
-          type: 'string',
-          enum: ['start', 'stop'],
-          description: 'Whether to start a new Pomodoro timer or stop the active one.',
-        },
-        duration_mins: {
-          type: 'integer',
-          description: 'Planned focus duration in minutes (default 25).',
-          default: 25,
-        },
-        task_label: {
-          type: 'string',
-          description: 'Short label describing what the student is focusing on.',
-        },
-      },
-      required: ['action', 'task_label'],
-      additionalProperties: false,
-    },
-  },
-  {
     name: CORE_TOOL_NAMES.EXPORT_DOT_MAP,
     description:
       'Generates an Obsidian-style JSON Canvas dot-map graph linking notes, chats, flashcards, and study resources for a course.',
@@ -202,21 +211,33 @@ export const DEFAULT_PUBLIC_TOOL_SCHEMAS = Object.freeze([
     },
   },
   {
-    name: CORE_TOOL_NAMES.START_STUDY_MINIGAME,
+    name: CORE_TOOL_NAMES.COMPLETE_ROADMAP_LESSON,
     description:
-      'Launches a motivational quick-study minigame card (speed_match, boss_quiz, or streak_challenge) in the UI.',
+      'Confirms completion of a roadmap lesson, ticks it off on the notebook roadmap, and saves a structured lesson summary note (main theory, formulas, reference links, subject tags) into Notes & Knowledge Graph.',
     parameters: {
       type: 'object',
       properties: {
-        course_tag: { type: 'string' },
-        topic: { type: 'string' },
-        game_type: {
-          type: 'string',
-          enum: ['speed_match', 'boss_quiz', 'streak_challenge'],
-          default: 'speed_match',
+        course_tag: { type: 'string', description: 'Notebook/course name (e.g. "OpenGL", "Physics").' },
+        lesson_id: { type: 'string', description: 'Roadmap lesson ID to tick off (e.g. "lesson_w1_d1").' },
+        lesson_title: { type: 'string', description: 'Concise title of the completed lesson.' },
+        main_theory: { type: 'string', description: 'Structured summary of the core theory learned.' },
+        formulas: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Key formulas, equations, or syntax rules learned (optional).',
+        },
+        ref_links: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Approved HTTPS reference links to related resources (optional).',
+        },
+        tags: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Subject-based tags (e.g. ["graphics", "math", "opengl"]).',
         },
       },
-      required: ['course_tag', 'topic'],
+      required: ['course_tag', 'lesson_id', 'lesson_title', 'main_theory'],
       additionalProperties: false,
     },
   },

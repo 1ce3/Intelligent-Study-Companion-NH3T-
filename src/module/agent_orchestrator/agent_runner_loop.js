@@ -115,6 +115,13 @@ export async function runAgentChatTurn({
   userId,
   userMessage,
   courseTag = null,
+  mode = 'answer',
+  sourceIds = [],
+  model = null,
+  roadmapContext = null,
+  resourceNames = [],
+  customInstructions = null,
+  conceptHighlighter = null,
   ports,
   toolRegistry,
   httpResponse = null,
@@ -148,6 +155,10 @@ export async function runAgentChatTurn({
     sessionId,
     userId,
     courseTag,
+    mode,
+    roadmapContext,
+    resourceNames,
+    customInstructions,
   });
 
   const userMsgRecord = await appendAndCacheMessage({
@@ -195,6 +206,7 @@ export async function runAgentChatTurn({
       const streamIterator = ports.aiClient.streamChatStep({
         messages,
         tools: publicTools,
+        model: model && model !== 'auto' ? model : undefined,
         remainingTokens: Math.max(1, initialQuota.remainingTokens - cumulativeUsage.total_tokens),
       });
 
@@ -239,6 +251,35 @@ export async function runAgentChatTurn({
         });
         finalAnswerProduced = true;
         finishReason = 'stop';
+
+        // TF-IDF + Trie Concept Highlighter & Coursera-style In-Lesson Quick Check
+        if (
+          conceptHighlighter &&
+          typeof conceptHighlighter.analyzeReply === 'function' &&
+          assistantTextBuffer.trim()
+        ) {
+          try {
+            const analysis = await conceptHighlighter.analyzeReply({
+              userId,
+              courseTag: courseTag || 'GENERAL',
+              text: assistantTextBuffer,
+            });
+            if (analysis?.concept_highlights?.length) {
+              sseWriter.emitUIWidget('concept_highlights', {
+                course_tag: courseTag || 'GENERAL',
+                concepts: analysis.concept_highlights,
+              });
+            }
+            if (analysis?.in_lesson_quick_check) {
+              sseWriter.emitUIWidget('in_lesson_quick_check', {
+                course_tag: courseTag || 'GENERAL',
+                ...analysis.in_lesson_quick_check,
+              });
+            }
+          } catch {
+            // Highlighter errors must never fail the chat stream
+          }
+        }
         break;
       }
 
@@ -290,6 +331,7 @@ export async function runAgentChatTurn({
             userId,
             sessionId,
             courseTag,
+            sourceIds: Array.isArray(sourceIds) && sourceIds.length ? sourceIds : null,
             toolCallId,
           });
 

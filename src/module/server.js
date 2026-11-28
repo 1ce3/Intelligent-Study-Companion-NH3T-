@@ -24,8 +24,17 @@ import { runAgentChatTurn } from './agent_orchestrator/agent_runner_loop.js';
 import { QuotaExceededError } from './agent_orchestrator/context_hydrator.js';
 import { formatSSEPacket } from './agent_orchestrator/sse_stream_emitter.js';
 import { createToolRegistry } from './tool_registry/core_tool_handlers.js';
+import { createKnowledgeGraphEngine } from './knowledge_graph/auto_linker.js';
+import { createConceptHighlighter } from './knowledge_graph/concept_highlighter.js';
+import { formatRoadmapForSystemPrompt } from './roadmap/roadmap_generator.js';
+import { createFeatureStore } from './storage/feature_store.js';
+import { createApiRouter } from './routes/api_routes.js';
+import {
+  sanitizeChatPrompt,
+  createPerUserRateLimiter,
+  SecurityValidationError,
+} from './security/guardrails.js';
 import { createMemoryStorage } from './dev_adapters/memory_storage.js';
-import { createPostgresStorage, createRedisCache } from './db/index.js';
 import { createRuntimeConfig } from './config/runtime_config.js';
 import { pickRole, createRoutedClient, modelsList } from './config/llm_router.js';
 import { createApiRoutes } from './api_routes.js';
@@ -117,15 +126,47 @@ export async function buildSystemContext(storage, { signedIn, userId, courseTag 
  * @param {string} [deps.sessionSecret] - HMAC key for session cookies; random per process if omitted
  * @param {Function} [deps.signupEmailCheck] - async (email) => error message | null (email_policy.js)
  */
-export function createAppServer({ storage, cache = null, config = null, aiClient = null, userId, sessionSecret, signupEmailCheck = checkSignupEmail }) {
-  const toolRegistry = createToolRegistry({ storagePort: storage });
+export function createAppServer({
+  storage,
+  featureStore = createFeatureStore(),
+  cache = null,
+  config = null,
+  aiClient = null,
+  userId,
+  sessionSecret,
+  signupEmailCheck = checkSignupEmail,
+  chatRateLimitMax = 30,
+}) {
+  // Use storagePort for Knowledge Graph if it implements upsertGraphNodesAndEdges, else featureStore
+  const graphPort = storage && typeof storage.upsertGraphNodesAndEdges === 'function' ? storage : featureStore;
+  const knowledgeGraphEngine = createKnowledgeGraphEngine({ storagePort: graphPort });
+  const conceptHighlighter = createConceptHighlighter({ featureStore, storagePort: graphPort });
+  const toolRegistry = createToolRegistry({
+    storagePort: storage,
+    featureStore,
+    aiClientPort: aiClient,
+    knowledgeGraphEngine,
+    allowArchivedExecution: false,
+  });
   toolRegistry.registerTool(LEARNING_NOTE_TOOL_SCHEMA, createLearningNoteHandler(storage));
   const runtime = config || createRuntimeConfig({ storage, env: {}, warn: () => {} });
   const apiRoutes = createApiRoutes({ storage, config: runtime });
   const secret = sessionSecret || randomBytes(32).toString('hex');
   const loginLimiter = createLoginLimiter();
+  const chatRateLimiter = createPerUserRateLimiter({ cachePort: cache, maxRequests: chatRateLimitMax, windowSeconds: 60 });
   const sessionUserId = (req) => verifySessionToken(parseCookies(req.headers.cookie)[SESSION_COOKIE], secret);
   const publicUser = (u) => ({ id: u.user_id, display_name: u.display_name, email: u.email });
+  const handleApiRoute = createApiRouter({
+    storage,
+    featureStore,
+    aiClient,
+    knowledgeGraphEngine,
+    sessionSecret: secret,
+    readJsonBody,
+    sendJson,
+    fail,
+    sessionUserId,
+  });
 
   /** Routed client from DB/.env config, else the fixed aiClient wrapped with the same context injection. */
   async function clientForTurn({ message, model, systemContext, onRoute }) {
@@ -208,17 +249,35 @@ export function createAppServer({ storage, cache = null, config = null, aiClient
     try { body = await readJsonBody(req); }
     catch (err) { return fail(res, err.statusCode || 400, 'BAD_REQUEST', err.message); }
 
-    const message = typeof body.message === 'string' ? body.message.trim() : '';
-    if (!message) return fail(res, 400, 'EMPTY_MESSAGE', 'Message is empty');
-    if (message.length > MAX_MESSAGE_CHARS) return fail(res, 400, 'MESSAGE_TOO_LONG', `Message is longer than ${MAX_MESSAGE_CHARS} characters`);
+    let message;
+    try {
+      message = sanitizeChatPrompt(body.message, { maxLength: MAX_MESSAGE_CHARS });
+    } catch (err) {
+      return fail(res, err.statusCode || 400, err.errorCode || 'INVALID_INPUT', err.message);
+    }
+
     const courseTag = typeof body.course_tag === 'string' && body.course_tag.trim() ? body.course_tag.trim().slice(0, 100) : null;
+    const lessonId = typeof body.lesson_id === 'string' && body.lesson_id.trim() ? body.lesson_id.trim().slice(0, 80) : null;
+    const chatType = body.chat_type === 'fast' ? 'fast' : 'lesson';
+    // Learning chats inside a course notebook default to Tutor mode; Fast chats (or explicit mode='answer') answer directly
+    const mode = body.mode === 'answer' || body.mode === 'tutor'
+      ? body.mode
+      : (courseTag && chatType !== 'fast' ? 'tutor' : 'answer');
+    const sourceIds = Array.isArray(body.source_ids) ? body.source_ids.map(String).filter(Boolean).slice(0, 50) : [];
+    // Route choice ('auto' or a role name); the router maps it to a provider/model.
+    const model = typeof body.model === 'string' && MODEL_CHOICE_RE.test(body.model) ? body.model : 'auto';
 
     // Signed-in users chat as themselves; guests share the guest user and may only use General (contract).
     const signedInId = sessionUserId(req);
     if (!signedInId && courseTag) return fail(res, 401, 'SIGN_IN_REQUIRED', 'Sign in to use course notebooks');
 
-    const model = typeof body.model === 'string' && MODEL_CHOICE_RE.test(body.model) ? body.model : 'auto';
     const turnUserId = signedInId || userId;
+    try {
+      await chatRateLimiter.checkAndIncrement(`chat:${turnUserId}`);
+    } catch (err) {
+      return fail(res, err.statusCode || 429, err.errorCode || 'RATE_LIMIT_EXCEEDED', err.message);
+    }
+
     const systemContext = await buildSystemContext(storage, { signedIn: Boolean(signedInId), userId: turnUserId, courseTag });
     // Tells the browser which model answers (and again if a fallback takes over) – before `done` closes the stream.
     const onRoute = (info) => {
@@ -229,12 +288,34 @@ export function createAppServer({ storage, cache = null, config = null, aiClient
       return fail(res, 503, 'LLM_NOT_CONFIGURED', 'The AI model is not configured on the server (ask an admin to set a default model and key).');
     }
 
+    // Hydrate full notebook context (roadmap, resources, notebook rules + global instructions)
+    let roadmapContext = null;
+    let resourceNames = [];
+    let customInstructions = null;
+    if (signedInId) {
+      const [prefs, courseObj, roadmap, courseSources] = await Promise.all([
+        featureStore.getPreferences(signedInId),
+        courseTag ? featureStore.getCourse(signedInId, courseTag) : null,
+        courseTag ? featureStore.getNotebookRoadmap(signedInId, courseTag) : null,
+        courseTag ? featureStore.listSources(signedInId, courseTag) : [],
+      ]);
+      roadmapContext = formatRoadmapForSystemPrompt(roadmap, lessonId);
+      resourceNames = (courseSources || []).map((s) => s.name);
+      customInstructions = [prefs?.instructions, courseObj?.rules].filter(Boolean).join(' | ') || null;
+    }
+
     try {
       const result = await runAgentChatTurn({
         sessionId,
         userId: turnUserId,
         userMessage: message,
         courseTag,
+        mode,
+        sourceIds,
+        roadmapContext,
+        resourceNames,
+        customInstructions,
+        conceptHighlighter,
         ports: { storage, cache, aiClient: turn.client },
         toolRegistry,
         httpResponse: res,
@@ -279,7 +360,8 @@ export function createAppServer({ storage, cache = null, config = null, aiClient
       return res.end();
     }
 
-    const path = new URL(req.url, 'http://localhost').pathname;
+    const urlObj = new URL(req.url, 'http://localhost');
+    const path = urlObj.pathname;
     if (req.method === 'GET' && path === '/api/v1/health') {
       return runtime.get()
         .then((cfg) => sendJson(res, 200, { ok: true, llm_configured: Boolean(cfg.routes?.default || aiClient), config_source: cfg.source }))
@@ -306,16 +388,23 @@ export function createAppServer({ storage, cache = null, config = null, aiClient
       });
     }
     const ctx = {
-      path, url: new URL(req.url, 'http://localhost'), userId: sessionUserId(req),
+      path, url: urlObj, userId: sessionUserId(req),
       send: (status, payload) => sendJson(res, status, payload),
       fail: (status, code, msg) => fail(res, status, code, msg),
     };
-    return apiRoutes(req, res, ctx).then((matched) => {
-      if (!matched) fail(res, 404, 'NOT_FOUND', `Unknown endpoint ${req.method} ${path}`);
-    }).catch((err) => {
-      console.error('[api]', err.message);
-      if (!res.headersSent) fail(res, 500, 'INTERNAL_ERROR', 'Unexpected server error');
-    });
+    // Postgres-backed routes (+ /api/admin) first; the feature-store router (routes/api_routes.js) handles the rest.
+    // shortcut: both routers serve /api/courses, /api/sources, /api/notes, /api/me/{preferences,layout} – the first wins; pick one store per domain.
+    return apiRoutes(req, res, ctx)
+      .then((matched) => matched || handleApiRoute(req, res, urlObj))
+      .then((handled) => {
+        if (!handled && !res.headersSent) fail(res, 404, 'NOT_FOUND', `Unknown endpoint ${req.method} ${path}`);
+      })
+      .catch((err) => {
+        const status = err instanceof SecurityValidationError ? err.statusCode : (err.statusCode || 500);
+        const code = err instanceof SecurityValidationError ? err.errorCode : 'INTERNAL_ERROR';
+        if (status >= 500) console.error('[api]', err);
+        if (!res.headersSent) fail(res, status, code, status >= 500 ? 'Unexpected server error' : err.message);
+      });
   });
 }
 
@@ -327,12 +416,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 
   // ── Storage: PostgreSQL khi có DATABASE_URL, ngược lại dùng memory (dev) ──
   let storage;
+  let cache = null;
   if (process.env.DATABASE_URL) {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
       console.error(`[server] DEV_USER_ID must be a UUID when DATABASE_URL is set (got "${userId}").`);
       process.exit(1);
     }
     console.log('[server] Using PostgreSQL storage (DATABASE_URL is set).');
+    const { createPostgresStorage } = await import('./db/postgres_storage.js');
     storage = createPostgresStorage();
     const ok = await storage.ping();
     if (!ok) {
@@ -351,12 +442,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (cfg.source === 'none') console.warn('[server] No LLM route configured – chat will answer 503 until an admin sets one.');
 
   // ── Cache: Upstash Redis (URL in app_settings.redis, token in Vault; env as fallback), else null ──
-  const cache = cfg.redis?.rest_url && cfg.redisToken
+  const { createRedisCache } = await import('./db/redis_cache.js');
+  cache = cfg.redis?.rest_url && cfg.redisToken
     ? createRedisCache({ url: cfg.redis.rest_url, token: cfg.redisToken })
     : createRedisCache();   // trả null nếu thiếu env
 
+  const featureStore = createFeatureStore({
+    persistFilePath: process.env.FEATURE_STORE_PATH || null,
+  });
+
   const server = createAppServer({
     storage,
+    featureStore,
     cache,
     config,
     userId,
