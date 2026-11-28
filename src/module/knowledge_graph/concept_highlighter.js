@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Deterministic CS Algorithm #6: TF-IDF + Trie Multi-Pattern Concept Highlighter
  * + Coursera-Style In-Lesson Quick Check (based on saved Notes)
  * Path: src/module/knowledge_graph/concept_highlighter.js

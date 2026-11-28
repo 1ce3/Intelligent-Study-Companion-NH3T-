@@ -24,6 +24,7 @@ import {
 } from './sandbox_executor.js';
 import { createToolAuditLogger } from './tool_audit_logger.js';
 import { isAllowedExternalUrl } from '../security/guardrails.js';
+import { buildAdaptiveLearnerProfile } from '../adaptive/learner_profile.js';
 import { randomUUID } from 'node:crypto';
 
 /**
@@ -146,6 +147,10 @@ export function createCoreToolHandlers({
             difficulty: c.difficulty || preparedCards[idx]?.difficulty || 'medium',
           }));
         }
+      }
+
+      if (featureStore && typeof featureStore.saveFlashcards === 'function') {
+        await featureStore.saveFlashcards(context.userId, courseTag, args.topic, preparedCards).catch(() => {});
       }
 
       return {
@@ -404,12 +409,32 @@ export function createCoreToolHandlers({
         }).catch(() => {});
       }
 
+      let adaptiveNext = null;
+      if (featureStore) {
+        const profile = await buildAdaptiveLearnerProfile({
+          userId: context.userId,
+          courseTag,
+          featureStore,
+          storagePort,
+          knowledgeGraphEngine,
+        }).catch(() => null);
+        if (profile) {
+          adaptiveNext = {
+            adaptive_strategy: profile.adaptive_strategy,
+            weak_topics: profile.weak_topics,
+            next_recommended_lesson: profile.next_recommended_lesson,
+            next: profile.next,
+          };
+        }
+      }
+
       return {
         acknowledged: true,
         course_tag: courseTag,
         lesson_id: lessonId,
         lesson_ticked: Boolean(tickedLesson),
         summary_note: savedNote,
+        adaptive_next: adaptiveNext,
         ui_widget: {
           widget_type: 'lesson_completed',
           course_tag: courseTag,
@@ -419,6 +444,7 @@ export function createCoreToolHandlers({
           tags,
           formulas,
           ref_links: refLinks,
+          adaptive_next: adaptiveNext,
         },
       };
     },

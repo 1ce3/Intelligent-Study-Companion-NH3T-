@@ -105,6 +105,7 @@ export async function hydrateSessionContext({
   courseTag = null,
   mode = 'answer',
   roadmapContext = null,
+  adaptiveContext = null,
   resourceNames = [],
   customInstructions = null,
   systemPrompt = null,
@@ -159,6 +160,7 @@ export async function hydrateSessionContext({
       mode === 'tutor' ? TUTOR_MODE_SYSTEM_RULE : 'FAST ANSWER MODE: Give clear, concise, direct answers with citations when relevant.',
       courseTag ? `Active course notebook: ${courseTag}.` : null,
       roadmapContext || null,
+      adaptiveContext || null,
       Array.isArray(resourceNames) && resourceNames.length
         ? `Available notebook resources: ${resourceNames.join(', ')}.`
         : null,

@@ -59,6 +59,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     graphNodes: {},        // userId -> { [nodeId]: Node }
     graphEdges: {},        // userId -> { [edgeId]: Edge }
     reviewHistory: {},     // userId -> ReviewAttempt[]
+    flashcards: {},        // userId -> Flashcard[]
   };
 
   if (persistFilePath) {
@@ -625,6 +626,73 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       node.mastery_score = Number(Math.max(0, Math.min(1, prev + deltaScore)).toFixed(2));
       flush();
       return { ...node };
+    },
+    async setNodeMastery(userId, nodeId, masteryScore, meta = {}) {
+      if (!state.graphNodes[userId]) state.graphNodes[userId] = {};
+      const existing = state.graphNodes[userId][nodeId] || { id: nodeId };
+      const score = Number(Math.max(0, Math.min(1, Number(masteryScore ?? 0))).toFixed(2));
+      state.graphNodes[userId][nodeId] = {
+        ...existing,
+        ...meta,
+        id: nodeId,
+        mastery_score: score,
+      };
+      flush();
+      return { ...state.graphNodes[userId][nodeId] };
+    },
+    async saveFlashcards(userId, courseTag = 'GENERAL', topic = 'General Study', inputCards = []) {
+      const list = arrOf(state.flashcards, userId);
+      const saved = [];
+      for (const raw of Array.isArray(inputCards) ? inputCards : []) {
+        const cardId = raw.card_id || raw.id || randomUUID();
+        const front = String(raw.front || raw.front_text || '').trim();
+        const back = String(raw.back || raw.back_text || '').trim();
+        const record = {
+          id: cardId,
+          card_id: cardId,
+          user_id: userId,
+          course_tag: courseTag,
+          topic,
+          front,
+          back,
+          front_text: front,
+          back_text: back,
+          difficulty: raw.difficulty || 'medium',
+          interval_days: Number(raw.interval_days ?? 1),
+          ease_factor: Number(raw.ease_factor ?? 2.5),
+          repetitions: Number(raw.repetitions ?? 0),
+          next_review_at: raw.next_review_at || new Date().toISOString(),
+          created_at: raw.created_at || new Date().toISOString(),
+        };
+        const idx = list.findIndex((c) => String(c.card_id || c.id) === String(cardId));
+        if (idx >= 0) list[idx] = record;
+        else list.push(record);
+        saved.push({ ...record });
+      }
+      flush();
+      return saved;
+    },
+    async listFlashcards(userId, courseTag = null) {
+      const list = arrOf(state.flashcards, userId);
+      const needle = courseTag ? String(courseTag).trim().toLowerCase() : null;
+      return list
+        .filter((c) => !needle || String(c.course_tag || '').trim().toLowerCase() === needle)
+        .map((c) => ({ ...c }));
+    },
+    async getFlashcardById(userId, cardId) {
+      const found = arrOf(state.flashcards, userId).find((c) => String(c.card_id || c.id) === String(cardId));
+      return found ? { ...found } : null;
+    },
+    async updateFlashcard(userId, cardId, patch = {}) {
+      const found = arrOf(state.flashcards, userId).find((c) => String(c.card_id || c.id) === String(cardId));
+      if (!found) return null;
+      if (patch.difficulty !== undefined) found.difficulty = patch.difficulty;
+      if (patch.interval_days !== undefined) found.interval_days = Number(patch.interval_days);
+      if (patch.ease_factor !== undefined) found.ease_factor = Number(patch.ease_factor);
+      if (patch.repetitions !== undefined) found.repetitions = Number(patch.repetitions);
+      if (patch.next_review_at !== undefined) found.next_review_at = patch.next_review_at;
+      flush();
+      return { ...found };
     },
     async recordReviewAttempt(userId, attempt) {
       const record = { id: randomUUID(), ...attempt, created_at: new Date().toISOString() };
