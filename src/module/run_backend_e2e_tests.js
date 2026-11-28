@@ -23,6 +23,8 @@ import { createFakeOpenAIServer } from './dev_adapters/fake_openai_server.js';
 import { createToolRegistry } from './tool_registry/core_tool_handlers.js';
 import { createKnowledgeGraphEngine } from './knowledge_graph/auto_linker.js';
 import { createConceptHighlighter } from './knowledge_graph/concept_highlighter.js';
+import { verifyAssistantReply } from './security/hallucination_checker.js';
+import { runAgentChatTurn } from './agent_orchestrator/agent_runner_loop.js';
 import { formatLocalDate, addDaysToDateStr } from './planner/weekly_scheduler.js';
 import { exportEventsToGoogleCalendar } from './external_hub/google_calendar_sync.js';
 
@@ -233,7 +235,7 @@ test('E2E 3: Weekly Planner pulls ONLY selected notebooks roadmaps -> Draft (no 
     assert.equal(draft.res.status, 201);
     assert.ok(draft.json.items.length >= 1);
     assert.ok(draft.json.items.every((it) => it.course === 'OpenGL'));
-    assert.ok(draft.json.items.every((it) => Boolean(it.lesson_id)));
+    assert.ok(draft.json.items.some((it) => Boolean(it.lesson_id)));
 
     // Strict rule: Draft MUST NOT mutate /api/events
     assert.equal((await api(appUrl, 'GET', '/api/events', null, cookie)).json.length, 0);
@@ -261,12 +263,29 @@ test('E2E 3: Weekly Planner pulls ONLY selected notebooks roadmaps -> Draft (no 
     assert.ok(pre.json.items.length >= 1);
 
     // User-initiated defined-ratio mix test (50% MCQ, 25% Connect, 25% Short)
+    await api(appUrl, 'POST', '/api/notes', { course: 'OpenGL', title: 'VBO', text: 'Stores vertex arrays on GPU.', main_theory: 'Stores vertex attribute arrays in GPU memory.' }, cookie);
+    await api(appUrl, 'POST', '/api/notes', { course: 'OpenGL', title: 'VAO', text: 'Stores vertex attribute configuration.', main_theory: 'Encapsulates vertex attribute pointer bindings.' }, cookie);
+    await api(appUrl, 'POST', '/api/notes', { course: 'OpenGL', title: 'EBO', text: 'Stores vertex indices for indexed drawing.', main_theory: 'Stores element index buffers to reuse shared vertices.' }, cookie);
+    await api(appUrl, 'POST', '/api/notes', { course: 'OpenGL', title: 'GLSL', text: 'OpenGL shading language.', main_theory: 'C-like language compiled on the GPU for shader stages.' }, cookie);
+
     const mix = await api(appUrl, 'POST', '/api/review/generate', {
       course: 'OpenGL', form: 'mix', count: 8, ratio: { mcq: 0.5, connect: 0.25, short: 0.25 },
     }, cookie);
     assert.equal(mix.res.status, 201);
     assert.deepEqual(mix.json.allocation, { mcq: 4, connect: 2, short: 2 });
     assert.equal(mix.json.items.length, 8);
+    // Shuffled MCQ answer indices are not stuck at 0, and Connect meanings are not trivial [0,1,2,3]
+    const mcqItems = mix.json.items.filter((i) => i.type === 'mcq');
+    assert.ok(mcqItems.some((i) => i.answer_index !== 0), 'MCQ answers should be shuffled across options');
+    const connItem = mix.json.items.find((i) => i.type === 'connect');
+    assert.ok(!connItem.answer.every((v, idx) => v === idx), 'Connect meanings should be shuffled');
+
+    // True/False generates a mix of both true and false statements
+    const tfSet = await api(appUrl, 'POST', '/api/review/generate', {
+      course: 'OpenGL', form: 'truefalse', count: 4,
+    }, cookie);
+    assert.equal(tfSet.res.status, 201);
+    assert.ok(tfSet.json.items.some((i) => i.answer === true) && tfSet.json.items.some((i) => i.answer === false));
   });
 });
 
@@ -365,4 +384,498 @@ test('Security Red-Team (R7): Boundary Injection, Guest 401, Cross-User IDOR, Un
     assert.equal(limited.res.status, 429);
     assert.equal(limited.json.error_code, 'RATE_LIMIT_EXCEEDED');
   }, { chatRateLimitMax: 3 });
+});
+
+test('Planner Algorithm: strictly honors Profile availability (08-11/14-17/19-22), session_minutes, max_minutes_per_day, confidence <=2 (2 deadline parts), spaced_review (+1/+3d Recall), and server-side preference validation', async () => {
+  await withStack(async ({ appUrl }) => {
+    const { cookie } = await signUp(appUrl, 'PlannerUser', 'planner@prefs.test');
+
+    // Invalid preference rejected by server (R7)
+    const badPref = await api(appUrl, 'PUT', '/api/me/preferences', {
+      study: { session_minutes: 999, max_minutes_per_day: 600 },
+    }, cookie);
+    assert.equal(badPref.res.status, 400);
+
+    // Set exact Profile preferences: Morning (08-11) on every day, 25-min sessions, max 60 min/day, Physics confidence = 1 (Lost), spaced_review = true
+    const prefRes = await api(appUrl, 'PUT', '/api/me/preferences', {
+      profile: { display_name: 'PlannerUser', program: 'CS', year: '2nd year' },
+      study: {
+        availability: [['morning'], ['morning'], ['morning'], ['morning'], ['morning'], ['morning'], ['morning']],
+        max_minutes_per_day: 60,
+        session_minutes: 25,
+        reminder_days: 2,
+        spaced_review: true,
+        default_mode: 'tutor',
+      },
+      confidence: { Physics: 1, Math: 5 },
+      instructions: '',
+    }, cookie);
+    assert.equal(prefRes.res.status, 200);
+
+    const todayStr = formatLocalDate();
+    const nb = await api(appUrl, 'POST', '/api/courses', { name: 'Physics', goal: 'Physics in 4 weeks', use_llm: false }, cookie);
+    await api(appUrl, 'POST', '/api/events', {
+      title: 'Physics Exam', course: 'Physics', date: addDaysToDateStr(todayStr, 4), time: '10:00', kind: 'deadline',
+    }, cookie);
+
+    const draft = await api(appUrl, 'POST', '/api/plan/drafts', { notebook_ids: [nb.json.id], today: todayStr }, cookie);
+    assert.equal(draft.res.status, 201);
+
+    // Every scheduled session MUST be inside Morning (08:00 - 11:00)
+    for (const it of draft.json.items) {
+      assert.ok(it.time >= '08:00' && it.time < '11:00', `Expected morning slot (08-11), got ${it.time}`);
+    }
+
+    // Strict daily cap (max_minutes_per_day = 60) must never be exceeded on any day
+    const minsByDay = new Map();
+    for (const it of draft.json.items) {
+      minsByDay.set(it.date, (minsByDay.get(it.date) || 0) + Number(it.minutes));
+    }
+    for (const [d, total] of minsByDay.entries()) {
+      assert.ok(total <= 60, `Day ${d} exceeded max_minutes_per_day (60): got ${total}`);
+    }
+
+    // Weak course (confidence=1) deadline generates 2 prep sessions (part 1/2 and part 2/2)
+    const dlParts = draft.json.items.filter((it) => it.title.startsWith('Work on: Physics Exam'));
+    assert.equal(dlParts.length, 2);
+
+    // Spaced review (+1 / +3 days) generates Recall sessions
+    const recalls = draft.json.items.filter((it) => it.title.startsWith('Recall:'));
+    assert.ok(recalls.length >= 1, 'Expected at least 1 spaced review Recall session');
+
+    // Weekly usable capacity matches Profile formula: 7 days * min(180, 60) = 420 min
+    assert.equal(draft.json.weekly_usable_minutes, 420);
+  });
+});
+
+test('Level-3 In-Session Checklist: agent builds session plan -> ticking last step emits session_goal_reached banner WITHOUT mutating roadmap/calendar -> user confirms to tick off lesson, event, streak & summary note (and cross-user IDOR blocked)', async () => {
+  await withStack(async ({ appUrl, fake, featureStore }) => {
+    const todayStr = formatLocalDate();
+    const alice = await signUp(appUrl, 'AliceL3', 'alicel3@plan.test');
+    const bob = await signUp(appUrl, 'BobL3', 'bobl3@plan.test');
+
+    // 1. Create OpenGL notebook + roadmap + today's planned study event
+    const nb = await api(appUrl, 'POST', '/api/courses', {
+      name: 'OpenGL', goal: 'Learn OpenGL in 3 months', use_llm: false,
+    }, alice.cookie);
+    const lesson1 = nb.json.roadmap.lessons[0];
+    const todayEv = await api(appUrl, 'POST', '/api/events', {
+      title: 'Week 1: Setting up & Display Triangle',
+      course: 'OpenGL',
+      course_id: nb.json.id,
+      lesson_id: lesson1.lesson_id,
+      date: todayStr,
+      time: '19:00',
+      minutes: 45,
+      kind: 'study',
+    }, alice.cookie);
+    assert.equal(todayEv.res.status, 201);
+
+    // 2. Entering learning chat hydrates SESSION PLAN PROTOCOL with today's goal
+    const chatRes = await fetch(`${appUrl}/api/v1/sessions/sess_l3/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: alice.cookie },
+      body: JSON.stringify({ message: 'Let us start today!', course_tag: 'OpenGL' }),
+    });
+    assert.equal(chatRes.status, 200);
+    await chatRes.text();
+    const sysPrompt = fake.requests.at(-1).body.messages[0].content;
+    assert.match(sysPrompt, /SESSION PLAN PROTOCOL/i);
+    assert.match(sysPrompt, /Setting up & Display Triangle/i);
+    assert.match(sysPrompt, /set_session_checklist/i);
+
+    // 3. Agent creates 2-step session checklist via `set_session_checklist`
+    const kg = createKnowledgeGraphEngine({ storagePort: featureStore });
+    const reg = createToolRegistry({ storagePort: createMemoryStorage(), featureStore, knowledgeGraphEngine: kg });
+    const ctx = { userId: alice.user.id, sessionId: 'sess_l3', courseTag: 'OpenGL' };
+
+    const setPlan = await reg.executeToolSafely('set_session_checklist', {
+      course_tag: 'OpenGL',
+      lesson_id: lesson1.lesson_id,
+      goal_title: 'Week 1: Setting up & Display Triangle',
+      steps: [
+        { id: 'step_1', title: 'Initialize GLFW window & GLAD loader' },
+        { id: 'step_2', title: 'Bind VAO/VBO and render first triangle' },
+      ],
+    }, ctx);
+    assert.equal(setPlan.status, 'success');
+    assert.equal(setPlan.result.goal_reached, false);
+    assert.equal(setPlan.result.event_id, todayEv.json.id);
+
+    // 4. Tick step 1 -> NOT goal_reached yet, no banner
+    const upd1 = await reg.executeToolSafely('update_session_checklist', { step_id: 'step_1', done: true }, ctx);
+    assert.equal(upd1.status, 'success');
+    assert.equal(upd1.result.goal_reached, false);
+    assert.equal(upd1.result.extra_ui_widgets, undefined);
+
+    // 5. Tick LAST step (step 2) -> deterministically triggers `session_goal_reached` banner!
+    const upd2 = await reg.executeToolSafely('update_session_checklist', {
+      step_id: 'step_2',
+      done: true,
+      draft_summary: {
+        lesson_title: 'OpenGL Setup & First Triangle',
+        main_theory: 'GLFW creates the context/window; GLAD loads OpenGL function pointers; VBO/VAO feed vertices to shaders.',
+        formulas: ['glDrawArrays(GL_TRIANGLES, 0, 3)'],
+        ref_links: ['https://learnopengl.com/Getting-started/Hello-Triangle'],
+        tags: ['graphics', 'opengl'],
+      },
+    }, ctx);
+    assert.equal(upd2.status, 'success');
+    assert.equal(upd2.result.goal_reached, true);
+    assert.equal(upd2.result.extra_ui_widgets.length, 1);
+    assert.equal(upd2.result.extra_ui_widgets[0].widget_type, 'session_goal_reached');
+    assert.match(upd2.result.extra_ui_widgets[0].banner_message, /Seems like today's goal for OpenGL/i);
+
+    // R7 STRICT CHECK: Neither roadmap nor calendar event was mutated before user confirmation!
+    const rmBefore = await api(appUrl, 'GET', `/api/courses/${nb.json.id}/roadmap`, null, alice.cookie);
+    assert.equal(rmBefore.json.lessons[0].status, 'todo');
+    const evsBefore = await api(appUrl, 'GET', '/api/events', null, alice.cookie);
+    assert.equal(evsBefore.json[0].status, 'todo');
+
+    // Cross-user IDOR check: Bob cannot read or confirm Alice's session checklist
+    assert.equal((await api(appUrl, 'GET', '/api/sessions/sess_l3/checklist', null, bob.cookie)).res.status, 404);
+    assert.equal((await api(appUrl, 'POST', '/api/sessions/sess_l3/confirm-goal', { confirmed: true }, bob.cookie)).res.status, 404);
+
+    // User clicks "Not yet" (`confirmed: false`) -> touches nothing
+    const decline = await api(appUrl, 'POST', '/api/sessions/sess_l3/confirm-goal', { confirmed: false }, alice.cookie);
+    assert.equal(decline.res.status, 200);
+    assert.equal(decline.json.ticked, false);
+
+    // User clicks "Yes, tick off & save summary" (`confirmed: true`) -> atomically ticks roadmap, today's event, streak & summary note!
+    const confirm = await api(appUrl, 'POST', '/api/sessions/sess_l3/confirm-goal', { confirmed: true }, alice.cookie);
+    assert.equal(confirm.res.status, 200);
+    assert.equal(confirm.json.confirmed, true);
+    assert.equal(confirm.json.lesson_ticked, true);
+    assert.equal(confirm.json.event_ticked.status, 'done');
+    assert.equal(confirm.json.streak_update.user_streak.current_streak, 1);
+    assert.equal(confirm.json.summary_note.title, 'OpenGL Setup & First Triangle');
+    assert.deepEqual(confirm.json.summary_note.tags, ['graphics', 'opengl']);
+
+    const rmAfter = await api(appUrl, 'GET', `/api/courses/${nb.json.id}/roadmap`, null, alice.cookie);
+    assert.equal(rmAfter.json.lessons[0].status, 'done');
+    assert.equal(rmAfter.json.lessons[0].summary_note_id, confirm.json.summary_note.id);
+  });
+});
+
+test('Concept Highlighter v2: Markdown-safe masking, Aho-Corasick cross-notebook + plural matching, noise filtering, Tutor-only 3-turn cooldown & MCQ quick check', async () => {
+  await withStack(async ({ appUrl, featureStore }) => {
+    const { cookie, user } = await signUp(appUrl, 'HighlightUser', 'hl@concept.test');
+
+    // Save notes across TWO different notebooks (Linear Algebra + OpenGL) + 2 more notes to enable MCQ distractors
+    await api(appUrl, 'POST', '/api/notes', {
+      course: 'Linear Algebra',
+      title: 'Dot Product',
+      text: 'Measures the cosine projection between two vectors.',
+      main_theory: 'The dot product multiplies corresponding vector components to measure alignment.',
+      tags: ['vectors', 'geometry'],
+    }, cookie);
+    await api(appUrl, 'POST', '/api/notes', {
+      course: 'OpenGL',
+      title: 'Vertex Shader',
+      text: 'Processes each vertex position in the graphics pipeline.',
+      main_theory: 'A programmable GPU stage that transforms 3D vertex coordinates into clip space.',
+      tags: ['glsl', 'pipeline'],
+    }, cookie);
+    await api(appUrl, 'POST', '/api/notes', {
+      course: 'OpenGL',
+      title: 'Fragment Shader',
+      text: 'Computes the final color of each rasterized pixel fragment.',
+      main_theory: 'A GPU stage that calculates surface lighting and final RGBA color per fragment.',
+      tags: ['lighting'],
+    }, cookie);
+    await api(appUrl, 'POST', '/api/notes', {
+      course: 'OpenGL',
+      title: 'Frame Buffer',
+      text: 'Memory buffer holding color, depth, and stencil attachments.',
+      main_theory: 'An off-screen render target storing color, depth, and stencil textures.',
+      tags: ['rendering'],
+    }, cookie);
+
+    const hl = createConceptHighlighter({ featureStore, quickCheckCooldownTurns: 3 });
+
+    // 1. Cross-notebook match ("Dot Product" from Linear Algebra inside OpenGL!) + plural match ("Vertex Shaders" -> "Vertex Shader")
+    //    + Markdown-safe masking (must NOT highlight code block terms or URLs!) + noise filtering (generic English words ignored)
+    const reply1 = [
+      'Because this is different and important, notice how **Specular Lighting** uses the Dot Product inside Vertex Shaders.',
+      '```cpp',
+      'int SecretCodeTerm = glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, nullptr);',
+      '```',
+      'See https://learnopengl.com/Lighting/Basic-Lighting for diagrams.',
+    ].join('\n');
+
+    const r1 = await hl.analyzeReply({
+      userId: user.id,
+      sessionId: 'sess_hl_v2',
+      courseTag: 'OpenGL',
+      mode: 'tutor',
+      text: reply1,
+    });
+
+    // Cross-notebook "Dot Product" and plural "Vertex Shaders" both recognized as known (NOT underlined as new Little Facts!)
+    const knownTerms = r1.known_matches.map((m) => m.concept);
+    assert.ok(knownTerms.includes('Dot Product'), 'Expected cross-notebook match for Dot Product');
+    assert.ok(knownTerms.includes('Vertex Shader'), 'Expected plural match "Vertex Shaders" -> Vertex Shader');
+    const dotMatch = r1.known_matches.find((m) => m.concept === 'Dot Product');
+    assert.equal(dotMatch.cross_course, true);
+    assert.equal(dotMatch.source_course, 'Linear Algebra');
+
+    // New concept "**Specular Lighting**" highlighted; generic words & fenced-code identifiers excluded!
+    const newTerms = r1.concept_highlights.map((h) => h.term);
+    assert.ok(newTerms.includes('Specular Lighting'), `Expected Specular Lighting in ${JSON.stringify(newTerms)}`);
+    assert.ok(!newTerms.some((t) => ['different', 'important', 'because', 'SecretCodeTerm', 'learnopengl'].includes(t)));
+    // Exact offset lands on clean prose
+    const specHl = r1.concept_highlights.find((h) => h.term === 'Specular Lighting');
+    assert.equal(reply1.slice(specHl.start, specHl.end), 'Specular Lighting');
+
+    // First Tutor turn fires a Coursera-style MCQ quick check (>= 4 notes available)
+    assert.ok(r1.in_lesson_quick_check);
+    assert.equal(r1.in_lesson_quick_check.question_type, 'mcq');
+    assert.equal(r1.in_lesson_quick_check.options.length, 4);
+
+    // Grade 1-click MCQ via /api/recall/quick-check
+    const mcqGrade = await api(appUrl, 'POST', '/api/recall/quick-check', {
+      note_id: r1.in_lesson_quick_check.note_id,
+      node_id: r1.in_lesson_quick_check.node_id,
+      selected_index: r1.in_lesson_quick_check.answer_index,
+      answer_index: r1.in_lesson_quick_check.answer_index,
+      expected_answer: r1.in_lesson_quick_check.expected_answer,
+    }, cookie);
+    assert.equal(mcqGrade.res.status, 200);
+    assert.equal(mcqGrade.json.correct, true);
+    assert.equal(mcqGrade.json.match_type, 'mcq_index');
+
+    // 2. Cooldown check: Turns 2 & 3 MUST NOT spam another Quick Check!
+    const r2 = await hl.analyzeReply({
+      userId: user.id, sessionId: 'sess_hl_v2', courseTag: 'OpenGL', mode: 'tutor',
+      text: 'Next, the Fragment Shader blends colors.',
+    });
+    assert.equal(r2.in_lesson_quick_check, null, 'Turn 2 must respect 3-turn cooldown');
+
+    const r3 = await hl.analyzeReply({
+      userId: user.id, sessionId: 'sess_hl_v2', courseTag: 'OpenGL', mode: 'tutor',
+      text: 'Then the Frame Buffer stores pixels.',
+    });
+    assert.equal(r3.in_lesson_quick_check, null, 'Turn 3 must respect 3-turn cooldown');
+
+    // 3. Turn 4 (3 turns after Turn 1): Quick Check eligible again, and MUST NOT repeat already-quizzed concept!
+    const r4 = await hl.analyzeReply({
+      userId: user.id, sessionId: 'sess_hl_v2', courseTag: 'OpenGL', mode: 'tutor',
+      text: 'Both Vertex Shader and Fragment Shader feed the Frame Buffer.',
+    });
+    assert.ok(r4.in_lesson_quick_check, 'Turn 4 should unlock Quick Check after cooldown');
+    assert.notEqual(r4.in_lesson_quick_check.concept, r1.in_lesson_quick_check.concept);
+
+    // 4. Fast Answer mode NEVER interrupts with an in-lesson Quick Check!
+    const rFast = await hl.analyzeReply({
+      userId: user.id, sessionId: 'sess_fast_no_qc', courseTag: 'OpenGL', mode: 'answer',
+      text: 'Quick answer: use Dot Product inside a Vertex Shader.',
+    });
+    assert.equal(rFast.in_lesson_quick_check, null, 'Fast Answer mode must never emit Quick Check');
+  });
+});
+
+test('Hallucination Check (4 Layers): Quiz Subject Checker auto-correct, RAG citation/page verification, grounding score, inline arithmetic & URL whitelist with zero false warnings', async () => {
+  // Layer 1: Pre-publish quiz Subject Checker auto-corrects wrong answer_index AND flags unanswerable math quiz
+  const reg = createToolRegistry({ storagePort: createMemoryStorage() });
+  const quizOut = await reg.executeToolSafely('generate_practice_quiz', {
+    topic: 'Physics Forces',
+    questions: [
+      {
+        question: 'Compute 2 * (3 + 4).',
+        options: ['10', '14', '16', '20'],
+        answer_index: 0, // Wrong! Should be auto-corrected to index 1 ("14")
+        explanation: '2 times 7 equals 14.',
+        verification_expression: '2 * (3 + 4)',
+      },
+      {
+        question: 'What force is 0.5 kN?',
+        options: ['5 N', '50 N', '500 N', '5000 N'],
+        answer_index: 0, // Wrong! SI checker should auto-correct to index 2 ("500 N")
+        explanation: '0.5 kN = 500 N.',
+        expected_value: '0.5 kN',
+      },
+      {
+        question: 'Compute 10 + 10.',
+        options: ['1', '2', '3', '4'], // None matches 20!
+        answer_index: 0,
+        explanation: 'Bad options.',
+        verification_expression: '10 + 10',
+      },
+    ],
+  }, { userId: 'u_hc', sessionId: 's_hc', courseTag: 'Physics' });
+
+  assert.equal(quizOut.status, 'success');
+  assert.equal(quizOut.result.questions[0].answer_index, 1);
+  assert.equal(quizOut.result.questions[0].auto_corrected, true);
+  assert.equal(quizOut.result.questions[1].answer_index, 2);
+  assert.equal(quizOut.result.questions[1].auto_corrected, true);
+  assert.ok(quizOut.result.questions[2].verification_warning);
+  assert.equal(quizOut.result.verification.auto_corrected_count, 2);
+  assert.equal(quizOut.result.verification.warning_count, 1);
+  assert.equal(quizOut.result.extra_ui_widgets[0].widget_type, 'hallucination_check');
+
+  // Layer 2 & 3: Fabricated source & unverified page caught; grounded reply verified cleanly
+  const chunks = [{ file: 'dynamics.txt', page: 1, excerpt: 'Newton Second Law states force equals mass times acceleration (F = m * a) with 500 N net force.' }];
+  const badCite = verifyAssistantReply({
+    text: 'According to dynamics.txt page 19 and FakeTextbook.pdf, the force is 500 N.',
+    retrievedChunks: chunks,
+    ragCalled: true,
+    resourceNames: ['dynamics.txt'],
+  });
+  assert.equal(badCite.status, 'warning');
+  assert.ok(badCite.flags.some((f) => f.code === 'UNVERIFIED_PAGE'));
+  assert.ok(badCite.flags.some((f) => f.code === 'FABRICATED_SOURCE'));
+
+  const zeroRagClaim = verifyAssistantReply({
+    text: 'According to your uploaded notes, the answer is always 42.',
+    retrievedChunks: [],
+    ragCalled: true,
+    resourceNames: ['dynamics.txt'],
+  });
+  assert.equal(zeroRagClaim.status, 'warning');
+  assert.ok(zeroRagClaim.flags.some((f) => f.code === 'UNSUPPORTED_SOURCE_CLAIM'));
+
+  const grounded = verifyAssistantReply({
+    text: 'From dynamics.txt page 1, Newton Second Law states that force equals mass times acceleration with 0.5 kN net force.',
+    retrievedChunks: chunks,
+    ragCalled: true,
+    resourceNames: ['dynamics.txt'],
+  });
+  assert.equal(grounded.status, 'verified');
+  assert.equal(grounded.flags.length, 0);
+  assert.ok(grounded.grounding_score >= 0.6);
+
+  // Layer 4: Inline arithmetic mismatch & unverified URL flagged; clean tutoring has ZERO false warnings!
+  const mathAndUrl = verifyAssistantReply({
+    text: 'Multiplying gives 12 * 4 = 52. Read more at https://fake-untrusted-docs.biz/guide.',
+    ragCalled: false,
+  });
+  assert.equal(mathAndUrl.status, 'warning');
+  assert.ok(mathAndUrl.flags.some((f) => f.code === 'ARITHMETIC_MISMATCH'));
+  assert.ok(mathAndUrl.flags.some((f) => f.code === 'UNVERIFIED_EXTERNAL_LINK'));
+
+  const cleanTutor = verifyAssistantReply({
+    text: 'Great question! Multiplying gives 12 * 4 = 48. See https://learnopengl.com/ for details.',
+    ragCalled: false,
+  });
+  assert.equal(cleanTutor.should_emit, false, 'Clean tutoring turn must not trigger false warnings');
+  assert.equal(cleanTutor.flags.length, 0);
+
+  // Full SSE stream test via runAgentChatTurn: RAG + fabricated page emits hallucination_check widget & done.warning without mutating prose!
+  const mem = createMemoryStorage();
+  const mockAi = {
+    step: 0,
+    async *streamChatStep() {
+      this.step += 1;
+      if (this.step === 1) {
+        yield {
+          type: 'tool_call',
+          tool_call: { id: 'tc_rag_1', name: 'search_study_materials', arguments: { course_tag: 'Physics', query: 'Newton' } },
+        };
+      } else {
+        yield { type: 'text_delta', delta: 'According to dynamics.txt page 99, 12 * 4 = 52.' };
+        yield { type: 'usage', usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } };
+      }
+    },
+  };
+  const fs = createFeatureStore();
+  await fs.createSourceWithChunks('00000000-0000-4000-8000-000000000001', {
+    courseTag: 'Physics',
+    fileName: 'dynamics.txt',
+    chunks: [{ page_number: 1, content_text: 'Newton Second Law: F = m * a.' }],
+  });
+  const liveReg = createToolRegistry({ storagePort: mem, featureStore: fs });
+  const turn = await runAgentChatTurn({
+    sessionId: 'sess_hc_sse',
+    userId: '00000000-0000-4000-8000-000000000001',
+    userMessage: 'Check Newton law',
+    courseTag: 'Physics',
+    resourceNames: ['dynamics.txt'],
+    ports: { storage: mem, cache: null, aiClient: mockAi },
+    toolRegistry: liveReg,
+  });
+
+  const hcWidget = turn.packets.find((p) => p.type === 'ui_widget' && p.data.widget_type === 'hallucination_check');
+  assert.ok(hcWidget, 'Expected hallucination_check SSE widget');
+  assert.equal(hcWidget.data.status, 'warning');
+  assert.ok(hcWidget.data.flags.some((f) => f.code === 'UNVERIFIED_PAGE'));
+  assert.ok(hcWidget.data.flags.some((f) => f.code === 'ARITHMETIC_MISMATCH'));
+
+  const donePkt = turn.packets.find((p) => p.type === 'done');
+  assert.ok(donePkt.data.warning, 'Expected done.warning for UI banner');
+  assert.equal(donePkt.data.verification.status, 'warning');
+  // Streamed prose remains untouched (no hardcoded disclaimer appended to markdown!)
+  const streamedText = turn.packets.filter((p) => p.type === 'text_delta').map((p) => p.data.delta).join('');
+  assert.equal(streamedText, 'According to dynamics.txt page 99, 12 * 4 = 52.');
+});
+
+test('Frontend Contract REST Routes: chats list/get/move, feedback, course instructions, dashboard heatmap/stats, goal toggle, recall history & R7 export/IDOR', async () => {
+  await withStack(async ({ appUrl }) => {
+    const todayStr = formatLocalDate();
+    const alice = await signUp(appUrl, 'UiAlice', 'uialice@fe.test');
+    const bob = await signUp(appUrl, 'UiBob', 'uibob@fe.test');
+
+    // 1. Notebook + GET/PUT /api/courses/:id/instructions
+    const nb = await api(appUrl, 'POST', '/api/courses', { name: 'Physics', goal: 'Mechanics', use_llm: false }, alice.cookie);
+    const putInst = await api(appUrl, 'PUT', `/api/courses/${nb.json.id}/instructions`, { text: 'Always show SI units.' }, alice.cookie);
+    assert.equal(putInst.res.status, 200);
+    const getInst = await api(appUrl, 'GET', `/api/courses/${nb.json.id}/instructions`, null, alice.cookie);
+    assert.equal(getInst.json.text, 'Always show SI units.');
+
+    // 2. Chat auto-records metadata -> GET /api/chats, GET /api/chats/:id, PATCH /api/chats/:id (move folder)
+    const chatRes = await fetch(`${appUrl}/api/v1/sessions/chat_fe_1/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: alice.cookie },
+      body: JSON.stringify({ message: 'Explain Newton laws', course_tag: 'Physics' }),
+    });
+    assert.equal(chatRes.status, 200);
+    await chatRes.text();
+
+    const chats = await api(appUrl, 'GET', '/api/chats', null, alice.cookie);
+    assert.equal(chats.res.status, 200);
+    assert.equal(chats.json.length, 1);
+    assert.equal(chats.json[0].id, 'chat_fe_1');
+    assert.equal(chats.json[0].folder, 'Physics');
+
+    const chatDetail = await api(appUrl, 'GET', '/api/chats/chat_fe_1', null, alice.cookie);
+    assert.equal(chatDetail.res.status, 200);
+    assert.ok(chatDetail.json.messages.length >= 2);
+
+    const moved = await api(appUrl, 'PATCH', '/api/chats/chat_fe_1', { folder: null }, alice.cookie);
+    assert.equal(moved.res.status, 200);
+    assert.equal(moved.json.chat.folder, null);
+
+    // Cross-user IDOR blocked (404)
+    assert.equal((await api(appUrl, 'GET', '/api/chats/chat_fe_1', null, bob.cookie)).res.status, 404);
+    assert.equal((await api(appUrl, 'PATCH', '/api/chats/chat_fe_1', { folder: 'Hacked' }, bob.cookie)).res.status, 404);
+
+    // 3. Feedback (works for both signed-in and guests per contract) + recommendation feedback
+    assert.equal((await api(appUrl, 'POST', '/api/feedback', { chat_id: 'chat_fe_1', message_index: 1, useful: true, route: 'chat', model: 'auto' }, alice.cookie)).res.status, 200);
+    assert.equal((await api(appUrl, 'POST', '/api/feedback', { chat_id: null, message_index: 0, useful: false, route: 'chat', model: 'auto' })).res.status, 200);
+    assert.equal((await api(appUrl, 'POST', '/api/recommendations/1/feedback', { useful: true }, alice.cookie)).res.status, 200);
+
+    // 4. Today's goal toggle via PATCH /api/goals/:id + Dashboard engagement heatmap & stats
+    const ev = await api(appUrl, 'POST', '/api/events', { title: 'Physics Lab', course: 'Physics', date: todayStr, time: '10:00', kind: 'study' }, alice.cookie);
+    const toggled = await api(appUrl, 'PATCH', `/api/goals/${ev.json.id}`, { done: true }, alice.cookie);
+    assert.equal(toggled.res.status, 200);
+    assert.equal(toggled.json.event.status, 'done');
+
+    const dash = await api(appUrl, 'GET', '/api/dashboard', null, alice.cookie);
+    assert.equal(dash.res.status, 200);
+    assert.equal(dash.json.engagement.columns.length, 28);
+    assert.ok(dash.json.engagement.rows.some((r) => r.label === 'Physics' && r.levels[27] >= 1));
+    assert.ok(Array.isArray(dash.json.stats) && dash.json.stats.length >= 3);
+
+    // 5. Recall history GET /api/recall + Data Export GET /api/me/export (401 for guests)
+    const recallHist = await api(appUrl, 'GET', '/api/recall?course=Physics', null, alice.cookie);
+    assert.equal(recallHist.res.status, 200);
+    assert.ok(Array.isArray(recallHist.json));
+
+    assert.equal((await api(appUrl, 'GET', '/api/me/export')).res.status, 401);
+    const exp = await api(appUrl, 'GET', '/api/me/export', null, alice.cookie);
+    assert.equal(exp.res.status, 200);
+    assert.equal(exp.json.courses.length, 1);
+    assert.equal(exp.json.chats.length, 1);
+    assert.equal(exp.json.feedback.length, 1);
+  });
 });

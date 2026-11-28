@@ -1,5 +1,6 @@
 /**
- * Thin HTTP adapter: exposes Module 4 (`runAgentChatTurn`) + Module 5 (`createToolRegistry`) to the frontend.
+ * Thin HTTP adapter: exposes Module 4 (`runAgentChatTurn`) + Module 5 (`createToolRegistry`)
+ * + Adaptive Learning + Knowledge Graph + Modular REST API routes to the frontend.
  * Node built-ins only. Routes:
  *
  *   POST /api/v1/sessions/:id/chat   body { message: string, course_tag?: string|null }
@@ -29,6 +30,10 @@ import { createToolRegistry } from './tool_registry/core_tool_handlers.js';
 import { createKnowledgeGraphEngine } from './knowledge_graph/auto_linker.js';
 import { createConceptHighlighter } from './knowledge_graph/concept_highlighter.js';
 import { formatRoadmapForSystemPrompt } from './roadmap/roadmap_generator.js';
+import {
+  buildAdaptiveLearnerProfile,
+  formatAdaptivePromptBlock,
+} from './adaptive/learner_profile.js';
 import { createFeatureStore } from './storage/feature_store.js';
 import { createApiRouter } from './routes/api_routes.js';
 import {
@@ -44,8 +49,16 @@ import { checkSignupEmail } from './email_policy.js';
 import { LEARNING_NOTE_TOOL_SCHEMA, createLearningNoteHandler } from './tool_registry/learning_note_tool.js';
 import { randomBytes } from 'node:crypto';
 import {
-  SESSION_COOKIE, hashPassword, verifyPassword, burnPasswordCheck, createSessionToken, verifySessionToken,
-  parseCookies, sessionCookie, clearSessionCookie, createLoginLimiter,
+  SESSION_COOKIE,
+  hashPassword,
+  verifyPassword,
+  burnPasswordCheck,
+  createSessionToken,
+  verifySessionToken,
+  parseCookies,
+  sessionCookie,
+  clearSessionCookie,
+  createLoginLimiter,
 } from './session_auth.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -146,7 +159,8 @@ export async function buildSystemContext(storage, { signedIn, userId, courseTag 
 
 /**
  * @param {Object} deps
- * @param {Object} deps.storage - Module 4/5 storage port (PostgreSQL or memory)
+ * @param {Object} deps.storage - Module 4/5 storage port (PostgreSQL or Memory)
+ * @param {Object} [deps.featureStore] - Pluggable feature store
  * @param {Object|null} deps.cache  - Module 4 cache port (Redis); null = disabled
  * @param {Object|null} [deps.config] - runtime config (config/runtime_config.js): routed multi-provider LLM
  * @param {Object|null} [deps.aiClient] - single fixed ports.aiClient, used only when `config` has no route (tests / dev)
@@ -318,20 +332,71 @@ export function createAppServer({
       return fail(res, 503, 'LLM_NOT_CONFIGURED', 'The AI model is not configured on the server (ask an admin to set a default model and key).');
     }
 
-    // Hydrate full notebook context (roadmap, resources, notebook rules + global instructions)
+    // Hydrate full notebook context (roadmap, today's session goal & live checklist, adaptive learner profile, resources, rules)
     let roadmapContext = null;
+    let sessionChecklistContext = null;
+    let adaptiveContext = null;
     let resourceNames = [];
     let customInstructions = null;
     if (signedInId) {
-      const [prefs, courseObj, roadmap, courseSources] = await Promise.all([
+      const [prefs, courseObj, roadmap, courseSources, sessionPlan, userEvents, adaptiveProfile] = await Promise.all([
         featureStore.getPreferences(signedInId),
         courseTag ? featureStore.getCourse(signedInId, courseTag) : null,
         courseTag ? featureStore.getNotebookRoadmap(signedInId, courseTag) : null,
         courseTag ? featureStore.listSources(signedInId, courseTag) : [],
+        courseTag ? featureStore.getSessionPlan(signedInId, sessionId) : null,
+        courseTag ? featureStore.listEvents(signedInId) : [],
+        courseTag
+          ? buildAdaptiveLearnerProfile({
+              userId: signedInId,
+              courseTag,
+              featureStore,
+              storagePort: storage,
+              knowledgeGraphEngine,
+            })
+          : null,
       ]);
       roadmapContext = formatRoadmapForSystemPrompt(roadmap, lessonId);
+      adaptiveContext = formatAdaptivePromptBlock(adaptiveProfile);
       resourceNames = (courseSources || []).map((s) => s.name);
       customInstructions = [prefs?.instructions, courseObj?.rules].filter(Boolean).join(' | ') || null;
+
+      if (typeof featureStore.upsertChatMeta === 'function') {
+        await featureStore.upsertChatMeta(signedInId, {
+          id: sessionId,
+          title: message.slice(0, 60),
+          folder: courseTag || null,
+        });
+      }
+
+      if (courseTag && chatType !== 'fast') {
+        const d = new Date();
+        const todayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const todayEvent = (userEvents || []).find(
+          (e) => e.date === todayStr && e.status !== 'done' && e.kind === 'study' && e.course === courseTag
+        );
+        const targetLesson =
+          (lessonId && roadmap?.lessons?.find((l) => l.lesson_id === lessonId)) ||
+          (todayEvent?.lesson_id && roadmap?.lessons?.find((l) => l.lesson_id === todayEvent.lesson_id)) ||
+          roadmap?.lessons?.find((l) => l.status !== 'done') ||
+          null;
+        const goalTitle = todayEvent?.title || targetLesson?.title || `${courseTag} study session`;
+
+        if (!sessionPlan) {
+          sessionChecklistContext =
+            `SESSION PLAN PROTOCOL: Today's goal for ${courseTag} is "${goalTitle}"` +
+            `${targetLesson ? ` (lesson_id: ${targetLesson.lesson_id})` : ''}. ` +
+            `Before diving into teaching, FIRST call \`set_session_checklist\` to create an ordered 3–5 step checklist for this session, then guide the student starting with Step 1. ` +
+            `As the student completes each step, call \`update_session_checklist\` to tick it off; on the final step include \`draft_summary\` (main_theory, formulas, ref_links, subject tags) so the server prompts the student to confirm ticking off today's goal.`;
+        } else {
+          const itemsStr = sessionPlan.items
+            .map((i) => `[${i.done ? 'x' : ' '}] ${i.id}: ${i.title}`)
+            .join('; ');
+          sessionChecklistContext =
+            `ACTIVE SESSION CHECKLIST for "${sessionPlan.goal_title}": ${itemsStr}. ` +
+            `Continue teaching the next unchecked step and call \`update_session_checklist\` when the student completes it (attach \`draft_summary\` on the last unchecked step).`;
+        }
+      }
     }
 
     try {
@@ -343,6 +408,8 @@ export function createAppServer({
         mode,
         sourceIds,
         roadmapContext,
+        sessionChecklistContext,
+        adaptiveContext,
         resourceNames,
         customInstructions,
         conceptHighlighter,
@@ -519,4 +586,3 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(`[server] Study assistant API on http://127.0.0.1:${port}`);
   });
 }
-

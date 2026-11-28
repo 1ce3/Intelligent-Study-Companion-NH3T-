@@ -52,7 +52,7 @@ export function validatePreferences(p) {
   if (name.length > 40) throw bad('Name must be 40 characters or fewer');
   if (p.profile.program != null && !isStr(p.profile.program, 80)) throw bad('Program must be 80 characters or fewer');
   if (p.profile.year != null && !isStr(p.profile.year, 30)) throw bad('Year must be 30 characters or fewer');
-  const s = p.study;
+  const s = { ...p.study, horizon_days: p.study.horizon_days ?? DEFAULT_STUDY.horizon_days };   // omitted → default plan length
   if (!Array.isArray(s.availability) || s.availability.length !== 7
       || s.availability.some((d) => !Array.isArray(d) || d.length > 3 || d.some((b) => !PREF_BLOCKS.includes(b)))) throw bad('Availability is not valid');
   if (!(Number.isInteger(s.max_minutes_per_day) && s.max_minutes_per_day >= 30 && s.max_minutes_per_day <= 480)) throw bad('Daily limit must be between 30 minutes and 8 hours');
@@ -137,6 +137,16 @@ export function createApiRoutes({ storage, config, lessonRoadmap = null }) {
     if (!c) throw bad('Notebook not found', 404);
     return c;
   }
+  async function currentPrefs(userId) {
+    const p = await storage.getPreferences(userId);
+    return {
+      profile: { display_name: '', program: '', year: '', ...p?.profile },
+      study: { ...DEFAULT_STUDY, ...p?.study },
+      confidence: p?.confidence || {},
+      instructions: p?.instructions || '',
+    };
+  }
+
   async function ownCourse(userId, id) {
     const c = await storage.getCourse(userId, id);
     if (!c) throw bad('Notebook not found', 404);
@@ -146,17 +156,18 @@ export function createApiRoutes({ storage, config, lessonRoadmap = null }) {
   // [method, regex, handler(match, body, ctx)] – body is read lazily for JSON routes
   const routes = [
     // ── personal data ──
-    ['GET', /^\/api\/me\/preferences$/, async (_m, ctx) => {
-      const p = await storage.getPreferences(ctx.userId);
-      return {
-        profile: { display_name: '', program: '', year: '', ...p?.profile },
-        study: { ...DEFAULT_STUDY, ...p?.study },
-        confidence: p?.confidence || {},
-        instructions: p?.instructions || '',
-      };
-    }],
+    ['GET', /^\/api\/me\/preferences$/, async (_m, ctx) => currentPrefs(ctx.userId)],
     ['PUT', /^\/api\/me\/preferences$/, async (_m, ctx) => {
-      await storage.savePreferences(ctx.userId, validatePreferences(await readJson(ctx.req)));
+      const body = await readJson(ctx.req);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) throw bad('Preferences are incomplete');
+      // Partial updates merge into the saved preferences; the merged result is validated as a whole.
+      const cur = await currentPrefs(ctx.userId);
+      await storage.savePreferences(ctx.userId, validatePreferences({
+        profile: { ...cur.profile, ...body.profile },
+        study: { ...cur.study, ...body.study },
+        confidence: body.confidence ?? cur.confidence,
+        instructions: body.instructions ?? cur.instructions,
+      }));
       return { ok: true };
     }],
     ['GET', /^\/api\/me\/layout$/, async (_m, ctx) => storage.getPreferenceField(ctx.userId, 'layout')],

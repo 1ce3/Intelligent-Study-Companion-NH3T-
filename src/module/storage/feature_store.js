@@ -59,6 +59,11 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     graphNodes: {},        // userId -> { [nodeId]: Node }
     graphEdges: {},        // userId -> { [edgeId]: Edge }
     reviewHistory: {},     // userId -> ReviewAttempt[]
+    sessionPlans: {},      // sessionId -> { userId, session_id, course_tag, lesson_id, event_id, goal_title, items[], draft_summary, goal_reached, confirmed }
+    flashcards: {},        // userId -> Flashcard[]
+    chatMetas: {},         // userId -> ChatMeta[] ({ id, title, folder, updated })
+    feedback: {},          // userId -> Feedback[]
+    recFeedback: {},       // userId -> RecFeedback[]
   };
 
   if (persistFilePath) {
@@ -78,10 +83,12 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
   // shortcut: the whole store lives in memory and each write re-serializes it – fine for ONE server
   //           instance; for several instances or large data give each bucket its own table (implementation_plan.md §2).
   // calendarConns (Google OAuth tokens) is deliberately never persisted: no plaintext tokens in the database.
-  const USER_BUCKETS = ['courses', 'roadmaps', 'sources', 'notes', 'preferences', 'layouts', 'events',
-    'userStreaks', 'graphNodes', 'graphEdges', 'reviewHistory'];
-  const OWNER_OF = { drafts: (v) => v.userId, studyGroups: (v) => v.owner_id, groupStreaks: () => null };
+  // Every bucket is persisted unless listed in NEVER_PERSIST. Default: an object keyed by userId.
+  const OWNER_OF = {
+    drafts: (v) => v.userId, studyGroups: (v) => v.owner_id, groupStreaks: () => null, sessionPlans: (v) => v.userId,
+  };
   const ARRAY_BUCKETS = { chunks: 'user_id', communityShares: 'author_id' };
+  const NEVER_PERSIST = new Set(['calendarConns']);
   let persist = null;
   let saved = new Map();              // `${bucket}\0${key}` -> JSON last written
   let writeChain = Promise.resolve();
@@ -89,7 +96,10 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
   function rowsOf() {
     const out = new Map();
     const put = (bucket, key, userId, data) => out.set(`${bucket}\u0000${key}`, { bucket, key: String(key), userId, json: JSON.stringify(data) });
-    for (const b of USER_BUCKETS) for (const [k, v] of Object.entries(state[b])) put(b, k, k, v);
+    for (const b of Object.keys(state)) {
+      if (NEVER_PERSIST.has(b) || b in OWNER_OF || b in ARRAY_BUCKETS) continue;
+      for (const [k, v] of Object.entries(state[b])) put(b, k, k, v);
+    }
     for (const [b, ownerOf] of Object.entries(OWNER_OF)) for (const [k, v] of Object.entries(state[b])) put(b, k, ownerOf(v), v);
     for (const [b, field] of Object.entries(ARRAY_BUCKETS)) {
       const groups = {};
@@ -146,7 +156,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     async load(storage) {
       for (const r of await storage.loadFeatureRows()) {
         if (r.bucket in ARRAY_BUCKETS) state[r.bucket].push(...r.data);
-        else if (r.bucket in state && r.bucket !== 'calendarConns') state[r.bucket][r.owner_key] = r.data;
+        else if (r.bucket in state && !NEVER_PERSIST.has(r.bucket)) state[r.bucket][r.owner_key] = r.data;
       }
       state.communityShares.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
       saved = new Map([...rowsOf()].map(([k, r]) => [k, r.json]));
@@ -725,6 +735,73 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       await flush();
       return { ...node };
     },
+    async setNodeMastery(userId, nodeId, masteryScore, meta = {}) {
+      if (!state.graphNodes[userId]) state.graphNodes[userId] = {};
+      const existing = state.graphNodes[userId][nodeId] || { id: nodeId };
+      const score = Number(Math.max(0, Math.min(1, Number(masteryScore ?? 0))).toFixed(2));
+      state.graphNodes[userId][nodeId] = {
+        ...existing,
+        ...meta,
+        id: nodeId,
+        mastery_score: score,
+      };
+      await flush();
+      return { ...state.graphNodes[userId][nodeId] };
+    },
+    async saveFlashcards(userId, courseTag = 'GENERAL', topic = 'General Study', inputCards = []) {
+      const list = arrOf(state.flashcards, userId);
+      const saved = [];
+      for (const raw of Array.isArray(inputCards) ? inputCards : []) {
+        const cardId = raw.card_id || raw.id || randomUUID();
+        const front = String(raw.front || raw.front_text || '').trim();
+        const back = String(raw.back || raw.back_text || '').trim();
+        const record = {
+          id: cardId,
+          card_id: cardId,
+          user_id: userId,
+          course_tag: courseTag,
+          topic,
+          front,
+          back,
+          front_text: front,
+          back_text: back,
+          difficulty: raw.difficulty || 'medium',
+          interval_days: Number(raw.interval_days ?? 1),
+          ease_factor: Number(raw.ease_factor ?? 2.5),
+          repetitions: Number(raw.repetitions ?? 0),
+          next_review_at: raw.next_review_at || new Date().toISOString(),
+          created_at: raw.created_at || new Date().toISOString(),
+        };
+        const idx = list.findIndex((c) => String(c.card_id || c.id) === String(cardId));
+        if (idx >= 0) list[idx] = record;
+        else list.push(record);
+        saved.push({ ...record });
+      }
+      await flush();
+      return saved;
+    },
+    async listFlashcards(userId, courseTag = null) {
+      const list = arrOf(state.flashcards, userId);
+      const needle = courseTag ? String(courseTag).trim().toLowerCase() : null;
+      return list
+        .filter((c) => !needle || String(c.course_tag || '').trim().toLowerCase() === needle)
+        .map((c) => ({ ...c }));
+    },
+    async getFlashcardById(userId, cardId) {
+      const found = arrOf(state.flashcards, userId).find((c) => String(c.card_id || c.id) === String(cardId));
+      return found ? { ...found } : null;
+    },
+    async updateFlashcard(userId, cardId, patch = {}) {
+      const found = arrOf(state.flashcards, userId).find((c) => String(c.card_id || c.id) === String(cardId));
+      if (!found) return null;
+      if (patch.difficulty !== undefined) found.difficulty = patch.difficulty;
+      if (patch.interval_days !== undefined) found.interval_days = Number(patch.interval_days);
+      if (patch.ease_factor !== undefined) found.ease_factor = Number(patch.ease_factor);
+      if (patch.repetitions !== undefined) found.repetitions = Number(patch.repetitions);
+      if (patch.next_review_at !== undefined) found.next_review_at = patch.next_review_at;
+      await flush();
+      return { ...found };
+    },
     async recordReviewAttempt(userId, attempt) {
       const record = { id: randomUUID(), ...attempt, created_at: new Date().toISOString() };
       arrOf(state.reviewHistory, userId).unshift(record);
@@ -735,6 +812,140 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       return arrOf(state.reviewHistory, userId)
         .filter((r) => !courseTag || r.course === courseTag)
         .map((r) => ({ ...r }));
+    },
+
+    // ── Level-3 In-Session Learning Checklist & Goal Confirmation ──
+    async upsertSessionPlan(userId, sessionId, plan) {
+      const existing = state.sessionPlans[sessionId];
+      if (existing && existing.userId !== userId) {
+        throw new Error('Session checklist belongs to another user');
+      }
+      const items = Array.isArray(plan.items)
+        ? plan.items.map((it, idx) => ({
+            id: String(it.id || `step_${idx + 1}`),
+            title: String(it.title || `Step ${idx + 1}`).trim(),
+            done: Boolean(it.done),
+          }))
+        : [];
+      const goalReached = items.length > 0 && items.every((i) => i.done);
+      const record = {
+        userId,
+        session_id: sessionId,
+        course_tag: plan.course_tag || existing?.course_tag || 'GENERAL',
+        lesson_id: plan.lesson_id ?? existing?.lesson_id ?? null,
+        event_id: plan.event_id ?? existing?.event_id ?? null,
+        goal_title: String(plan.goal_title || existing?.goal_title || 'Study Session').trim(),
+        items,
+        draft_summary: plan.draft_summary ?? existing?.draft_summary ?? null,
+        goal_reached: goalReached,
+        confirmed: Boolean(existing?.confirmed),
+        summary_note_id: existing?.summary_note_id ?? null,
+        updated_at: new Date().toISOString(),
+      };
+      state.sessionPlans[sessionId] = record;
+      await flush();
+      const { userId: _u, ...publicPlan } = record;
+      return structuredClone(publicPlan);
+    },
+
+    async getSessionPlan(userId, sessionId) {
+      const existing = state.sessionPlans[sessionId];
+      if (!existing || existing.userId !== userId) return null;
+      const { userId: _u, ...publicPlan } = existing;
+      return structuredClone(publicPlan);
+    },
+
+    async updateSessionChecklistItem(userId, sessionId, { stepId, done = true, draftSummary = null }) {
+      const existing = state.sessionPlans[sessionId];
+      if (!existing || existing.userId !== userId) return null;
+      const step = existing.items.find((i) => String(i.id) === String(stepId));
+      if (!step) return null;
+      step.done = Boolean(done);
+      if (draftSummary && typeof draftSummary === 'object') {
+        existing.draft_summary = structuredClone(draftSummary);
+      }
+      existing.goal_reached = existing.items.length > 0 && existing.items.every((i) => i.done);
+      existing.updated_at = new Date().toISOString();
+      await flush();
+      const { userId: _u, ...publicPlan } = existing;
+      return structuredClone(publicPlan);
+    },
+
+    async markSessionGoalConfirmed(userId, sessionId, { summaryNoteId = null } = {}) {
+      const existing = state.sessionPlans[sessionId];
+      if (!existing || existing.userId !== userId) return null;
+      existing.confirmed = true;
+      if (summaryNoteId) existing.summary_note_id = summaryNoteId;
+      existing.updated_at = new Date().toISOString();
+      await flush();
+      const { userId: _u, ...publicPlan } = existing;
+      return structuredClone(publicPlan);
+    },
+
+    // ── Chat Session Metadata & Feedback (Frontend Contract Parity) ──
+    async upsertChatMeta(userId, { id, title, folder = null, updated = null }) {
+      const list = arrOf(state.chatMetas, userId);
+      const today = updated || new Date().toISOString().slice(0, 10);
+      const existing = list.find((c) => String(c.id) === String(id));
+      if (existing) {
+        existing.updated = today;
+        if (folder !== undefined && existing.folder === null) existing.folder = folder;
+        await flush();
+        return { ...existing };
+      }
+      const rec = {
+        id: String(id),
+        title: String(title || 'New chat').trim().slice(0, 80),
+        folder: folder || null,
+        updated: today,
+        created_at: new Date().toISOString(),
+      };
+      list.unshift(rec);
+      await flush();
+      return { ...rec };
+    },
+    async listChatMetas(userId) {
+      return arrOf(state.chatMetas, userId).map((c) => ({ ...c }));
+    },
+    async getChatMeta(userId, sessionId) {
+      const found = arrOf(state.chatMetas, userId).find((c) => String(c.id) === String(sessionId));
+      return found ? { ...found } : null;
+    },
+    async moveChatMeta(userId, sessionId, folder) {
+      const found = arrOf(state.chatMetas, userId).find((c) => String(c.id) === String(sessionId));
+      if (!found) return null;
+      found.folder = folder || null;
+      found.updated = new Date().toISOString().slice(0, 10);
+      await flush();
+      return { ...found };
+    },
+    async recordFeedback(userId, entry) {
+      const bucketKey = userId || 'guest';
+      const rec = {
+        id: randomUUID(),
+        chat_id: entry.chat_id ?? null,
+        message_index: Number(entry.message_index ?? 0),
+        useful: Boolean(entry.useful),
+        route: String(entry.route || 'chat').slice(0, 40),
+        model: String(entry.model || 'auto').slice(0, 80),
+        created_at: new Date().toISOString(),
+      };
+      arrOf(state.feedback, bucketKey).unshift(rec);
+      await flush();
+      return { ...rec };
+    },
+    async listFeedback(userId) {
+      return arrOf(state.feedback, userId).map((f) => ({ ...f }));
+    },
+    async recordRecommendationFeedback(userId, recId, useful) {
+      const rec = {
+        id: String(recId),
+        useful: Boolean(useful),
+        created_at: new Date().toISOString(),
+      };
+      arrOf(state.recFeedback, userId).unshift(rec);
+      await flush();
+      return { ...rec };
     },
   };
 }
