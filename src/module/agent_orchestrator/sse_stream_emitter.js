@@ -169,7 +169,7 @@ export function createSSEWriter(httpResponse = null, onPacketCallback = null) {
      * @param {Object} usage - { prompt_tokens, completion_tokens, total_tokens }
      * @param {Object} [quotaSnapshot=null] - Optional { token_limit, tokens_used, remaining_tokens }
      */
-    emitDone(finishReason = 'stop', usage = {}, quotaSnapshot = null, verificationSummary = null) {
+    emitDone(finishReason = 'stop', usage = {}, quotaSnapshot = null, metaOrVerification = null) {
       const promptTokens = Number(usage.prompt_tokens ?? 0);
       const completionTokens = Number(usage.completion_tokens ?? 0);
       const totalTokens = Number(usage.total_tokens ?? promptTokens + completionTokens);
@@ -187,16 +187,28 @@ export function createSSEWriter(httpResponse = null, onPacketCallback = null) {
         doneData.quota = quotaSnapshot;
       }
 
-      if (verificationSummary && verificationSummary.should_emit) {
-        doneData.verification = {
-          status: verificationSummary.status,
-          rag_used: verificationSummary.rag_used,
-          grounding_score: verificationSummary.grounding_score,
-          flags: verificationSummary.flags,
-          summary: verificationSummary.summary,
-        };
-        if (verificationSummary.status === 'warning' && verificationSummary.summary) {
-          doneData.warning = verificationSummary.summary;
+      if (metaOrVerification && typeof metaOrVerification === 'object') {
+        if (metaOrVerification.mode) doneData.mode = metaOrVerification.mode;
+        if (metaOrVerification.model) doneData.model = metaOrVerification.model;
+
+        const ver =
+          metaOrVerification.verification && typeof metaOrVerification.verification === 'object'
+            ? metaOrVerification.verification
+            : metaOrVerification.should_emit !== undefined
+              ? metaOrVerification
+              : null;
+
+        if (ver && ver.should_emit) {
+          doneData.verification = {
+            status: ver.status,
+            rag_used: ver.rag_used,
+            grounding_score: ver.grounding_score,
+            flags: ver.flags,
+            summary: ver.summary,
+          };
+          if (ver.status === 'warning' && ver.summary) {
+            doneData.warning = ver.summary;
+          }
         }
       }
 
