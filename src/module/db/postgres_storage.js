@@ -40,8 +40,11 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
       ? false
       : { rejectUnauthorized: false },   // Supabase / Railway / Render dùng SSL
     max: 10,
-    idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 5000,
+    // DB ở xa (mỗi lần mở kết nối TLS qua pooler ≈ 4 vòng mạng ≈ 0.8 s): giữ sẵn kết nối thay vì đóng sau 30 s rảnh
+    min: 5,
+    idleTimeoutMillis: 10 * 60_000,
+    keepAlive: true,
+    connectionTimeoutMillis: 15000,   // lúc nhiều request cùng mở kết nối mới qua pooler, 5 s là quá sát
   });
 
   pool.on('error', (err) => {
@@ -51,6 +54,21 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
   // ─────────────────────────────────────────────────────────────────
   // Helpers
   // ─────────────────────────────────────────────────────────────────
+
+  /* Một trang mở cùng lúc 4–6 request, mỗi cái kiểm tra quyền sở hữu notebook bằng cùng một câu SELECT.
+     Giữ kết quả (cả lời hứa đang chờ) COURSE_TTL_MS; mọi lệnh ghi vào courses xóa sạch bộ nhớ này.
+     shortcut: bộ nhớ trong 1 tiến trình – chạy nhiều server thì đổi sang xóa theo sự kiện (LISTEN/NOTIFY). */
+  const COURSE_TTL_MS = 2000;
+  const courseCache = new Map();
+  function courseRead(key, run) {
+    const hit = courseCache.get(key);
+    if (hit && Date.now() - hit.at < COURSE_TTL_MS) return hit.p;
+    const p = run().then((rows) => rows[0] || null);
+    courseCache.set(key, { at: Date.now(), p });
+    p.catch(() => courseCache.delete(key));
+    return p;
+  }
+  const forgetCourses = () => courseCache.clear();
 
   /** Chạy một query. Trả về rows. */
   async function query(sql, params = []) {
@@ -94,7 +112,8 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
     // ── Health check ──────────────────────────────────────────────
     async ping() {
       try {
-        await query('SELECT 1');
+        // mở sẵn các kết nối tối thiểu cùng lúc -> request đầu tiên không phải chờ bắt tay TLS
+        await Promise.all(Array.from({ length: pool.options?.min || 1 }, () => query('SELECT 1')));
         return true;
       } catch {
         return false;
@@ -454,40 +473,38 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
      * nodes: GraphNode[], edges: GraphEdge[]
      */
     async upsertGraphNodesAndEdges(userId, nodes, edges) {
+      // cả lô trong 1 câu mỗi bảng (trước: 1 câu mỗi dòng, mỗi câu 1 vòng mạng). Trùng id trong lô: giữ dòng cuối.
+      const last = (list, key) => [...new Map(list.map((x) => [key(x), x])).values()];
+      const nodeRows = last(nodes, (n) => n.id).map((n) => ({
+        node_id: n.id, course_tag: n.course_tag, node_type: n.node_type || 'topic', title: n.title, metadata: n.metadata || {},
+        x: n.x ?? 0, y: n.y ?? 0, width: n.width ?? 250, height: n.height ?? 120, color: n.color ?? null,
+      }));
+      const edgeRows = last(edges, (e) => e.id).map((e) => ({
+        edge_id: e.id, from_node: e.fromNode, to_node: e.toNode, relation: e.relation || 'related_topic', label: e.label ?? null, weight: e.weight ?? 1.0,
+      }));
       await withTransaction(async (client) => {
-        for (const node of nodes) {
-          await client.query(
-            `INSERT INTO graph_nodes
-               (node_id, user_id, course_tag, node_type, title, metadata, x, y, width, height, color)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-             ON CONFLICT (node_id, user_id) DO UPDATE SET
-               title      = EXCLUDED.title,
-               metadata   = EXCLUDED.metadata,
-               updated_at = now()`,
-            [
-              node.id, userId, node.course_tag, node.node_type || 'topic',
-              node.title, JSON.stringify(node.metadata || {}),
-              node.x ?? 0, node.y ?? 0, node.width ?? 250, node.height ?? 120,
-              node.color ?? null,
-            ]
-          );
-        }
-        for (const edge of edges) {
-          await client.query(
-            `INSERT INTO graph_edges
-               (edge_id, user_id, from_node, to_node, relation, label, weight)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
-             ON CONFLICT (edge_id, user_id) DO UPDATE SET
-               relation   = EXCLUDED.relation,
-               label      = EXCLUDED.label,
-               weight     = EXCLUDED.weight,
-               updated_at = now()`,
-            [
-              edge.id, userId, edge.fromNode, edge.toNode,
-              edge.relation || 'related_topic', edge.label ?? null, edge.weight ?? 1.0,
-            ]
-          );
-        }
+        if (nodeRows.length) await client.query(
+          `INSERT INTO graph_nodes (node_id, user_id, course_tag, node_type, title, metadata, x, y, width, height, color)
+           SELECT r.node_id, $1, r.course_tag, r.node_type, r.title, r.metadata, r.x, r.y, r.width, r.height, r.color
+           FROM jsonb_to_recordset($2::jsonb) AS r(node_id text, course_tag text, node_type text, title text, metadata jsonb,
+                                                   x int, y int, width int, height int, color text)
+           ON CONFLICT (node_id, user_id) DO UPDATE SET
+             title      = EXCLUDED.title,
+             metadata   = EXCLUDED.metadata,
+             updated_at = now()`,
+          [userId, JSON.stringify(nodeRows)]
+        );
+        if (edgeRows.length) await client.query(
+          `INSERT INTO graph_edges (edge_id, user_id, from_node, to_node, relation, label, weight)
+           SELECT r.edge_id, $1, r.from_node, r.to_node, r.relation, r.label, r.weight
+           FROM jsonb_to_recordset($2::jsonb) AS r(edge_id text, from_node text, to_node text, relation text, label text, weight float8)
+           ON CONFLICT (edge_id, user_id) DO UPDATE SET
+             relation   = EXCLUDED.relation,
+             label      = EXCLUDED.label,
+             weight     = EXCLUDED.weight,
+             updated_at = now()`,
+          [userId, JSON.stringify(edgeRows)]
+        );
       });
     },
 
@@ -496,17 +513,16 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
      * Trả về đúng dạng JSONCanvasExport mà Module 6 / frontend cần.
      */
     async getKnowledgeSubgraph(userId, courseTag) {
-      const nodes = await query(
+      const [nodes, edges] = await Promise.all([query(
         `SELECT node_id AS id, node_type, title, course_tag, metadata, x, y, width, height, color
          FROM graph_nodes WHERE user_id = $1 AND course_tag = $2`,
         [userId, courseTag]
-      );
-      const edges = await query(
+      ), query(
         `SELECT edge_id AS id, from_node AS "fromNode", to_node AS "toNode",
                 relation, label, weight
          FROM graph_edges WHERE user_id = $1`,
         [userId]
-      );
+      )]);
       return { nodes, edges };
     },
 
@@ -577,19 +593,16 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
     /** → course row | null. null also when the course belongs to someone else (callers answer 404). */
     async getCourse(userId, courseId) {
       if (!UUID_RE.test(String(courseId))) return null;
-      const rows = await query(
-        `SELECT ${COURSE_COLS} FROM courses WHERE user_id = $1 AND course_id = $2`,
-        [userId, courseId]
-      );
-      return rows[0] || null;
+      const row = await courseRead(`id:${userId}:${courseId}`, () => query(
+        `SELECT ${COURSE_COLS} FROM courses WHERE user_id = $1 AND course_id = $2`, [userId, courseId]));
+      // tra theo id rồi thì lần tra theo tên ngay sau đó (vd. hồ sơ học thích ứng) không cần thêm vòng mạng
+      if (row) courseCache.set(`name:${userId}:${row.name.toLowerCase()}`, { at: Date.now(), p: Promise.resolve(row) });
+      return row;
     },
 
     async getCourseByName(userId, name) {
-      const rows = await query(
-        `SELECT ${COURSE_COLS} FROM courses WHERE user_id = $1 AND lower(name) = lower($2)`,
-        [userId, name]
-      );
-      return rows[0] || null;
+      return courseRead(`name:${userId}:${String(name).toLowerCase()}`, () => query(
+        `SELECT ${COURSE_COLS} FROM courses WHERE user_id = $1 AND lower(name) = lower($2)`, [userId, name]));
     },
 
     /** → {id, name, source_count, updated}; code 'COURSE_EXISTS' on a duplicate name. */
@@ -600,6 +613,7 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
            RETURNING course_id, name, updated_at`,
           [userId, name, goal, duration_weeks, instructions]
         );
+        forgetCourses();
         return { id: rows[0].course_id, name: rows[0].name, source_count: 0, updated: rows[0].updated_at };
       } catch (err) {
         if (err.code === '23505') throw Object.assign(new Error('A notebook with this name already exists'), { code: 'COURSE_EXISTS' });
@@ -632,6 +646,7 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
           `UPDATE chat_sessions SET course_tag = NULL WHERE user_id = $1 AND lower(course_tag) = lower($2)`, [userId, name]
         );
         await client.query(`DELETE FROM courses WHERE user_id = $1 AND course_id = $2`, [userId, courseId]);
+        forgetCourses();
         return true;
       });
     },
@@ -648,6 +663,7 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
          WHERE user_id = $1 AND course_id = $2 RETURNING course_id`,
         [userId, courseId, patch.instructions ?? null, patch.memory_enabled ?? null, patch.goal ?? null, patch.duration_weeks ?? null]
       );
+      forgetCourses();
       return rows.length > 0;
     },
 
@@ -719,15 +735,11 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
 
     /** → {nodes:[{id, title, description, status, done_at, x, y}], edges:[{id, from, to}]} (course ownership checked by caller) */
     async getRoadmap(userId, courseId) {
-      const nodes = await query(
-        `SELECT node_id, title, description, status, done_at, x, y FROM roadmap_nodes
-         WHERE user_id = $1 AND course_id = $2 ORDER BY created_at, node_id`,
-        [userId, courseId]
-      );
-      const edges = await query(
-        `SELECT edge_id, from_node, to_node FROM roadmap_edges WHERE user_id = $1 AND course_id = $2`,
-        [userId, courseId]
-      );
+      const [nodes, edges] = await Promise.all([
+        query(`SELECT node_id, title, description, status, done_at, x, y FROM roadmap_nodes
+               WHERE user_id = $1 AND course_id = $2 ORDER BY created_at, node_id`, [userId, courseId]),
+        query(`SELECT edge_id, from_node, to_node FROM roadmap_edges WHERE user_id = $1 AND course_id = $2`, [userId, courseId]),
+      ]);
       return {
         nodes: nodes.map(roadmapNodeOut),
         edges: edges.map((e) => ({ id: e.edge_id, from: e.from_node, to: e.to_node })),
@@ -887,7 +899,8 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
     /** rows = [{bucket, key, userId, json}] upserts, or [{bucket, key, json: null}] deletes; one transaction. */
     async saveFeatureRows(rows) {
       if (!rows.length) return;
-      await withTransaction(async (client) => {
+      const run = rows.length === 1 ? (fn) => fn({ query }) : withTransaction;   // 1 câu đã tự là nguyên tử
+      await run(async (client) => {
         for (const r of rows) {
           if (r.json === null) {
             await client.query(`DELETE FROM feature_state WHERE bucket = $1 AND owner_key = $2`, [r.bucket, r.key]);

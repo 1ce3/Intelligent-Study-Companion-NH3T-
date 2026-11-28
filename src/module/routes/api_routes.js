@@ -105,13 +105,14 @@ export function createApiRouter({
       const uid = requireAuth(req, res); if (!uid) return true;
       const q = urlObj.searchParams.get('q') || null;
       const list = await featureStore.listCourses(uid, { q });
-      // Attach roadmap progress summary to each notebook card
-      const enriched = await Promise.all(list.map(async (c) => {
-        const rm = await featureStore.getNotebookRoadmap(uid, c.id);
+      // Attach roadmap progress summary to each notebook card (đọc tất cả roadmap một lần – trước: 1 lần tra notebook mỗi thẻ)
+      const maps = new Map((await featureStore.listAllUserRoadmaps(uid)).map((r) => [String(r.course_id), r]));
+      const enriched = list.map((c) => {
+        const rm = maps.get(String(c.id));
         const total = rm?.lessons?.length || 0;
         const done = rm?.lessons?.filter((l) => l.status === 'done').length || 0;
         return { ...c, roadmap_progress: { done, total } };
-      }));
+      });
       sendJson(res, 200, enriched);
       return true;
     }
