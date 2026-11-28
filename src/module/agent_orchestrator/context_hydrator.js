@@ -106,6 +106,7 @@ export async function hydrateSessionContext({
   mode = 'answer',
   roadmapContext = null,
   sessionChecklistContext = null,
+  adaptiveContext = null,
   resourceNames = [],
   customInstructions = null,
   systemPrompt = null,
@@ -161,6 +162,7 @@ export async function hydrateSessionContext({
       courseTag ? `Active course notebook: ${courseTag}.` : null,
       roadmapContext || null,
       sessionChecklistContext || null,
+      adaptiveContext || null,
       Array.isArray(resourceNames) && resourceNames.length
         ? `Available notebook resources: ${resourceNames.join(', ')}.`
         : null,

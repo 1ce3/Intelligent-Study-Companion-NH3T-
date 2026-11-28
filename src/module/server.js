@@ -1,14 +1,7 @@
 /**
- * Thin HTTP adapter: exposes Module 4 (`runAgentChatTurn`) + Module 5 (`createToolRegistry`) to the frontend.
- * Node built-ins only. Routes:
- *
- *   POST /api/v1/sessions/:id/chat   body { message: string, course_tag?: string|null }
- *     -> text/event-stream of `data: {"type":..., "data":{...}}\n\n` packets (see module_4 README §3.3)
- *     -> JSON { error, error_code, message } on validation / config errors (frontend reads `error`)
- *   POST /api/auth/signup {display_name, email, password} · POST /api/auth/login {email, password}
- *   POST /api/auth/logout · GET /api/auth/me      (contract: top of Frontend/shared/api.js)
- *     -> session = HttpOnly cookie (session_auth.js); chat runs as the signed-in user.
- *     Guests (no cookie) run as DEV_USER_ID and may only chat in General (course_tag = null).
+ * Thin HTTP adapter: exposes Module 4 (`runAgentChatTurn`) + Module 5 (`createToolRegistry`)
+ * + Adaptive Learning + Knowledge Graph + Modular REST API routes to the frontend.
+ * Node built-ins only.
  *
  * Run:  npm start   (reads .env – see docs/INTEGRATION.md for LLM_* / DATABASE_URL / SESSION_SECRET)
  * The server binds to 127.0.0.1 only (local development).
@@ -16,6 +9,7 @@
 
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
+import { randomBytes } from 'node:crypto';
 import { runAgentChatTurn } from './agent_orchestrator/agent_runner_loop.js';
 import { QuotaExceededError } from './agent_orchestrator/context_hydrator.js';
 import { formatSSEPacket } from './agent_orchestrator/sse_stream_emitter.js';
@@ -23,6 +17,10 @@ import { createToolRegistry } from './tool_registry/core_tool_handlers.js';
 import { createKnowledgeGraphEngine } from './knowledge_graph/auto_linker.js';
 import { createConceptHighlighter } from './knowledge_graph/concept_highlighter.js';
 import { formatRoadmapForSystemPrompt } from './roadmap/roadmap_generator.js';
+import {
+  buildAdaptiveLearnerProfile,
+  formatAdaptivePromptBlock,
+} from './adaptive/learner_profile.js';
 import { createFeatureStore } from './storage/feature_store.js';
 import { createApiRouter } from './routes/api_routes.js';
 import {
@@ -32,10 +30,17 @@ import {
 } from './security/guardrails.js';
 import { createMemoryStorage } from './dev_adapters/memory_storage.js';
 import { createOpenAICompatibleClient } from './dev_adapters/openai_compatible_client.js';
-import { randomBytes } from 'node:crypto';
 import {
-  SESSION_COOKIE, hashPassword, verifyPassword, burnPasswordCheck, createSessionToken, verifySessionToken,
-  parseCookies, sessionCookie, clearSessionCookie, createLoginLimiter,
+  SESSION_COOKIE,
+  hashPassword,
+  verifyPassword,
+  burnPasswordCheck,
+  createSessionToken,
+  verifySessionToken,
+  parseCookies,
+  sessionCookie,
+  clearSessionCookie,
+  createLoginLimiter,
 } from './session_auth.js';
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -80,7 +85,8 @@ function readJsonBody(req) {
 
 /**
  * @param {Object} deps
- * @param {Object} deps.storage - Module 4/5 storage port (PostgreSQL)
+ * @param {Object} deps.storage - Module 4/5 storage port (PostgreSQL or Memory)
+ * @param {Object} [deps.featureStore] - Pluggable feature store
  * @param {Object|null} deps.cache  - Module 4 cache port (Redis); null = disabled
  * @param {Object|null} deps.aiClient - ports.aiClient; null -> chat answers 503 LLM_NOT_CONFIGURED
  * @param {string} deps.userId - guest user id (requests without a session cookie run as this user)
@@ -211,21 +217,32 @@ export function createAppServer({
       return fail(res, 503, 'LLM_NOT_CONFIGURED', 'The AI model is not configured on the server (set LLM_API_KEY and LLM_MODEL).');
     }
 
-    // Hydrate full notebook context (roadmap, today's session goal & live checklist, resources, rules)
+    // Hydrate full notebook context (roadmap, today's session goal & live checklist, adaptive learner profile, resources, rules)
     let roadmapContext = null;
     let sessionChecklistContext = null;
+    let adaptiveContext = null;
     let resourceNames = [];
     let customInstructions = null;
     if (signedInId) {
-      const [prefs, courseObj, roadmap, courseSources, sessionPlan, userEvents] = await Promise.all([
+      const [prefs, courseObj, roadmap, courseSources, sessionPlan, userEvents, adaptiveProfile] = await Promise.all([
         featureStore.getPreferences(signedInId),
         courseTag ? featureStore.getCourse(signedInId, courseTag) : null,
         courseTag ? featureStore.getNotebookRoadmap(signedInId, courseTag) : null,
         courseTag ? featureStore.listSources(signedInId, courseTag) : [],
         courseTag ? featureStore.getSessionPlan(signedInId, sessionId) : null,
         courseTag ? featureStore.listEvents(signedInId) : [],
+        courseTag
+          ? buildAdaptiveLearnerProfile({
+              userId: signedInId,
+              courseTag,
+              featureStore,
+              storagePort: storage,
+              knowledgeGraphEngine,
+            })
+          : null,
       ]);
       roadmapContext = formatRoadmapForSystemPrompt(roadmap, lessonId);
+      adaptiveContext = formatAdaptivePromptBlock(adaptiveProfile);
       resourceNames = (courseSources || []).map((s) => s.name);
       customInstructions = [prefs?.instructions, courseObj?.rules].filter(Boolean).join(' | ') || null;
 
@@ -270,6 +287,7 @@ export function createAppServer({
         model,
         roadmapContext,
         sessionChecklistContext,
+        adaptiveContext,
         resourceNames,
         customInstructions,
         conceptHighlighter,
@@ -409,4 +427,3 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log(`[server] Study assistant API on http://127.0.0.1:${port}`);
   });
 }
-

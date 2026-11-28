@@ -336,6 +336,7 @@ export function buildWeeklyDraft({
   sourceIds = [],
   note = '',
   rescheduleEventIds = [],
+  weakTopicIds = [],
   todayStr = formatLocalDate(),
   nowMinutes = null,
 } = {}) {
@@ -461,12 +462,34 @@ export function buildWeeklyDraft({
       return true;
     });
 
+    const weakIdSet = new Set((Array.isArray(weakTopicIds) ? weakTopicIds : []).map((x) => String(x).toLowerCase()));
+
     for (const rm of matchedRoadmaps) {
       const c = confOf(rm.course_tag);
-      const nextLessons = (rm.lessons || []).filter((l) => l.status !== 'done').slice(0, 3);
+      const nextLessons = (rm.lessons || [])
+        .filter((l) => l.status !== 'done')
+        .sort((a, b) => {
+          const pA = Number(a.priority_rank ?? 999);
+          const pB = Number(b.priority_rank ?? 999);
+          if (pA !== pB) return pA - pB;
+          return Number(a.order_index ?? 0) - Number(b.order_index ?? 0);
+        })
+        .slice(0, 3);
       let prevTaskId = null;
 
-      for (const lesson of nextLessons) {
+      nextLessons.forEach((lesson, idx) => {
+        const lid = String(lesson.lesson_id || lesson.id || '').toLowerCase();
+        const titleLow = String(lesson.title || '').toLowerCase();
+        const mastery =
+          lesson.mastery_score !== undefined && lesson.mastery_score !== null
+            ? Number(lesson.mastery_score)
+            : null;
+        const isWeak =
+          weakIdSet.has(lid) ||
+          weakIdSet.has(titleLow) ||
+          lesson.status_tag === 'needs_focus' ||
+          (mastery !== null && mastery > 0 && mastery < 0.6);
+
         const est = Number(lesson.estimated_minutes || sessionMinutes);
         // Split lessons larger than `session_minutes` into clean parts respecting the user's chosen session length
         const parts = Math.max(1, Math.min(3, Math.ceil(est / sessionMinutes)));
@@ -474,7 +497,7 @@ export function buildWeeklyDraft({
           const partMinutes = p === parts && est % sessionMinutes !== 0 && parts > 1
             ? Math.max(15, est % sessionMinutes)
             : sessionMinutes;
-          const taskId = `rm_${rm.course_id}_${lesson.lesson_id}_p${p}`;
+          const taskId = `rm_${rm.course_id}_${lesson.lesson_id || lesson.id}_p${p}`;
           tasks.push({
             id: taskId,
             title: parts > 1 ? `${lesson.title} (part ${p}/${parts})` : lesson.title,
@@ -483,13 +506,17 @@ export function buildWeeklyDraft({
             lesson_id: lesson.lesson_id || lesson.id,
             due: planEndExclusive,
             minutes: partMinutes,
-            prereqTaskId: prevTaskId,
+            isWeak,
+            priorityRank: Number(lesson.priority_rank ?? idx + 1),
+            prereqTaskId: isWeak ? null : prevTaskId,
             reviewEligible: p === parts,
-            reason: `Roadmap W${lesson.week_number}D${lesson.day_number} (${rm.course_tag} · confidence ${c}/5)`,
+            reason: isWeak
+              ? `Adaptive boost: weak topic (priority #${lesson.priority_rank ?? idx + 1}) from "${rm.course_tag}"`
+              : `Roadmap W${lesson.week_number}D${lesson.day_number} (${rm.course_tag} · confidence ${c}/5)`,
           });
           prevTaskId = taskId;
         }
-      }
+      });
     }
 
     // 2C. Selected sources (for courses without a roadmap or explicitly ticked sources)
@@ -518,8 +545,14 @@ export function buildWeeklyDraft({
         });
       });
 
-    // Rank tasks: Earliest Deadline First (EDF), tie-break by lowest confidence (1–2 first)
-    tasks.sort((a, b) => a.due.localeCompare(b.due) || confOf(a.course) - confOf(b.course));
+    // Rank tasks: Earliest Deadline First (EDF), adaptive weak topics first, then lowest confidence & priority_rank
+    tasks.sort(
+      (a, b) =>
+        a.due.localeCompare(b.due) ||
+        Number(Boolean(b.isWeak)) - Number(Boolean(a.isWeak)) ||
+        confOf(a.course) - confOf(b.course) ||
+        Number(a.priorityRank ?? 999) - Number(b.priorityRank ?? 999)
+    );
 
     const scheduledDayIdxByTaskId = new Map();
 
