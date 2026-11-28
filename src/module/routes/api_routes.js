@@ -120,7 +120,7 @@ export function createApiRouter({
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
       const name = sanitizePlainText(body.name, { maxLength: 60 });
-      if (!name) { fail(res, 400, 'BAD_COURSE_NAME', 'Notebook name must be 1–60 characters'); return true; }
+      if (!name || String(body.name).trim().length > 60) { fail(res, 400, 'BAD_COURSE_NAME', 'Notebook name must be 1–60 characters'); return true; }
       const goal = sanitizePlainText(body.goal || '', { maxLength: 500 });
       const rules = sanitizePlainText(body.rules || '', { maxLength: MAX_INSTRUCTIONS_CHARS });
       const durationWeeks = body.duration_weeks ? Number(body.duration_weeks) : null;

@@ -8,7 +8,7 @@
  */
 
 /** Converts Module 4 message records into the OpenAI wire format (drops DB-only fields). */
-export function toWireMessages(messages) {
+export function toWireMessages(messages, { echoExtraContent = true } = {}) {
   const knownCallIds = new Set();
   const out = [];
   for (const m of messages) {
@@ -26,7 +26,8 @@ export function toWireMessages(messages) {
               arguments: typeof c.arguments === 'string' ? c.arguments : JSON.stringify(c.arguments ?? {}),
             },
             // Gemini thinking models reject the next step unless the call's thought_signature is echoed back.
-            ...(c.extra_content ? { extra_content: c.extra_content } : {}),
+            // Other providers may reject the unknown field, so the routed client turns this off for them.
+            ...(c.extra_content && echoExtraContent ? { extra_content: c.extra_content } : {}),
           };
         }),
       });
@@ -45,6 +46,7 @@ export function toWireMessages(messages) {
 /** Parses one OpenAI-style SSE body into Module 4 chunks. Exported for tests. */
 export async function* parseCompletionStream(body) {
   const calls = [];
+  let modelReported = false;
   const decoder = new TextDecoder();
   let buf = '';
   for await (const bytes of body) {
@@ -59,6 +61,8 @@ export async function* parseCompletionStream(body) {
       let json;
       try { json = JSON.parse(data); } catch { continue; }
 
+      // The model id the provider says answered (an alias like *-latest resolves here). Module 4 ignores this chunk type.
+      if (!modelReported && typeof json.model === 'string' && json.model) { modelReported = true; yield { type: 'model', model: json.model }; }
       if (json.usage) yield { type: 'usage', usage: json.usage };
       const delta = json.choices?.[0]?.delta;
       if (!delta) continue;
@@ -90,6 +94,7 @@ export function createOpenAICompatibleClient({
   model,
   embeddingModel = null,
   timeoutMs = 60000,
+  echoExtraContent = true,
 }) {
   if (!baseUrl || !apiKey || !model) {
     throw new Error('createOpenAICompatibleClient requires baseUrl, apiKey and model.');
@@ -108,17 +113,18 @@ export function createOpenAICompatibleClient({
           model: effectiveModel,
           stream: true,
           stream_options: { include_usage: true },
-          messages: toWireMessages(messages),
+          messages: toWireMessages(messages, { echoExtraContent }),
           tools: tools.length ? tools.map((t) => ({ type: 'function', function: t })) : undefined,
         }),
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) {
         const raw = await res.text().catch(() => '');
-        console.error(`[aiClient] provider ${res.status}:`, raw.slice(0, 1000));
+        console.error(`[aiClient] provider ${res.status} (${effectiveModel}):`, raw.slice(0, 1000));
+        // Providers wrap errors as {error:{message}} or [{error:{message}}]; show only the message to the user.
         let detail = raw.slice(0, 200);
         try { const j = JSON.parse(raw); detail = (Array.isArray(j) ? j[0] : j)?.error?.message || detail; } catch {}
-        throw new Error(`AI provider error ${res.status}: ${detail.slice(0, 200)}`);
+        throw Object.assign(new Error(`AI provider error ${res.status}: ${detail.slice(0, 200)}`), { providerStatus: res.status });
       }
       yield* parseCompletionStream(res.body);
     },

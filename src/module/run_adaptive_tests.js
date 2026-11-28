@@ -45,6 +45,8 @@ async function withStack(fn, { storage = createMemoryStorage(), featureStore = c
     aiClient: createOpenAICompatibleClient({ baseUrl: `${llmUrl}/v1`, apiKey: 'test-key', model: 'fake' }),
     userId: '00000000-0000-4000-8000-000000000001',
     sessionSecret: 'adaptive-test-secret-0123456789abcdef',
+    // format-only check: the real email_policy does DNS/MX lookups (no network in tests)
+    signupEmailCheck: async (e) => (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) ? null : 'Enter a valid email'),
   });
   const appUrl = await listen(app);
   try {

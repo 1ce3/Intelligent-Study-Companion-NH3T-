@@ -4,12 +4,15 @@
  *   Personalize   : chỉ dẫn chung cho trợ lý • độ tự tin từng môn • thời gian rảnh, độ dài buổi, giới hạn/ngày, nhắc deadline, chế độ trả lời
  *   Appearance    : chủ đề, phông, cỡ chữ, giảm chuyển động, giảm trong suốt (theo thiết bị – js/appearance.js)
  *   Data & privacy: dữ liệu được lưu • tải JSON • xóa cài đặt trên thiết bị
+ *   Admin         : CHỈ khi /api/auth/me trả is_admin – model cho từng vai trò, khóa nhà cung cấp (chỉ ghi, hiện ••••1234), quota mặc định
  * URL cũ vẫn chạy: #/profile/study -> Personalize, #/profile/rewards -> Profile (TAB_ALIAS).
  * Mỗi điều khiển TỰ LƯU khi đổi và hiện "Saved" – không có nút Save.
  * [BACKEND] GET/PUT /api/me/preferences, GET /api/me/export, GET /api/rewards, PUT /api/me/avatar (xem shared/api.js).
  * ===================================================================== */
 
-const PROFILE_TABS = { profile: "Profile", personalize: "Personalize", appearance: "Appearance", data: "Data & privacy" };
+const PROFILE_TABS = { profile: "Profile", personalize: "Personalize", appearance: "Appearance", data: "Data & privacy", admin: "Admin" };
+const ADMIN_ROLES = [["default", "Fast answers (default)"], ["router", "Router (picks a role)"], ["reasoning", "Math & reasoning"], ["code", "Code"],
+  ["vision", "Images & PDFs"], ["planning", "Planning"], ["quiz", "Quizzes & flashcards"], ["research", "Research"]];
 const TAB_ALIAS = { study: "personalize", rewards: "profile" };   // giữ link cũ
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -31,6 +34,10 @@ async function loadProfile(tab) {
   $("#pageActions").innerHTML = `<span class="save-stamp" id="saveStamp" aria-live="polite"></span>`;
   if (isGuest()) profileTab = "appearance";   // khách: chỉ Appearance (lưu theo thiết bị, không cần server)
   else {
+    // is_admin chỉ có ở /api/auth/me (đăng nhập/đăng ký không trả) -> hỏi lại một lần
+    if (state.account.is_admin === undefined) state.account = (await API.me().catch(() => ({ user: state.account }))).user;
+    if (profileTab === "admin" && !state.account.is_admin) profileTab = "profile";
+    if (profileTab === "admin") state.admin = await API.adminSettings();
     if (!state.prefs) await loadPrefs();
     if (!state.events.length) state.events = await API.listEvents();
   }   // để xem trước "Up next" ở tab Personalize
@@ -59,9 +66,10 @@ $("#profileTabs").addEventListener("click", (e) => {
    Vẽ lại cả tab sau mỗi thay đổi (đơn giản, dễ đọc), rồi đặt lại focus vào đúng điều khiển (data-k) để dùng bàn phím không bị mất chỗ. */
 function renderProfile() {
   const focusKey = document.activeElement?.dataset?.k;
+  const adminTab = $('[data-profile-tab="admin"]'); if (adminTab) adminTab.hidden = !state.account?.is_admin;
   $$("[data-profile-tab]").forEach(t => { const on = t.dataset.profileTab === profileTab; t.classList.toggle("active", on); t.setAttribute("aria-selected", on); });
   const body = $("#profileBody");
-  body.innerHTML = { profile: () => profileTabHTML() + rewardsTabHTML(), personalize: personalizeTabHTML, appearance: appearanceTabHTML, data: dataTabHTML }[profileTab]();
+  body.innerHTML = { profile: () => profileTabHTML() + rewardsTabHTML(), personalize: personalizeTabHTML, appearance: appearanceTabHTML, data: dataTabHTML, admin: adminTabHTML }[profileTab]();
   if (focusKey) $(`[data-k="${focusKey}"]`, body)?.focus();
 }
 
@@ -197,6 +205,41 @@ function dataTabHTML() {
       `<button type="button" class="pill-btn danger-btn" data-clear-device>${ico("trash")}Clear settings on this device</button>`);
 }
 
+/* ---------- tab Admin (chỉ admin) ----------
+   [BACKEND] GET/PUT /api/admin/settings, PUT /api/admin/secrets/:name. Khóa KHÔNG BAO GIỜ được gửi về trình duyệt:
+   server chỉ trả "••••" + 4 ký tự cuối. Ô nhập khóa là password, xóa ngay sau khi lưu. Đổi model có hiệu lực ở lượt chat kế tiếp. */
+function adminTabHTML() {
+  const a = state.admin || { settings: {}, secrets: [] };
+  const providers = a.settings.llm_providers || {}, routes = a.settings.llm_routes || {};
+  const names = Object.keys(providers);
+  const opt = (v, cur, label = v) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(label)}</option>`;
+  const SOURCE = { db: "database settings", env: ".env fallback (no routes saved yet)", none: "nothing – chat is off" };
+  const routeRows = ADMIN_ROLES.map(([role, label]) => {
+    const r = routes[role] || {};
+    return `<tr data-route="${role}">
+      <th scope="row">${esc(label)}</th>
+      <td><select data-route-provider aria-label="${esc(label)} provider">${opt("", r.provider || "", "— not set —")}${names.map(n => opt(n, r.provider)).join("")}</select></td>
+      <td><input data-route-model value="${esc(r.model || "")}" maxlength="120" aria-label="${esc(label)} model id" placeholder="model id"></td>
+      <td><select data-route-fallback aria-label="${esc(label)} fallback">${opt("", r.fallback || "", "none")}${ADMIN_ROLES.filter(([x]) => x !== role).map(([x]) => opt(x, r.fallback)).join("")}</select></td>
+    </tr>`;
+  }).join("");
+  const secretRows = names.map(n => {
+    const name = providers[n].secret_name, s = a.secrets.find(x => x.name === name);
+    return `<li class="box-row"><span><b>${esc(n)}</b> <small class="muted">${esc(providers[n].base_url)}</small><br>
+        <small class="muted">${esc(name)} · ${s ? esc(s.masked) : "not set"}</small></span>
+      <span class="inline-form"><input type="password" data-secret-input="${esc(name)}" autocomplete="off" maxlength="500" placeholder="New key" aria-label="New key for ${esc(n)}">
+        <button type="button" class="pill-btn" data-save-secret="${esc(name)}">Replace</button></span></li>`;
+  }).join("");
+  return setRow("Model routing", `The server is using <b>${esc(SOURCE[a.source] || a.source)}</b>. Changes apply to the next chat (within 60 seconds), no restart.`,
+      `<div class="table-scroll"><table class="admin-table"><thead><tr><th>Role</th><th>Provider</th><th>Model</th><th>Fallback</th></tr></thead><tbody>${routeRows}</tbody></table></div>
+       <button type="button" class="send" data-save-routes>Save routing</button>`)
+    + setRow("Provider keys", "Stored in Supabase Vault. Keys are write-only: you only ever see the last 4 characters.",
+      names.length ? `<ul class="data-list">${secretRows}</ul>` : `<p class="muted">No providers yet – run db/migrate_env_to_vault.js.</p>`)
+    + setRow("Default AI quota", "Token limit for accounts whose quota is created from now on. Existing users keep theirs.",
+      `<label class="field"><span>Tokens per user</span><input type="number" data-quota-default min="1000" max="10000000" step="1000" value="${esc(a.settings.quota_defaults?.token_limit ?? 200000)}"></label>
+       <button type="button" class="pill-btn" data-save-quota>Save quota</button>`);
+}
+
 /* ---------- tab Rewards (+ avatar) ----------
    [FRONTEND] Chỉ hiển thị dữ liệu GET /api/rewards + GET /api/me/avatar.
    Mở hộp = POST /api/rewards/boxes/open (server rút vật phẩm). Mặc đồ = PUT /api/me/avatar (server kiểm tra sở hữu). */
@@ -255,6 +298,27 @@ function stamp(text) { const s = $("#saveStamp"); if (!s) return; s.textContent 
 const setPath = (obj, path, v) => { const k = path.split("."); k.slice(0, -1).reduce((o, x) => o[x], obj)[k.at(-1)] = v; };
 
 const profileBody = $("#profileBody");
+
+// tab Admin: lưu routing / thay khóa / quota mặc định
+profileBody.addEventListener("click", safe(async (e) => {
+  const b = e.target.closest("[data-save-routes],[data-save-secret],[data-save-quota]"); if (!b) return;
+  if ("saveRoutes" in b.dataset) {
+    const llm_routes = {};
+    $$("[data-route]", profileBody).forEach(row => {
+      const provider = $("[data-route-provider]", row).value, model = $("[data-route-model]", row).value.trim();
+      if (provider && model) llm_routes[row.dataset.route] = { provider, model, fallback: $("[data-route-fallback]", row).value || null };
+    });
+    await API.saveAdminSettings({ llm_routes });
+  } else if (b.dataset.saveSecret) {
+    const input = $(`[data-secret-input="${CSS.escape(b.dataset.saveSecret)}"]`, profileBody);
+    const value = input.value.trim(); input.value = "";
+    if (!value) return toast("Paste the new key first");
+    await API.setAdminSecret(b.dataset.saveSecret, value);
+  } else {
+    await API.saveAdminSettings({ quota_defaults: { token_limit: Math.round(+$("[data-quota-default]", profileBody).value) } });
+  }
+  state.admin = await API.adminSettings(); renderProfile(); stamp("Saved");
+}));
 profileBody.addEventListener("click", safe(async (e) => {
   const b = e.target.closest("button"); if (!b) return;
   const d = b.dataset;

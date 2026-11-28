@@ -43,6 +43,8 @@ async function withStack(fn, { storage = createMemoryStorage(), featureStore = c
     aiClient: createOpenAICompatibleClient({ baseUrl: `${llmUrl}/v1`, apiKey: 'test-key', model: 'fake' }),
     userId: '00000000-0000-4000-8000-000000000001',
     sessionSecret: 'test-session-secret-0123456789abcdef',
+    // format-only check: the real email_policy does DNS/MX lookups (no network in tests)
+    signupEmailCheck: async (e) => (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) ? null : 'Enter a valid email'),
     chatRateLimitMax,
   });
   const appUrl = await listen(app);
@@ -152,7 +154,7 @@ test('E2E 1: Notebook goal ("Learn OpenGL in 3 months") generates Week/Day roadm
 });
 
 test('E2E 2: RAG upload (multipart + JSON), source_ids filtering, and Coursera-style In-Lesson Quick Check from saved Notes', async () => {
-  await withStack(async ({ appUrl, featureStore }) => {
+  await withStack(async ({ appUrl, featureStore, storage }) => {
     const { cookie, user } = await signUp(appUrl, 'Clara', 'clara@rag.test');
     await api(appUrl, 'POST', '/api/courses', { name: 'Physics', goal: 'Mechanics mastery', use_llm: false }, cookie);
 
@@ -163,17 +165,18 @@ test('E2E 2: RAG upload (multipart + JSON), source_ids filtering, and Coursera-s
     const s1 = await api(appUrl, 'POST', '/api/sources', form, cookie);
     assert.equal(s1.res.status, 201);
 
-    const s2 = await api(appUrl, 'POST', '/api/sources', {
-      course: 'Physics', name: 'optics.txt', content: 'Snell law relates angles of incidence and refraction.',
-    }, cookie);
+    // Uploads are multipart only: api_routes.js (Postgres sources + pages) is the one upload path
+    const form2 = new FormData();
+    form2.append('course', 'Physics');
+    form2.append('file', new Blob(['Snell law relates angles of incidence and refraction.']), 'optics.txt');
+    const s2 = await api(appUrl, 'POST', '/api/sources', form2, cookie);
     assert.equal(s2.res.status, 201);
 
-    // Filtered chunk search
-    const hits = await featureStore.searchSourceChunks({
-      userId: user.id, courseTag: 'Physics', queryText: 'Newton force', sourceIds: [s1.json.id],
-    });
+    // Chunk search over the uploaded pages (the RAG tool falls back to storagePort.searchDocumentChunks)
+    const hits = await storage.searchDocumentChunks({ userId: user.id, courseTag: 'Physics', queryText: 'Newton' });
     assert.equal(hits.length, 1);
     assert.equal(hits[0].file, 'dynamics.txt');
+    assert.equal(hits[0].source_id, s1.json.id);
 
     // Save a structured Note on "Newton Second Law" with a formula
     const noteRes = await api(appUrl, 'POST', '/api/notes', {
@@ -359,9 +362,12 @@ test('Security Red-Team (R7): Boundary Injection, Guest 401, Cross-User IDOR, Un
     const privGrp = await api(appUrl, 'POST', '/api/groups', { name: 'Private Squad', is_public: false }, userA.cookie);
     assert.equal((await api(appUrl, 'GET', `/api/community/shares?group_id=${privGrp.json.group_id}`, null, userB.cookie)).res.status, 403);
 
-    // 4. Unsupported file upload (.exe) rejected with 400
-    const badFile = await api(appUrl, 'POST', '/api/sources', { course: 'SecretCourse', name: 'malware.exe', content: 'MZ' }, userA.cookie);
-    assert.equal(badFile.res.status, 400);
+    // 4. Unsupported file upload (.exe) rejected with 415
+    const exeForm = new FormData();
+    exeForm.append('course', 'SecretCourse');
+    exeForm.append('file', new Blob(['MZ']), 'malware.exe');
+    const badFile = await api(appUrl, 'POST', '/api/sources', exeForm, userA.cookie);
+    assert.equal(badFile.res.status, 415);
     assert.equal(badFile.json.error_code, 'UNSUPPORTED_FILE_TYPE');
 
     // 5. OAuth callback with forged CSRF state rejected with 400
