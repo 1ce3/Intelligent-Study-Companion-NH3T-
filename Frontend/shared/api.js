@@ -200,6 +200,10 @@ function toWidget(d) {
       return d.concepts?.length ? { kind: "concepts", concepts: d.concepts } : null;
     case "in_lesson_quick_check":
       return { kind: "quickcheck", ...d };
+    case "visual": {   // create_visual: bar | line | pie | timeline | flow | svg (vẽ ở js/visuals.js)
+      const { widget_type, ...visual } = d;
+      return { kind: "visual", visual };
+    }
     case "lesson_completed":   // trợ lý tự đánh dấu xong một bài trên roadmap (tool complete_roadmap_lesson)
       return { kind: "lesson_done", lesson_id: d.lesson_id, title: d.lesson_title || "Lesson", summary_note_id: d.summary_note_id };
     case "hallucination_check":

@@ -341,6 +341,7 @@ function widgetHTML(w, i, j) {
   }
   if (w.kind === "verify") return w.status === "warning" ? `<div class="notice warn" style="margin-top:10px">${ico("alert")}<span>${esc(w.summary || "Some of this may not match your sources – double-check it.")}</span></div>` : "";
   if (w.kind === "goal") return "";   // hiện ở thanh xác nhận phía trên ô chat (showGoalBar)
+  if (w.kind === "visual") return visualHTML(w.visual);   // biểu đồ / sơ đồ / hình (js/visuals.js)
   if (w.kind === "lesson_done") return `<div class="notice ok" style="margin-top:10px">${ico("check")}<span>Lesson done: <b>${esc(w.title)}</b>${w.summary_note_id ? " – summary saved to Notes" : ""}</span></div>`;
   const ui = BIG_WIDGET[w.kind];
   return ui ? `<div class="w-card row-line"><span class="grow"><b>${esc(ui.title(w))}</b></span>
@@ -468,6 +469,12 @@ function noteText(m) {
     if (w.kind === "quiz") parts.push(`**${w.topic}**\n` + w.questions.map((q, k) => `${k + 1}. ${q.question || q.prompt || ""}` + (q.options || []).map(o => `\n   - ${o}`).join("")).join("\n"));
     if (w.kind === "roadmap") parts.push(`**${w.topic}**\n` + w.steps.map((s, k) => `${k + 1}. ${s.title}`).join("\n"));
     if (w.kind === "map") parts.push(`**${w.topic}**\n` + w.nodes.map(n => `- ${n.label}`).join("\n"));
+    if (w.kind === "visual") { const v = w.visual;   // ghi chú dạng chữ của hình
+      parts.push(`**${v.title}**${v.caption ? ` – ${v.caption}` : ""}\n` + (
+        v.labels ? [`| | ${v.series.map(s => s.name).join(" | ")} |`, `|---|${v.series.map(() => "---").join("|")}|`, ...v.labels.map((l, k) => `| ${l} | ${v.series.map(s => s.values[k]).join(" | ")} |`)].join("\n")
+        : v.items ? v.items.map((it, k) => `${k + 1}. ${it.label}${it.detail ? ` – ${it.detail}` : ""}`).join("\n")
+        : v.nodes ? v.edges.map(e => `- ${v.nodes.find(n => n.id === e.from)?.label} → ${v.nodes.find(n => n.id === e.to)?.label}${e.label ? ` (${e.label})` : ""}`).join("\n")
+        : "(drawing)")); }
   }
   return parts.filter(Boolean).join("\n\n");
 }
