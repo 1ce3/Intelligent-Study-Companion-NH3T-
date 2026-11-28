@@ -1,0 +1,923 @@
+/**
+ * Modular REST API Route Handler for Intelligent Study Companion
+ * Path: src/module/routes/api_routes.js
+ *
+ * Security (R7):
+ * - All private endpoints strictly require authenticated session cookie (`401` for guests).
+ * - Strict server-side input sanitization, upload extension/size validation, HTTPS whitelist,
+ *   HMAC CSRF state verification on OAuth callbacks, and cross-user ownership isolation.
+ */
+
+import { ingestDocument, parseMultipartFormData } from '../rag/document_ingestor.js';
+import { generateNotebookRoadmap } from '../roadmap/roadmap_generator.js';
+import {
+  buildWeeklyDraft,
+  validateDraftItem,
+  formatLocalDate,
+} from '../planner/weekly_scheduler.js';
+import { evaluateDailyStreaks } from '../streaks/streak_evaluator.js';
+import {
+  buildPreLessonCheckIn,
+  buildReviewSet,
+  gradeReviewSet,
+} from '../review/review_generator.js';
+import { gradeQuickCheckAnswer } from '../knowledge_graph/concept_highlighter.js';
+import {
+  buildGoogleOAuthUrl,
+  exchangeGoogleAuthCode,
+  exportEventsToGoogleCalendar,
+  computeUpcomingReminders,
+} from '../external_hub/google_calendar_sync.js';
+import { checkSubjectAnswerEquivalence } from '../study_and_gamification/quiz_and_diagnostic.js';
+import { calculateNextFlashcardReview } from '../study_and_gamification/flashcard_srs.js';
+import {
+  MAX_UPLOAD_BYTES,
+  MAX_INSTRUCTIONS_CHARS,
+  sanitizePlainText,
+  validateUploadFile,
+  isAllowedExternalUrl,
+  signOAuthState,
+  verifyOAuthState,
+  SecurityValidationError,
+} from '../security/guardrails.js';
+
+const ALLOWED_SHARE_TYPES = new Set(['notes', 'agent_rules', 'dashboard_layouts', 'chats', 'notebook']);
+
+function readRawBody(req, maxBytes = MAX_UPLOAD_BYTES + 256 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > maxBytes) {
+        reject(new SecurityValidationError('FILE_TOO_LARGE', 'Upload exceeds maximum allowed size', 413));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+export function createApiRouter({
+  storage,
+  featureStore,
+  aiClient = null,
+  knowledgeGraphEngine = null,
+  sessionSecret,
+  readJsonBody,
+  sendJson,
+  fail,
+  sessionUserId,
+}) {
+  function requireAuth(req, res) {
+    const uid = sessionUserId(req);
+    if (!uid) {
+      fail(res, 401, 'SIGN_IN_REQUIRED', 'Not signed in');
+      return null;
+    }
+    return uid;
+  }
+
+  return async function handleApiRoute(req, res, urlObj) {
+    const path = urlObj.pathname;
+    const method = req.method;
+
+    // ── Models (Public) ──────────────────────────────────────────
+    if (method === 'GET' && path === '/api/models') {
+      const configured = process.env.LLM_MODEL || 'gemini-flash-lite-latest';
+      sendJson(res, 200, [
+        { id: 'auto', label: 'Auto', description: 'Recommended model for your task', default: true },
+        { id: configured, label: configured, description: 'Configured primary LLM' },
+      ]);
+      return true;
+    }
+
+    // ── Notebooks (Courses) + Goal + Rules + Search ──────────────
+    if (path === '/api/courses' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const q = urlObj.searchParams.get('q') || null;
+      const list = await featureStore.listCourses(uid, { q });
+      // Attach roadmap progress summary to each notebook card
+      const enriched = await Promise.all(list.map(async (c) => {
+        const rm = await featureStore.getNotebookRoadmap(uid, c.id);
+        const total = rm?.lessons?.length || 0;
+        const done = rm?.lessons?.filter((l) => l.status === 'done').length || 0;
+        return { ...c, roadmap_progress: { done, total } };
+      }));
+      sendJson(res, 200, enriched);
+      return true;
+    }
+
+    if (path === '/api/courses' && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const name = sanitizePlainText(body.name, { maxLength: 60 });
+      if (!name) { fail(res, 400, 'BAD_COURSE_NAME', 'Notebook name must be 1–60 characters'); return true; }
+      const goal = sanitizePlainText(body.goal || '', { maxLength: 500 });
+      const rules = sanitizePlainText(body.rules || '', { maxLength: MAX_INSTRUCTIONS_CHARS });
+      const durationWeeks = body.duration_weeks ? Number(body.duration_weeks) : null;
+
+      let course;
+      try {
+        course = await featureStore.createCourse(uid, {
+          name,
+          goal,
+          duration_weeks: durationWeeks || 4,
+          rules,
+        });
+      } catch (err) {
+        if (err.code === 'COURSE_EXISTS') {
+          fail(res, 409, 'COURSE_EXISTS', 'A notebook with this name already exists');
+          return true;
+        }
+        throw err;
+      }
+
+      // If student provided a goal (e.g. "Learn OpenGL in 3 months"), auto-generate the Week/Day Roadmap!
+      let roadmap = null;
+      if (goal || body.auto_generate_roadmap) {
+        const sources = await featureStore.listSources(uid, course.name);
+        roadmap = await generateNotebookRoadmap({
+          courseId: course.id,
+          courseName: course.name,
+          goal: goal || course.name,
+          durationWeeks,
+          sources,
+          daysPerWeek: Number(body.days_per_week || 3),
+          aiClient: body.use_llm === false ? null : aiClient,
+          useLLM: body.use_llm !== false,
+        });
+        roadmap = await featureStore.saveNotebookRoadmap(uid, course.id, roadmap);
+        if (knowledgeGraphEngine) {
+          await knowledgeGraphEngine.buildStudyRoadmap({
+            userId: uid,
+            courseTag: course.name,
+            topic: roadmap.title,
+            nodes: roadmap.lessons,
+          }).catch(() => {});
+        }
+      }
+
+      sendJson(res, 201, { ...course, roadmap });
+      return true;
+    }
+
+    // Notebook Roadmap routes
+    const roadmapGenMatch = path.match(/^\/api\/courses\/([^/]+)\/roadmap\/generate$/);
+    if (roadmapGenMatch && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const course = await featureStore.getCourse(uid, decodeURIComponent(roadmapGenMatch[1]));
+      if (!course) { fail(res, 404, 'NOT_FOUND', 'Notebook not found'); return true; }
+
+      const body = await readJsonBody(req);
+      const goal = sanitizePlainText(body.goal || course.goal || course.name, { maxLength: 500 });
+      const durationWeeks = body.duration_weeks ? Number(body.duration_weeks) : course.duration_weeks;
+      const sources = await featureStore.listSources(uid, course.name);
+
+      const roadmap = await generateNotebookRoadmap({
+        courseId: course.id,
+        courseName: course.name,
+        goal,
+        durationWeeks,
+        sources,
+        daysPerWeek: Number(body.days_per_week || 3),
+        aiClient: body.use_llm === false ? null : aiClient,
+        useLLM: body.use_llm !== false,
+      });
+      const saved = await featureStore.saveNotebookRoadmap(uid, course.id, roadmap);
+      if (knowledgeGraphEngine) {
+        await knowledgeGraphEngine.buildStudyRoadmap({
+          userId: uid,
+          courseTag: course.name,
+          topic: saved.title,
+          nodes: saved.lessons,
+        }).catch(() => {});
+      }
+      sendJson(res, 201, saved);
+      return true;
+    }
+
+    const roadmapLessonMatch = path.match(/^\/api\/courses\/([^/]+)\/roadmap\/lessons\/([^/]+)$/);
+    if (roadmapLessonMatch && method === 'PATCH') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const courseKey = decodeURIComponent(roadmapLessonMatch[1]);
+      const lessonId = decodeURIComponent(roadmapLessonMatch[2]);
+      const body = await readJsonBody(req);
+      const status = String(body.status || '');
+      if (!['todo', 'in_progress', 'done'].includes(status)) {
+        fail(res, 400, 'BAD_STATUS', 'Invalid lesson status'); return true;
+      }
+      const updated = await featureStore.updateRoadmapLessonStatus(uid, courseKey, lessonId, {
+        status,
+        summaryNoteId: body.summary_note_id || null,
+      });
+      if (!updated) { fail(res, 404, 'NOT_FOUND', 'Roadmap lesson not found'); return true; }
+      sendJson(res, 200, updated);
+      return true;
+    }
+
+    const roadmapGetMatch = path.match(/^\/api\/courses\/([^/]+)\/roadmap$/);
+    if (roadmapGetMatch && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const rm = await featureStore.getNotebookRoadmap(uid, decodeURIComponent(roadmapGetMatch[1]));
+      if (!rm) { fail(res, 404, 'ROADMAP_NOT_FOUND', 'No roadmap generated for this notebook yet'); return true; }
+      sendJson(res, 200, rm);
+      return true;
+    }
+
+    const courseGraphMatch = path.match(/^\/api\/courses\/([^/]+)\/graph$/);
+    if (courseGraphMatch && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const courseTag = decodeURIComponent(courseGraphMatch[1]);
+      const data = knowledgeGraphEngine
+        ? await knowledgeGraphEngine.exportDotMap({ userId: uid, courseTag })
+        : await featureStore.getKnowledgeSubgraph(uid, courseTag);
+      sendJson(res, 200, data);
+      return true;
+    }
+
+    const courseIdMatch = path.match(/^\/api\/courses\/([^/]+)$/);
+    if (courseIdMatch && method === 'PATCH') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const patch = {};
+      if (body.name !== undefined) patch.name = sanitizePlainText(body.name, { maxLength: 60, allowEmpty: false });
+      if (body.goal !== undefined) patch.goal = sanitizePlainText(body.goal, { maxLength: 500 });
+      if (body.rules !== undefined) patch.rules = sanitizePlainText(body.rules, { maxLength: MAX_INSTRUCTIONS_CHARS });
+      if (body.duration_weeks !== undefined) patch.duration_weeks = Number(body.duration_weeks);
+      const updated = await featureStore.updateCourse(uid, decodeURIComponent(courseIdMatch[1]), patch);
+      if (!updated) { fail(res, 404, 'NOT_FOUND', 'Notebook not found'); return true; }
+      sendJson(res, 200, updated);
+      return true;
+    }
+    if (courseIdMatch && method === 'DELETE') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const ok = await featureStore.deleteCourse(uid, decodeURIComponent(courseIdMatch[1]));
+      if (!ok) { fail(res, 404, 'NOT_FOUND', 'Notebook not found'); return true; }
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // ── Sources & RAG Upload (B3 with R7 Upload Validation) ──────
+    if (path === '/api/sources' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const course = urlObj.searchParams.get('course') || null;
+      sendJson(res, 200, await featureStore.listSources(uid, course));
+      return true;
+    }
+    if (path === '/api/sources' && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const ct = String(req.headers['content-type'] || '');
+      let rawFileName = 'notes.txt';
+      let courseTag = 'GENERAL';
+      let fileBuffer;
+
+      if (ct.includes('multipart/form-data')) {
+        const raw = await readRawBody(req);
+        const { fields, files } = parseMultipartFormData(raw, ct);
+        if (!files.length) { fail(res, 400, 'NO_FILE', 'Upload must include a file'); return true; }
+        rawFileName = files[0].fileName || 'upload.txt';
+        fileBuffer = files[0].buffer;
+        courseTag = sanitizePlainText(fields.course || fields.course_tag || 'GENERAL', { maxLength: 100 }) || 'GENERAL';
+      } else {
+        const body = await readJsonBody(req);
+        rawFileName = String(body.name || body.file_name || 'notes.txt');
+        courseTag = sanitizePlainText(body.course || body.course_tag || 'GENERAL', { maxLength: 100 }) || 'GENERAL';
+        const content = typeof body.content === 'string' ? body.content : '';
+        fileBuffer = Buffer.from(content, 'utf8');
+      }
+
+      const { fileName } = validateUploadFile({ fileName: rawFileName, buffer: fileBuffer });
+      const ingested = await ingestDocument({ buffer: fileBuffer, fileName, aiClient });
+      const created = await featureStore.createSourceWithChunks(uid, {
+        courseTag,
+        fileName,
+        fileType: ingested.fileType,
+        pageCount: ingested.pageCount,
+        chunks: ingested.chunks,
+      });
+
+      if (knowledgeGraphEngine) {
+        await knowledgeGraphEngine.ingestNodeWithAutoLinks({
+          userId: uid,
+          courseTag,
+          node: {
+            id: `src_${created.id}`,
+            node_type: 'pdf_chunk',
+            title: fileName,
+            content: ingested.chunks[0]?.content_text?.slice(0, 300) || '',
+          },
+        }).catch(() => {});
+      }
+
+      sendJson(res, 201, { ...created, chunk_count: ingested.chunks.length });
+      return true;
+    }
+    const sourceIdMatch = path.match(/^\/api\/sources\/([^/]+)$/);
+    if (sourceIdMatch && method === 'PATCH') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const course = sanitizePlainText(body.course, { maxLength: 100, allowEmpty: false });
+      const ok = await featureStore.moveSource(uid, decodeURIComponent(sourceIdMatch[1]), course);
+      if (!ok) { fail(res, 404, 'NOT_FOUND', 'Source not found'); return true; }
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+    if (sourceIdMatch && method === 'DELETE') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const ok = await featureStore.deleteSource(uid, decodeURIComponent(sourceIdMatch[1]));
+      if (!ok) { fail(res, 404, 'NOT_FOUND', 'Source not found'); return true; }
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // ── Notes & Concept Highlighter Actions ──────────────────────
+    if (path === '/api/notes' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const courseTag = urlObj.searchParams.has('course') ? urlObj.searchParams.get('course') : null;
+      const tag = urlObj.searchParams.get('tag') || null;
+      sendJson(res, 200, await featureStore.listNotes(uid, { courseTag, tag }));
+      return true;
+    }
+    if (path === '/api/notes' && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const text = sanitizePlainText(body.text || body.main_theory || '', { maxLength: 10000 });
+      if (!text) { fail(res, 400, 'EMPTY_NOTE', 'Note text is required'); return true; }
+
+      const refLinks = Array.isArray(body.ref_links)
+        ? body.ref_links.map(String).filter((u) => isAllowedExternalUrl(u))
+        : [];
+      const note = await featureStore.createNote(uid, {
+        notebook_id: sanitizePlainText(body.notebook_id || body.course || 'general', { maxLength: 100 }),
+        course: sanitizePlainText(body.course ?? '', { maxLength: 100 }),
+        title: sanitizePlainText(body.title || text.slice(0, 60), { maxLength: 120 }),
+        text,
+        main_theory: sanitizePlainText(body.main_theory || '', { maxLength: 5000 }),
+        formulas: Array.isArray(body.formulas) ? body.formulas.map(String).slice(0, 20) : [],
+        ref_links: refLinks,
+        citations: Array.isArray(body.citations) ? body.citations.slice(0, 20) : [],
+        tags: Array.isArray(body.tags) ? body.tags.slice(0, 10) : [],
+        chat_id: body.chat_id ?? null,
+        lesson_id: body.lesson_id ?? null,
+        is_finalized: Boolean(body.is_finalized),
+      });
+
+      if (knowledgeGraphEngine) {
+        await knowledgeGraphEngine.ingestNodeWithAutoLinks({
+          userId: uid,
+          courseTag: note.course || 'GENERAL',
+          node: {
+            id: `note_${note.id}`,
+            node_type: 'note',
+            title: note.title || text.slice(0, 60),
+            content: `${note.main_theory || text} ${(note.formulas || []).join(' ')}`,
+            tags: note.tags,
+          },
+        }).catch(() => {});
+      }
+      sendJson(res, 201, note);
+      return true;
+    }
+    const noteIdMatch = path.match(/^\/api\/notes\/([^/]+)$/);
+    if (noteIdMatch && method === 'DELETE') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const ok = await featureStore.deleteNote(uid, decodeURIComponent(noteIdMatch[1]));
+      if (!ok) { fail(res, 404, 'NOT_FOUND', 'Note not found'); return true; }
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    if (path === '/api/concepts/discover' && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const term = sanitizePlainText(body.term, { maxLength: 80, allowEmpty: false });
+      const courseTag = sanitizePlainText(body.course || body.course_tag || 'GENERAL', { maxLength: 100 }) || 'GENERAL';
+      sendJson(res, 200, {
+        session_id: `discover_${Date.now().toString(36)}`,
+        course_tag: courseTag,
+        mode: 'tutor',
+        initial_prompt: `Teach me the concept "${term}" clearly with intuition, core theory, formulas if applicable, and a quick example in the context of ${courseTag}.`,
+      });
+      return true;
+    }
+    if (path === '/api/concepts/save' && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const term = sanitizePlainText(body.term, { maxLength: 80, allowEmpty: false });
+      const notebook = sanitizePlainText(body.notebook || body.course || 'Little Facts', { maxLength: 80 }) || 'Little Facts';
+      const explanation = sanitizePlainText(body.explanation || `Saved concept: ${term}`, { maxLength: 2000 });
+
+      const note = await featureStore.createNote(uid, {
+        notebook_id: notebook.toLowerCase().replace(/\s+/g, '_'),
+        course: notebook,
+        title: term,
+        text: `**${term}** — ${explanation}`,
+        main_theory: explanation,
+        tags: ['concept', ...(Array.isArray(body.tags) ? body.tags : [])],
+        chat_id: body.chat_id ?? null,
+        is_finalized: false,
+      });
+
+      let graphNode = null;
+      if (knowledgeGraphEngine) {
+        const resG = await knowledgeGraphEngine.ingestNodeWithAutoLinks({
+          userId: uid,
+          courseTag: notebook,
+          node: {
+            id: `concept_${term.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+            node_type: 'topic',
+            title: term,
+            content: explanation,
+            tags: ['concept'],
+          },
+        });
+        graphNode = resG.node;
+        if (body.related_node_id) {
+          await knowledgeGraphEngine.linkEntities({
+            userId: uid,
+            courseTag: notebook,
+            fromNode: String(body.related_node_id),
+            toNode: graphNode.id,
+            relation: 'related_topic',
+            label: 'discovered',
+          }).catch(() => {});
+        }
+      }
+      sendJson(res, 201, { note, graph_node: graphNode });
+      return true;
+    }
+
+    // ── Weekly Planner (Selected Notebook Roadmaps -> 7-Day Draft -> Approve) ──
+    if (path === '/api/events' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      sendJson(res, 200, await featureStore.listEvents(uid));
+      return true;
+    }
+    if (path === '/api/events' && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const title = sanitizePlainText(body.title, { maxLength: 120, allowEmpty: false });
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(body.date || ''))) {
+        fail(res, 400, 'BAD_DATE', 'Date must be YYYY-MM-DD'); return true;
+      }
+      const created = await featureStore.createEvent(uid, {
+        title,
+        course: sanitizePlainText(body.course || '', { maxLength: 100 }),
+        course_id: body.course_id || null,
+        lesson_id: body.lesson_id || null,
+        date: body.date,
+        time: /^\d{2}:\d{2}$/.test(String(body.time || '')) ? body.time : '09:00',
+        minutes: Math.max(5, Math.min(480, Number(body.minutes ?? 45))),
+        description: sanitizePlainText(body.description || '', { maxLength: 400 }),
+        kind: ['deadline', 'study', 'activity', 'test'].includes(body.kind) ? body.kind : 'activity',
+        status: 'todo',
+      });
+      sendJson(res, 201, created);
+      return true;
+    }
+    const eventIdMatch = path.match(/^\/api\/events\/([^/]+)$/);
+    if (eventIdMatch && method === 'PATCH') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const status = String(body.status || '');
+      if (!['todo', 'in_progress', 'done', 'missed'].includes(status)) {
+        fail(res, 400, 'BAD_STATUS', 'Invalid event status'); return true;
+      }
+      const updated = await featureStore.updateEventStatus(uid, decodeURIComponent(eventIdMatch[1]), status);
+      if (!updated) { fail(res, 404, 'NOT_FOUND', 'Event not found'); return true; }
+
+      let streakUpdate = null;
+      if (status === 'done') {
+        streakUpdate = await evaluateDailyStreaks({ featureStore, userId: uid, dateStr: updated.date });
+      }
+      sendJson(res, 200, { ok: true, event: updated, streak_update: streakUpdate });
+      return true;
+    }
+    if (eventIdMatch && method === 'DELETE') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const resDel = await featureStore.deleteEvent(uid, decodeURIComponent(eventIdMatch[1]));
+      if (!resDel.deleted) {
+        if (resDel.reason === 'deadline') { fail(res, 400, 'DEADLINE_PROTECTED', "Deadlines can't be deleted"); return true; }
+        fail(res, 404, 'NOT_FOUND', 'Event not found'); return true;
+      }
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    if (path === '/api/plan/drafts' && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const [courses, roadmaps, sources, events, prefs] = await Promise.all([
+        featureStore.listCourses(uid),
+        featureStore.listAllUserRoadmaps(uid),
+        featureStore.listSources(uid),
+        featureStore.listEvents(uid),
+        featureStore.getPreferences(uid),
+      ]);
+      const selectedCourseIds = Array.isArray(body.notebook_ids)
+        ? body.notebook_ids
+        : Array.isArray(body.course_ids)
+          ? body.course_ids
+          : [];
+
+      const draft = buildWeeklyDraft({
+        courses,
+        roadmaps,
+        sources,
+        events,
+        preferences: prefs,
+        selectedCourseIds,
+        courseFilter: body.course || null,
+        sourceIds: Array.isArray(body.source_ids) ? body.source_ids : [],
+        note: sanitizePlainText(body.note || '', { maxLength: 300 }),
+        rescheduleEventIds: Array.isArray(body.reschedule_event_ids) ? body.reschedule_event_ids : [],
+        todayStr: body.today || formatLocalDate(),
+      });
+      await featureStore.savePlanDraft(uid, draft);
+      sendJson(res, 201, draft);
+      return true;
+    }
+
+    const approveMatch = path.match(/^\/api\/plan\/drafts\/([^/]+)\/approve$/);
+    if (approveMatch && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const draftId = decodeURIComponent(approveMatch[1]);
+      const existingDraft = await featureStore.getPlanDraft(uid, draftId);
+      if (!existingDraft) { fail(res, 404, 'DRAFT_NOT_FOUND', 'Plan draft not found'); return true; }
+
+      const body = await readJsonBody(req);
+      const items = Array.isArray(body.items) ? body.items : existingDraft.items;
+      if (!items.length) { fail(res, 400, 'EMPTY_APPROVAL', 'Select at least one session to approve'); return true; }
+
+      const existingEvents = await featureStore.listEvents(uid);
+      const todayStr = body.today || formatLocalDate();
+      for (const it of items) {
+        const check = validateDraftItem(it, existingEvents, { todayStr });
+        if (!check.valid) {
+          fail(res, 400, 'INVALID_PLAN_ITEM', check.errors[0]);
+          return true;
+        }
+      }
+
+      const created = [];
+      const updated = [];
+      for (const it of items) {
+        if (it.event_id) {
+          const moved = await featureStore.moveEvent(uid, it.event_id, {
+            title: sanitizePlainText(it.title, { maxLength: 120 }),
+            course: sanitizePlainText(it.course || '', { maxLength: 100 }),
+            date: it.date,
+            time: it.time,
+            minutes: Number(it.minutes || 45),
+            plan_id: draftId,
+          });
+          if (moved) updated.push(moved);
+        } else {
+          const ev = await featureStore.createEvent(uid, {
+            title: sanitizePlainText(it.title, { maxLength: 120 }),
+            course: sanitizePlainText(it.course || '', { maxLength: 100 }),
+            course_id: it.course_id || null,
+            lesson_id: it.lesson_id || null,
+            date: it.date,
+            time: it.time,
+            minutes: Number(it.minutes || 45),
+            description: sanitizePlainText(it.reason || '', { maxLength: 300 }),
+            kind: 'study',
+            status: 'todo',
+            plan_id: draftId,
+          });
+          created.push(ev);
+        }
+      }
+      await featureStore.deletePlanDraft(uid, draftId);
+      sendJson(res, 200, { created, updated });
+      return true;
+    }
+
+    const draftIdMatch = path.match(/^\/api\/plan\/drafts\/([^/]+)$/);
+    if (draftIdMatch && method === 'DELETE') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      await featureStore.deletePlanDraft(uid, decodeURIComponent(draftIdMatch[1]));
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // ── 3-Trigger Review & Coursera-Style In-Lesson Quick Check ──
+    if (path === '/api/review/pre-lesson' && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const courseKey = sanitizePlainText(body.course || body.course_id, { maxLength: 100, allowEmpty: false });
+      const roadmap = await featureStore.getNotebookRoadmap(uid, courseKey);
+      const notes = await featureStore.listNotes(uid, { courseTag: roadmap?.course_tag || courseKey });
+      const checkIn = buildPreLessonCheckIn({
+        roadmap,
+        nextLessonId: body.lesson_id || null,
+        notes,
+      });
+      sendJson(res, 200, checkIn);
+      return true;
+    }
+
+    if (path === '/api/review/generate' && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const courseKey = sanitizePlainText(body.course || body.course_id || 'GENERAL', { maxLength: 100 });
+      const roadmap = await featureStore.getNotebookRoadmap(uid, courseKey);
+      const notes = await featureStore.listNotes(uid, { courseTag: roadmap?.course_tag || courseKey });
+      const form = ['mcq', 'quiz', 'truefalse', 'short', 'connect', 'flashcards', 'mix'].includes(body.form)
+        ? body.form
+        : 'mix';
+      const reviewSet = buildReviewSet({
+        course: roadmap?.course_tag || courseKey,
+        notes,
+        roadmap,
+        form,
+        count: Number(body.count || 8),
+        ratio: body.ratio || undefined,
+        trigger: body.trigger === 'planned_test' ? 'planned_test' : 'user_choice',
+      });
+      sendJson(res, 201, reviewSet);
+      return true;
+    }
+
+    if (path === '/api/review/grade' && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const result = gradeReviewSet({
+        items: Array.isArray(body.items) ? body.items : [],
+        answers: Array.isArray(body.answers) ? body.answers : [],
+      });
+      await featureStore.recordReviewAttempt(uid, {
+        course: sanitizePlainText(body.course || 'GENERAL', { maxLength: 100 }),
+        trigger: body.trigger || 'user_choice',
+        score: result.score,
+        total: result.total,
+        percent: result.percent,
+      });
+      sendJson(res, 200, result);
+      return true;
+    }
+
+    // Coursera-style In-Lesson Quick Check (graded against saved Note + Subject Checker + updates Graph mastery)
+    if (path === '/api/recall/quick-check' && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const note = body.note_id ? await featureStore.getNoteById(uid, body.note_id) : null;
+      const graded = gradeQuickCheckAnswer({
+        studentAnswer: body.student_answer,
+        expectedAnswer: body.expected_answer,
+        note,
+      });
+      let updatedNode = null;
+      if (body.node_id) {
+        updatedNode = await featureStore.updateNodeMastery(uid, body.node_id, graded.correct ? 0.1 : -0.05);
+      }
+      sendJson(res, 200, {
+        ...graded,
+        note_id: note?.id || body.note_id || null,
+        concept_mastery_updated: updatedNode ? updatedNode.mastery_score : null,
+      });
+      return true;
+    }
+
+    if (path === '/api/recall/check-answer' && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      sendJson(res, 200, checkSubjectAnswerEquivalence(body.student_answer, body.expected_answer));
+      return true;
+    }
+
+    if (path === '/api/flashcards/review' && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      sendJson(res, 200, calculateNextFlashcardReview(body.card || {}, body.rating || 'good'));
+      return true;
+    }
+
+    // ── Streaks, Study Groups & Group-Streak Leaderboard ─────────
+    if (path === '/api/streaks/me' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const [userStreak, groups] = await Promise.all([
+        featureStore.getUserStreak(uid),
+        featureStore.listUserStudyGroups(uid),
+      ]);
+      sendJson(res, 200, { user_streak: userStreak, groups });
+      return true;
+    }
+    if (path === '/api/groups' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      sendJson(res, 200, await featureStore.listUserStudyGroups(uid));
+      return true;
+    }
+    if (path === '/api/groups' && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const name = sanitizePlainText(body.name, { maxLength: 60, allowEmpty: false });
+      sendJson(res, 201, await featureStore.createStudyGroup(uid, { name, isPublic: body.is_public !== false }));
+      return true;
+    }
+    const groupJoinMatch = path.match(/^\/api\/groups\/([^/]+)\/join$/);
+    if (groupJoinMatch && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const joined = await featureStore.joinStudyGroup(uid, decodeURIComponent(groupJoinMatch[1]));
+      if (!joined) { fail(res, 404, 'GROUP_NOT_FOUND', 'Study group not found'); return true; }
+      sendJson(res, 200, joined);
+      return true;
+    }
+    if (path === '/api/community/leaderboard' && method === 'GET') {
+      const limit = Math.min(50, Math.max(1, Number(urlObj.searchParams.get('limit') || 20)));
+      sendJson(res, 200, await featureStore.getGroupStreakLeaderboard(limit));
+      return true;
+    }
+
+    // ── Community & Study Group Sharing (strict membership check for private groups) ──
+    if (path === '/api/community/shares' && method === 'GET') {
+      const groupId = urlObj.searchParams.get('group_id') || null;
+      if (groupId) {
+        const uid = requireAuth(req, res); if (!uid) return true;
+        const member = await featureStore.isGroupMember(uid, groupId);
+        if (!member) { fail(res, 403, 'FORBIDDEN', 'You are not a member of this study group'); return true; }
+      }
+      const shares = await featureStore.listCommunityShares({
+        visibility: groupId ? 'group' : 'public',
+        groupId,
+        shareType: urlObj.searchParams.get('share_type') || null,
+        course: urlObj.searchParams.get('course') || null,
+        q: urlObj.searchParams.get('q') || null,
+      });
+      sendJson(res, 200, shares);
+      return true;
+    }
+    if (path === '/api/community/shares' && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const title = sanitizePlainText(body.title, { maxLength: 80 });
+      if (title.length < 3) { fail(res, 400, 'BAD_TITLE', 'Add a title of 3–80 characters'); return true; }
+      const shareType = String(body.share_type || 'notes');
+      if (!ALLOWED_SHARE_TYPES.has(shareType)) { fail(res, 400, 'BAD_SHARE_TYPE', 'Unsupported share_type'); return true; }
+      if (body.group_id) {
+        const member = await featureStore.isGroupMember(uid, body.group_id);
+        if (!member) { fail(res, 403, 'FORBIDDEN', 'You must be a member of that group to share to it'); return true; }
+      }
+      // Strip private calendar/event keys if mistakenly included in payload (R7 privacy rule)
+      const safePayload = body.payload && typeof body.payload === 'object' ? { ...body.payload } : {};
+      delete safePayload.events;
+      delete safePayload.calendar;
+      delete safePayload.password_hash;
+
+      const user = await storage.getUserById(uid);
+      const created = await featureStore.createCommunityShare(uid, {
+        author: user?.display_name || 'Student',
+        group_id: body.group_id || null,
+        share_type: shareType,
+        visibility: body.group_id ? 'group' : 'public',
+        title,
+        course_tag: sanitizePlainText(body.course || body.course_tag || '', { maxLength: 80 }),
+        category: sanitizePlainText(body.category || 'Summary', { maxLength: 40 }),
+        tags: Array.isArray(body.tags) ? body.tags.map((t) => sanitizePlainText(t, { maxLength: 24 })).slice(0, 5) : [],
+        description: sanitizePlainText(body.description || '', { maxLength: 500 }),
+        payload: safePayload,
+      });
+      sendJson(res, 201, created);
+      return true;
+    }
+    const shareIdMatch = path.match(/^\/api\/community\/shares\/([^/]+)$/);
+    if (shareIdMatch && method === 'DELETE') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const ok = await featureStore.deleteCommunityShare(uid, decodeURIComponent(shareIdMatch[1]));
+      if (!ok) { fail(res, 404, 'NOT_FOUND', 'Share not found or not owned by you'); return true; }
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // ── Preferences, Layout, Dashboard & Whitelisted Recommendations ──
+    if (path === '/api/me/preferences' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      sendJson(res, 200, await featureStore.getPreferences(uid));
+      return true;
+    }
+    if (path === '/api/me/preferences' && method === 'PUT') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      if (typeof body.instructions === 'string' && body.instructions.length > MAX_INSTRUCTIONS_CHARS) {
+        fail(res, 400, 'INSTRUCTIONS_TOO_LONG', `Instructions must be <= ${MAX_INSTRUCTIONS_CHARS} characters`);
+        return true;
+      }
+      await featureStore.savePreferences(uid, body);
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+    if (path === '/api/me/layout' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      sendJson(res, 200, await featureStore.getLayout(uid));
+      return true;
+    }
+    if (path === '/api/me/layout' && method === 'PUT') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      await featureStore.saveLayout(uid, await readJsonBody(req));
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+    if (path === '/api/dashboard' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const [user, evs, streak, courses] = await Promise.all([
+        storage.getUserById(uid),
+        featureStore.listEvents(uid),
+        featureStore.getUserStreak(uid),
+        featureStore.listCourses(uid),
+      ]);
+      const todayStr = formatLocalDate();
+      sendJson(res, 200, {
+        user: user?.display_name || 'Student',
+        streak: { current: streak.current_streak || 0, longest: streak.longest_streak || 0 },
+        courses_count: courses.length,
+        goals: evs.filter((e) => e.date === todayStr).map((e) => ({ id: e.id, text: e.title, done: e.status === 'done' })),
+        progress: {
+          completed: evs.filter((e) => e.status === 'done').length,
+          in_progress: evs.filter((e) => e.status === 'in_progress').length,
+          todo: evs.filter((e) => e.status === 'todo').length,
+        },
+        reminders: computeUpcomingReminders(evs, { todayStr, windowDays: 2 }),
+      });
+      return true;
+    }
+    if (path === '/api/recommendations' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const courseFilter = urlObj.searchParams.get('course');
+      const courses = await featureStore.listCourses(uid);
+      const targets = courseFilter ? [courseFilter] : courses.map((c) => c.name);
+      const recs = (targets.length ? targets : ['Computer Science']).slice(0, 5).map((course, i) => {
+        const url = course.toLowerCase().includes('opengl')
+          ? 'https://learnopengl.com/'
+          : `https://en.wikipedia.org/wiki/${encodeURIComponent(course.replace(/\s+/g, '_'))}`;
+        return {
+          id: i + 1,
+          title: `${course}: Guided Reference & Concept Overview`,
+          type: 'article',
+          source: new URL(url).hostname,
+          url,
+          course,
+          reason: `Verified academic reference aligned with your ${course} notebook.`,
+          minutes: 10,
+        };
+      }).filter((r) => isAllowedExternalUrl(r.url));
+      sendJson(res, 200, recs);
+      return true;
+    }
+
+    // ── Reminders & Google Calendar OAuth 2.0 Export (CSRF-Protected) ──
+    if (path === '/api/reminders' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const windowDays = Math.min(7, Math.max(1, Number(urlObj.searchParams.get('days') || 2)));
+      const evs = await featureStore.listEvents(uid);
+      sendJson(res, 200, { window_days: windowDays, reminders: computeUpcomingReminders(evs, { windowDays }) });
+      return true;
+    }
+    if (path === '/api/calendar/google/auth-url' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const stateToken = signOAuthState(uid, sessionSecret);
+      const authUrl = buildGoogleOAuthUrl({ state: stateToken });
+      if (!authUrl) {
+        fail(res, 503, 'CALENDAR_NOT_CONFIGURED', 'Google Calendar OAuth is not configured (set GOOGLE_CLIENT_ID).');
+        return true;
+      }
+      sendJson(res, 200, { auth_url: authUrl });
+      return true;
+    }
+    if (path === '/api/calendar/google/callback' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const code = urlObj.searchParams.get('code');
+      const stateToken = urlObj.searchParams.get('state');
+      if (!code || verifyOAuthState(stateToken, sessionSecret) !== uid) {
+        fail(res, 400, 'INVALID_OAUTH_STATE', 'Invalid or expired OAuth state'); return true;
+      }
+      const tokens = await exchangeGoogleAuthCode({ code });
+      await featureStore.saveCalendarConnection(uid, { provider: 'google', ...tokens, calendar_id: 'primary' });
+      sendJson(res, 200, { ok: true, connected: true });
+      return true;
+    }
+    if (path === '/api/calendar/google/sync' && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const conn = await featureStore.getCalendarConnection(uid);
+      if (!conn?.access_token) {
+        fail(res, 400, 'CALENDAR_NOT_CONNECTED', 'Connect Google Calendar first via /api/calendar/google/auth-url');
+        return true;
+      }
+      const evs = await featureStore.listEvents(uid);
+      const studyEvents = evs.filter((e) => e.kind === 'study' && e.status !== 'done');
+      const result = await exportEventsToGoogleCalendar({
+        accessToken: conn.access_token,
+        calendarId: conn.calendar_id || 'primary',
+        events: studyEvents,
+      });
+      sendJson(res, 200, result);
+      return true;
+    }
+
+    return false;
+  };
+}

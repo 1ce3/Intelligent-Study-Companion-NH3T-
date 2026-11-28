@@ -20,8 +20,17 @@ import { runAgentChatTurn } from './agent_orchestrator/agent_runner_loop.js';
 import { QuotaExceededError } from './agent_orchestrator/context_hydrator.js';
 import { formatSSEPacket } from './agent_orchestrator/sse_stream_emitter.js';
 import { createToolRegistry } from './tool_registry/core_tool_handlers.js';
+import { createKnowledgeGraphEngine } from './knowledge_graph/auto_linker.js';
+import { createConceptHighlighter } from './knowledge_graph/concept_highlighter.js';
+import { formatRoadmapForSystemPrompt } from './roadmap/roadmap_generator.js';
+import { createFeatureStore } from './storage/feature_store.js';
+import { createApiRouter } from './routes/api_routes.js';
+import {
+  sanitizeChatPrompt,
+  createPerUserRateLimiter,
+  SecurityValidationError,
+} from './security/guardrails.js';
 import { createMemoryStorage } from './dev_adapters/memory_storage.js';
-import { createPostgresStorage, createRedisCache } from './db/index.js';
 import { createOpenAICompatibleClient } from './dev_adapters/openai_compatible_client.js';
 import { randomBytes } from 'node:crypto';
 import {
@@ -77,12 +86,42 @@ function readJsonBody(req) {
  * @param {string} deps.userId - guest user id (requests without a session cookie run as this user)
  * @param {string} [deps.sessionSecret] - HMAC key for session cookies; random per process if omitted
  */
-export function createAppServer({ storage, cache = null, aiClient, userId, sessionSecret }) {
-  const toolRegistry = createToolRegistry({ storagePort: storage });
+export function createAppServer({
+  storage,
+  featureStore = createFeatureStore(),
+  cache = null,
+  aiClient,
+  userId,
+  sessionSecret,
+  chatRateLimitMax = 30,
+}) {
+  // Use storagePort for Knowledge Graph if it implements upsertGraphNodesAndEdges, else featureStore
+  const graphPort = storage && typeof storage.upsertGraphNodesAndEdges === 'function' ? storage : featureStore;
+  const knowledgeGraphEngine = createKnowledgeGraphEngine({ storagePort: graphPort });
+  const conceptHighlighter = createConceptHighlighter({ featureStore, storagePort: graphPort });
+  const toolRegistry = createToolRegistry({
+    storagePort: storage,
+    featureStore,
+    aiClientPort: aiClient,
+    knowledgeGraphEngine,
+    allowArchivedExecution: false,
+  });
   const secret = sessionSecret || randomBytes(32).toString('hex');
   const loginLimiter = createLoginLimiter();
+  const chatRateLimiter = createPerUserRateLimiter({ cachePort: cache, maxRequests: chatRateLimitMax, windowSeconds: 60 });
   const sessionUserId = (req) => verifySessionToken(parseCookies(req.headers.cookie)[SESSION_COOKIE], secret);
   const publicUser = (u) => ({ id: u.user_id, display_name: u.display_name, email: u.email });
+  const handleApiRoute = createApiRouter({
+    storage,
+    featureStore,
+    aiClient,
+    knowledgeGraphEngine,
+    sessionSecret: secret,
+    readJsonBody,
+    sendJson,
+    fail,
+    sessionUserId,
+  });
 
   async function handleAuth(req, res, action) {
     if (action === 'me') {
@@ -140,25 +179,67 @@ export function createAppServer({ storage, cache = null, aiClient, userId, sessi
     try { body = await readJsonBody(req); }
     catch (err) { return fail(res, err.statusCode || 400, 'BAD_REQUEST', err.message); }
 
-    const message = typeof body.message === 'string' ? body.message.trim() : '';
-    if (!message) return fail(res, 400, 'EMPTY_MESSAGE', 'Message is empty');
-    if (message.length > MAX_MESSAGE_CHARS) return fail(res, 400, 'MESSAGE_TOO_LONG', `Message is longer than ${MAX_MESSAGE_CHARS} characters`);
+    let message;
+    try {
+      message = sanitizeChatPrompt(body.message, { maxLength: MAX_MESSAGE_CHARS });
+    } catch (err) {
+      return fail(res, err.statusCode || 400, err.errorCode || 'INVALID_INPUT', err.message);
+    }
+
     const courseTag = typeof body.course_tag === 'string' && body.course_tag.trim() ? body.course_tag.trim().slice(0, 100) : null;
+    const lessonId = typeof body.lesson_id === 'string' && body.lesson_id.trim() ? body.lesson_id.trim().slice(0, 80) : null;
+    const chatType = body.chat_type === 'fast' ? 'fast' : 'lesson';
+    // Learning chats inside a course notebook default to Tutor mode; Fast chats (or explicit mode='answer') answer directly
+    const mode = body.mode === 'answer' || body.mode === 'tutor'
+      ? body.mode
+      : (courseTag && chatType !== 'fast' ? 'tutor' : 'answer');
+    const sourceIds = Array.isArray(body.source_ids) ? body.source_ids.map(String).filter(Boolean).slice(0, 50) : [];
+    const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim().slice(0, 100) : null;
 
     // Signed-in users chat as themselves; guests share the guest user and may only use General (contract).
     const signedInId = sessionUserId(req);
     if (!signedInId && courseTag) return fail(res, 401, 'SIGN_IN_REQUIRED', 'Sign in to use course notebooks');
 
+    const effectiveUserId = signedInId || userId;
+    try {
+      await chatRateLimiter.checkAndIncrement(`chat:${effectiveUserId}`);
+    } catch (err) {
+      return fail(res, err.statusCode || 429, err.errorCode || 'RATE_LIMIT_EXCEEDED', err.message);
+    }
+
     if (!aiClient) {
       return fail(res, 503, 'LLM_NOT_CONFIGURED', 'The AI model is not configured on the server (set LLM_API_KEY and LLM_MODEL).');
+    }
+
+    // Hydrate full notebook context (roadmap, resources, notebook rules + global instructions)
+    let roadmapContext = null;
+    let resourceNames = [];
+    let customInstructions = null;
+    if (signedInId) {
+      const [prefs, courseObj, roadmap, courseSources] = await Promise.all([
+        featureStore.getPreferences(signedInId),
+        courseTag ? featureStore.getCourse(signedInId, courseTag) : null,
+        courseTag ? featureStore.getNotebookRoadmap(signedInId, courseTag) : null,
+        courseTag ? featureStore.listSources(signedInId, courseTag) : [],
+      ]);
+      roadmapContext = formatRoadmapForSystemPrompt(roadmap, lessonId);
+      resourceNames = (courseSources || []).map((s) => s.name);
+      customInstructions = [prefs?.instructions, courseObj?.rules].filter(Boolean).join(' | ') || null;
     }
 
     try {
       await runAgentChatTurn({
         sessionId,
-        userId: signedInId || userId,
+        userId: effectiveUserId,
         userMessage: message,
         courseTag,
+        mode,
+        sourceIds,
+        model,
+        roadmapContext,
+        resourceNames,
+        customInstructions,
+        conceptHighlighter,
         ports: { storage, cache, aiClient },
         toolRegistry,
         httpResponse: res,
@@ -190,13 +271,14 @@ export function createAppServer({ storage, cache = null, aiClient, userId, sessi
       res.setHeader('Vary', 'Origin');
     }
     if (req.method === 'OPTIONS') {
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
       res.writeHead(204);
       return res.end();
     }
 
-    const path = new URL(req.url, 'http://localhost').pathname;
+    const urlObj = new URL(req.url, 'http://localhost');
+    const path = urlObj.pathname;
     if (req.method === 'GET' && path === '/api/v1/health') {
       return sendJson(res, 200, { ok: true, llm_configured: Boolean(aiClient) });
     }
@@ -215,7 +297,18 @@ export function createAppServer({ storage, cache = null, aiClient, userId, sessi
         else res.end();
       });
     }
-    return fail(res, 404, 'NOT_FOUND', `Unknown endpoint ${req.method} ${path}`);
+    return handleApiRoute(req, res, urlObj)
+      .then((handled) => {
+        if (!handled && !res.headersSent) {
+          fail(res, 404, 'NOT_FOUND', `Unknown endpoint ${req.method} ${path}`);
+        }
+      })
+      .catch((err) => {
+        const status = err instanceof SecurityValidationError ? err.statusCode : (err.statusCode || 500);
+        const code = err instanceof SecurityValidationError ? err.errorCode : 'INTERNAL_ERROR';
+        if (status >= 500) console.error('[api]', err);
+        if (!res.headersSent) fail(res, status, code, err.message || 'Unexpected server error');
+      });
   });
 }
 
@@ -239,12 +332,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 
   // ── Storage: PostgreSQL khi có DATABASE_URL, ngược lại dùng memory (dev) ──
   let storage;
+  let cache = null;
   if (process.env.DATABASE_URL) {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
       console.error(`[server] DEV_USER_ID must be a UUID when DATABASE_URL is set (got "${userId}").`);
       process.exit(1);
     }
     console.log('[server] Using PostgreSQL storage (DATABASE_URL is set).');
+    const { createPostgresStorage } = await import('./db/postgres_storage.js');
     storage = createPostgresStorage();
     const ok = await storage.ping();
     if (!ok) {
@@ -257,10 +352,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   }
 
   // ── Cache: Upstash Redis khi có env, ngược lại null (Module 4 fallback tự động) ──
-  const cache = createRedisCache();   // trả null nếu thiếu env
+  if (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN) {
+    const { createRedisCache } = await import('./db/redis_cache.js');
+    cache = createRedisCache();
+  }
+
+  const featureStore = createFeatureStore({
+    persistFilePath: process.env.FEATURE_STORE_PATH || null,
+  });
 
   const server = createAppServer({
     storage,
+    featureStore,
     cache,
     aiClient: aiClientFromEnv(process.env),
     userId,

@@ -1,0 +1,641 @@
+/**
+ * Pluggable Feature Store (`IFeatureStore`)
+ * Path: src/module/storage/feature_store.js
+ *
+ * Isolates all new domain persistence cleanly from `src/module/db/*` (which stays 100% untouched):
+ * - Courses / Notebooks (`goal`, `duration_weeks`, `rules`)
+ * - Notebook Roadmaps & Week/Day Lessons (`status: 'todo' | 'in_progress' | 'done'`, `summary_note_id`)
+ * - Uploaded Sources & `source_ids`-filterable RAG chunks
+ * - Structured Lesson Summary Notes (`main_theory`, `formulas`, `ref_links`, subject `tags`)
+ * - User Preferences & Modular Dashboard Layout
+ * - Weekly Study Events & Plan Drafts
+ * - Personal Streaks, Study Groups, Group Streaks & Leaderboard
+ * - Community & Study Group Sharing (`notes`, `agent_rules`, `dashboard_layouts`, `chats`)
+ * - Google Calendar OAuth Connections
+ * - In-memory Knowledge Graph mirror (when `storagePort` lacks `upsertGraphNodesAndEdges`)
+ *
+ * Security: Every read/write enforces strict `userId` ownership isolation.
+ * Optional `persistFilePath` snapshots state to disk in dev so data survives restarts.
+ */
+
+import { randomUUID } from 'node:crypto';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+
+export const DEFAULT_USER_PREFERENCES = Object.freeze({
+  profile: { display_name: 'Student', program: '', year: '' },
+  study: {
+    availability: [
+      ['evening'], ['evening'], ['evening'], ['evening'], ['afternoon', 'evening'],
+      ['morning', 'afternoon'], ['morning'],
+    ],
+    max_minutes_per_day: 120,
+    session_minutes: 45,
+    horizon_days: 7,
+    reminder_days: 2,
+    spaced_review: true,
+    default_mode: 'tutor',
+  },
+  confidence: {},
+  instructions: '',
+});
+
+export function createFeatureStore({ persistFilePath = null } = {}) {
+  let state = {
+    courses: {},           // userId -> Course[]
+    roadmaps: {},          // userId -> { [courseId]: Roadmap }
+    sources: {},           // userId -> Source[]
+    chunks: [],            // Chunk[]
+    notes: {},             // userId -> Note[]
+    preferences: {},       // userId -> Prefs
+    layouts: {},           // userId -> Layout
+    events: {},            // userId -> Event[]
+    drafts: {},            // draftId -> { userId, draft }
+    userStreaks: {},       // userId -> Streak
+    studyGroups: {},       // groupId -> Group
+    groupStreaks: {},      // groupId -> GroupStreak
+    communityShares: [],   // Share[]
+    calendarConns: {},     // userId -> Conn
+    graphNodes: {},        // userId -> { [nodeId]: Node }
+    graphEdges: {},        // userId -> { [edgeId]: Edge }
+    reviewHistory: {},     // userId -> ReviewAttempt[]
+  };
+
+  if (persistFilePath) {
+    try {
+      const raw = readFileSync(persistFilePath, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        state = { ...state, ...parsed };
+      }
+    } catch {
+      // Fresh store if file does not exist yet
+    }
+  }
+
+  function flush() {
+    if (!persistFilePath) return;
+    try {
+      mkdirSync(dirname(persistFilePath), { recursive: true });
+      writeFileSync(persistFilePath, JSON.stringify(state, null, 2), 'utf8');
+    } catch {
+      // Non-fatal persistence error
+    }
+  }
+
+  const arrOf = (bucket, userId) => {
+    if (!bucket[userId]) bucket[userId] = [];
+    return bucket[userId];
+  };
+
+  return {
+    // ── Courses / Notebooks (Goal, Duration, Rules) ──────────────
+    async listCourses(userId, { q = null } = {}) {
+      const list = arrOf(state.courses, userId);
+      const needle = q ? String(q).trim().toLowerCase() : '';
+      return list
+        .filter((c) => !needle || c.name.toLowerCase().includes(needle) || (c.goal || '').toLowerCase().includes(needle))
+        .map((c) => ({ ...c }));
+    },
+
+    async getCourse(userId, courseIdOrName) {
+      const list = arrOf(state.courses, userId);
+      const key = String(courseIdOrName || '').trim().toLowerCase();
+      const found = list.find((c) => String(c.id).toLowerCase() === key || c.name.toLowerCase() === key);
+      return found ? { ...found } : null;
+    },
+
+    async createCourse(userId, { name, goal = '', duration_weeks = 4, rules = '' }) {
+      const list = arrOf(state.courses, userId);
+      const cleanName = String(name || '').trim();
+      if (list.some((c) => c.name.toLowerCase() === cleanName.toLowerCase())) {
+        throw Object.assign(new Error('A notebook with this name already exists'), { code: 'COURSE_EXISTS' });
+      }
+      const course = {
+        id: randomUUID(),
+        name: cleanName,
+        goal: String(goal || '').trim(),
+        duration_weeks: Math.max(1, Math.min(52, Number(duration_weeks) || 4)),
+        rules: String(rules || '').trim(),
+        created_at: new Date().toISOString(),
+      };
+      list.push(course);
+      flush();
+      return { ...course };
+    },
+
+    async updateCourse(userId, courseId, patch = {}) {
+      const list = arrOf(state.courses, userId);
+      const course = list.find((c) => String(c.id) === String(courseId));
+      if (!course) return null;
+      if (patch.name !== undefined) course.name = String(patch.name).trim();
+      if (patch.goal !== undefined) course.goal = String(patch.goal).trim();
+      if (patch.duration_weeks !== undefined) {
+        course.duration_weeks = Math.max(1, Math.min(52, Number(patch.duration_weeks) || course.duration_weeks));
+      }
+      if (patch.rules !== undefined) course.rules = String(patch.rules).trim();
+      flush();
+      return { ...course };
+    },
+
+    async deleteCourse(userId, courseId) {
+      const list = arrOf(state.courses, userId);
+      const idx = list.findIndex((c) => String(c.id) === String(courseId));
+      if (idx === -1) return false;
+      list.splice(idx, 1);
+      if (state.roadmaps[userId]) delete state.roadmaps[userId][courseId];
+      flush();
+      return true;
+    },
+
+    // ── Notebook Roadmaps & Week/Day Lessons ─────────────────────
+    async saveNotebookRoadmap(userId, courseId, roadmap) {
+      if (!state.roadmaps[userId]) state.roadmaps[userId] = {};
+      const record = {
+        ...structuredClone(roadmap),
+        roadmap_id: roadmap.roadmap_id || randomUUID(),
+        course_id: courseId,
+        user_id: userId,
+        updated_at: new Date().toISOString(),
+      };
+      state.roadmaps[userId][courseId] = record;
+      flush();
+      return structuredClone(record);
+    },
+
+    async getNotebookRoadmap(userId, courseIdOrName) {
+      const course = await this.getCourse(userId, courseIdOrName);
+      const key = course ? course.id : courseIdOrName;
+      const map = state.roadmaps[userId]?.[key];
+      return map ? structuredClone(map) : null;
+    },
+
+    async listAllUserRoadmaps(userId) {
+      const userMaps = state.roadmaps[userId] || {};
+      return Object.values(userMaps).map((r) => structuredClone(r));
+    },
+
+    async updateRoadmapLessonStatus(userId, courseIdOrName, lessonId, { status, summaryNoteId = null }) {
+      const course = await this.getCourse(userId, courseIdOrName);
+      const key = course ? course.id : courseIdOrName;
+      const roadmap = state.roadmaps[userId]?.[key];
+      if (!roadmap || !Array.isArray(roadmap.lessons)) return null;
+
+      const lesson = roadmap.lessons.find(
+        (l) => String(l.lesson_id) === String(lessonId) || String(l.id) === String(lessonId)
+      );
+      if (!lesson) return null;
+
+      lesson.status = status;
+      if (summaryNoteId) lesson.summary_note_id = summaryNoteId;
+      if (status === 'done') lesson.completed_at = new Date().toISOString();
+      roadmap.updated_at = new Date().toISOString();
+      flush();
+      return { lesson: { ...lesson }, roadmap: structuredClone(roadmap) };
+    },
+
+    // ── Sources & RAG Chunks (with source_ids filtering) ─────────
+    async listSources(userId, courseTag = null) {
+      const all = arrOf(state.sources, userId);
+      if (!courseTag) return all.map((s) => ({ ...s }));
+      return all.filter((s) => s.course === courseTag).map((s) => ({ ...s }));
+    },
+
+    async createSourceWithChunks(userId, { courseTag, fileName, fileType = 'txt', pageCount = 1, chunks = [] }) {
+      const source = {
+        id: randomUUID(),
+        name: fileName,
+        type: fileType,
+        pages: pageCount,
+        course: courseTag,
+        created_at: new Date().toISOString(),
+      };
+      arrOf(state.sources, userId).push(source);
+      for (const c of chunks) {
+        state.chunks.push({
+          chunk_id: randomUUID(),
+          source_id: source.id,
+          user_id: userId,
+          course_tag: courseTag,
+          file_name: fileName,
+          page_number: c.page_number ?? 1,
+          content_text: c.content_text,
+          embedding: c.embedding || null,
+        });
+      }
+      flush();
+      return { ...source };
+    },
+
+    async moveSource(userId, sourceId, courseTag) {
+      const s = arrOf(state.sources, userId).find((x) => String(x.id) === String(sourceId));
+      if (!s) return false;
+      s.course = courseTag;
+      for (const c of state.chunks) {
+        if (c.user_id === userId && String(c.source_id) === String(sourceId)) c.course_tag = courseTag;
+      }
+      flush();
+      return true;
+    },
+
+    async deleteSource(userId, sourceId) {
+      const list = arrOf(state.sources, userId);
+      const idx = list.findIndex((x) => String(x.id) === String(sourceId));
+      if (idx === -1) return false;
+      list.splice(idx, 1);
+      state.chunks = state.chunks.filter((c) => !(c.user_id === userId && String(c.source_id) === String(sourceId)));
+      flush();
+      return true;
+    },
+
+    async searchSourceChunks({ userId, courseTag, queryText = '', queryEmbedding = null, sourceIds = null, topK = 4 }) {
+      const idSet = Array.isArray(sourceIds) && sourceIds.length ? new Set(sourceIds.map(String)) : null;
+      const filtered = state.chunks.filter((c) => {
+        if (c.user_id !== userId) return false;
+        if (courseTag && courseTag !== 'GENERAL' && c.course_tag !== courseTag) return false;
+        if (idSet && !idSet.has(String(c.source_id))) return false;
+        return true;
+      });
+      if (!filtered.length) return [];
+
+      const qWords = String(queryText || '').toLowerCase().split(/\s+/).filter((w) => w.length >= 2);
+
+      const cosine = (a, b) => {
+        if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length || !a.length) return 0;
+        let dot = 0, na = 0, nb = 0;
+        for (let i = 0; i < a.length; i += 1) {
+          dot += a[i] * b[i];
+          na += a[i] * a[i];
+          nb += b[i] * b[i];
+        }
+        return na && nb ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0;
+      };
+
+      const scored = filtered.map((c) => {
+        const vecScore = queryEmbedding && c.embedding ? cosine(queryEmbedding, c.embedding) * 10 : 0;
+        const lower = c.content_text.toLowerCase();
+        const kwScore = qWords.reduce((acc, w) => acc + (lower.includes(w) ? 1 : 0), 0);
+        return { c, score: vecScore + kwScore };
+      });
+      scored.sort((a, b) => b.score - a.score);
+
+      return scored.slice(0, topK).map(({ c, score }) => ({
+        chunk_id: c.chunk_id,
+        source_id: c.source_id,
+        course_tag: c.course_tag,
+        file_name: c.file_name,
+        page_number: c.page_number,
+        content_text: c.content_text,
+        similarity_score: Number(score.toFixed(4)),
+        file: c.file_name,
+        page: c.page_number,
+        excerpt: c.content_text,
+      }));
+    },
+
+    // ── Structured Notes (Lesson Summaries + Quick Saves) ────────
+    async listNotes(userId, { courseTag = null, tag = null } = {}) {
+      const all = arrOf(state.notes, userId);
+      return all
+        .filter((n) => {
+          if (courseTag !== null && courseTag !== undefined && n.course !== courseTag) return false;
+          if (tag && !(n.tags || []).some((t) => t.toLowerCase() === tag.toLowerCase())) return false;
+          return true;
+        })
+        .map((n) => ({ ...n }));
+    },
+
+    async getNoteById(userId, noteId) {
+      const found = arrOf(state.notes, userId).find((n) => String(n.id) === String(noteId));
+      return found ? { ...found } : null;
+    },
+
+    async createNote(userId, note) {
+      const record = {
+        id: randomUUID(),
+        notebook_id: note.notebook_id || note.course || 'general',
+        course: note.course ?? '',
+        title: String(note.title || '').trim(),
+        text: String(note.text || note.content || '').trim(),
+        main_theory: String(note.main_theory || '').trim(),
+        formulas: Array.isArray(note.formulas) ? note.formulas : [],
+        ref_links: Array.isArray(note.ref_links) ? note.ref_links : [],
+        citations: Array.isArray(note.citations) ? note.citations : [],
+        tags: Array.isArray(note.tags)
+          ? [...new Set(note.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean))]
+          : [],
+        chat_id: note.chat_id ?? null,
+        lesson_id: note.lesson_id ?? null,
+        is_finalized: Boolean(note.is_finalized),
+        created: new Date().toISOString().slice(0, 10),
+        created_at: new Date().toISOString(),
+      };
+      arrOf(state.notes, userId).unshift(record);
+      flush();
+      return { ...record };
+    },
+
+    async deleteNote(userId, noteId) {
+      const list = arrOf(state.notes, userId);
+      const idx = list.findIndex((n) => String(n.id) === String(noteId));
+      if (idx === -1) return false;
+      list.splice(idx, 1);
+      flush();
+      return true;
+    },
+
+    // ── Preferences & Modular Dashboard Layout ───────────────────
+    async getPreferences(userId) {
+      return state.preferences[userId]
+        ? structuredClone(state.preferences[userId])
+        : structuredClone(DEFAULT_USER_PREFERENCES);
+    },
+    async savePreferences(userId, prefs) {
+      state.preferences[userId] = structuredClone(prefs);
+      flush();
+      return true;
+    },
+    async getLayout(userId) {
+      return state.layouts[userId] !== undefined ? structuredClone(state.layouts[userId]) : null;
+    },
+    async saveLayout(userId, layout) {
+      state.layouts[userId] = structuredClone(layout);
+      flush();
+      return true;
+    },
+
+    // ── Study Events & Weekly Plan Drafts ────────────────────────
+    async listEvents(userId) {
+      return arrOf(state.events, userId).map((e) => ({ ...e }));
+    },
+    async createEvent(userId, ev) {
+      const record = {
+        id: randomUUID(),
+        title: ev.title,
+        course: ev.course || '',
+        course_id: ev.course_id || null,
+        lesson_id: ev.lesson_id || null,
+        date: ev.date,
+        time: ev.time || '09:00',
+        minutes: Number(ev.minutes ?? 45),
+        description: ev.description || '',
+        kind: ev.kind || 'activity',
+        status: ev.status || 'todo',
+        plan_id: ev.plan_id ?? null,
+      };
+      arrOf(state.events, userId).push(record);
+      flush();
+      return { ...record };
+    },
+    async updateEventStatus(userId, eventId, status) {
+      const ev = arrOf(state.events, userId).find((e) => String(e.id) === String(eventId));
+      if (!ev) return null;
+      ev.status = status;
+      flush();
+      return { ...ev };
+    },
+    async moveEvent(userId, eventId, patch) {
+      const ev = arrOf(state.events, userId).find((e) => String(e.id) === String(eventId));
+      if (!ev) return null;
+      if (patch.title !== undefined) ev.title = patch.title;
+      if (patch.course !== undefined) ev.course = patch.course;
+      if (patch.date !== undefined) ev.date = patch.date;
+      if (patch.time !== undefined) ev.time = patch.time;
+      if (patch.minutes !== undefined) ev.minutes = Number(patch.minutes);
+      if (patch.plan_id !== undefined) ev.plan_id = patch.plan_id;
+      flush();
+      return { ...ev };
+    },
+    async deleteEvent(userId, eventId) {
+      const list = arrOf(state.events, userId);
+      const idx = list.findIndex((e) => String(e.id) === String(eventId));
+      if (idx === -1) return { deleted: false, reason: 'not_found' };
+      if (list[idx].kind === 'deadline') return { deleted: false, reason: 'deadline' };
+      list.splice(idx, 1);
+      flush();
+      return { deleted: true };
+    },
+    async savePlanDraft(userId, draft) {
+      state.drafts[draft.id] = { userId, draft: structuredClone(draft) };
+      flush();
+      return draft;
+    },
+    async getPlanDraft(userId, draftId) {
+      const entry = state.drafts[draftId];
+      if (!entry || entry.userId !== userId) return null;
+      return structuredClone(entry.draft);
+    },
+    async deletePlanDraft(userId, draftId) {
+      const entry = state.drafts[draftId];
+      if (!entry || entry.userId !== userId) return false;
+      delete state.drafts[draftId];
+      flush();
+      return true;
+    },
+
+    // ── Streaks, Study Groups & Leaderboard ──────────────────────
+    async getUserStreak(userId) {
+      return state.userStreaks[userId]
+        ? { ...state.userStreaks[userId] }
+        : { current_streak: 0, longest_streak: 0, last_completed_date: null };
+    },
+    async upsertUserStreak(userId, streak) {
+      state.userStreaks[userId] = {
+        current_streak: Number(streak.current_streak || 0),
+        longest_streak: Number(streak.longest_streak || 0),
+        last_completed_date: streak.last_completed_date || null,
+      };
+      flush();
+      return { ...state.userStreaks[userId] };
+    },
+    async createStudyGroup(userId, { name, isPublic = true }) {
+      const groupId = randomUUID();
+      const inviteCode = groupId.slice(0, 8).toUpperCase();
+      const group = {
+        group_id: groupId,
+        name: String(name || 'Study Group').trim(),
+        is_public: Boolean(isPublic),
+        owner_id: userId,
+        invite_code: inviteCode,
+        member_ids: [userId],
+        created_at: new Date().toISOString(),
+      };
+      state.studyGroups[groupId] = group;
+      state.groupStreaks[groupId] = {
+        current_group_streak: 0,
+        longest_group_streak: 0,
+        last_all_completed_date: null,
+      };
+      flush();
+      return {
+        group_id: group.group_id,
+        name: group.name,
+        is_public: group.is_public,
+        owner_id: group.owner_id,
+        invite_code: group.invite_code,
+        member_count: 1,
+      };
+    },
+    async joinStudyGroup(userId, groupIdOrCode) {
+      const target =
+        state.studyGroups[groupIdOrCode] ||
+        Object.values(state.studyGroups).find(
+          (g) => g.invite_code === String(groupIdOrCode).toUpperCase()
+        );
+      if (!target) return null;
+      if (!target.member_ids.includes(userId)) target.member_ids.push(userId);
+      flush();
+      return {
+        group_id: target.group_id,
+        name: target.name,
+        is_public: target.is_public,
+        member_count: target.member_ids.length,
+      };
+    },
+    async isGroupMember(userId, groupId) {
+      const g = state.studyGroups[groupId];
+      return Boolean(g && g.member_ids.includes(userId));
+    },
+    async listUserStudyGroups(userId) {
+      return Object.values(state.studyGroups)
+        .filter((g) => g.member_ids.includes(userId))
+        .map((g) => ({
+          group_id: g.group_id,
+          name: g.name,
+          is_public: g.is_public,
+          invite_code: g.invite_code,
+          member_count: g.member_ids.length,
+          ...(state.groupStreaks[g.group_id] || {
+            current_group_streak: 0,
+            longest_group_streak: 0,
+            last_all_completed_date: null,
+          }),
+        }));
+    },
+    async getGroupMemberStreaks(groupId) {
+      const g = state.studyGroups[groupId];
+      if (!g) return [];
+      return g.member_ids.map((uid) => ({
+        user_id: uid,
+        ...(state.userStreaks[uid] || { current_streak: 0, longest_streak: 0, last_completed_date: null }),
+      }));
+    },
+    async upsertGroupStreak(groupId, streak) {
+      state.groupStreaks[groupId] = {
+        current_group_streak: Number(streak.current_group_streak || 0),
+        longest_group_streak: Number(streak.longest_group_streak || 0),
+        last_all_completed_date: streak.last_all_completed_date || null,
+      };
+      flush();
+      return { ...state.groupStreaks[groupId] };
+    },
+    async getGroupStreakLeaderboard(limit = 20) {
+      return Object.values(state.studyGroups)
+        .filter((g) => g.is_public)
+        .map((g) => ({
+          group_id: g.group_id,
+          name: g.name,
+          member_count: g.member_ids.length,
+          ...(state.groupStreaks[g.group_id] || {
+            current_group_streak: 0,
+            longest_group_streak: 0,
+            last_all_completed_date: null,
+          }),
+        }))
+        .sort((a, b) => b.current_group_streak - a.current_group_streak || b.longest_group_streak - a.longest_group_streak)
+        .slice(0, limit);
+    },
+
+    // ── Community Sharing & Calendar Sync ────────────────────────
+    async listCommunityShares({ visibility = 'public', groupId = null, shareType = null, course = null, q = null } = {}) {
+      return state.communityShares.filter((s) => {
+        if (groupId) {
+          if (s.group_id !== groupId) return false;
+        } else if (visibility && s.visibility !== visibility) {
+          return false;
+        }
+        if (shareType && s.share_type !== shareType) return false;
+        if (course && s.course_tag.toLowerCase() !== course.toLowerCase()) return false;
+        if (q) {
+          const needle = q.toLowerCase();
+          const hay = `${s.title} ${s.description} ${s.course_tag} ${(s.tags || []).join(' ')}`.toLowerCase();
+          if (!hay.includes(needle)) return false;
+        }
+        return true;
+      });
+    },
+    async createCommunityShare(userId, share) {
+      const record = {
+        id: randomUUID(),
+        author_id: userId,
+        author: share.author || 'Student',
+        group_id: share.group_id || null,
+        share_type: share.share_type || 'notes',
+        visibility: share.group_id ? 'group' : (share.visibility || 'public'),
+        title: share.title,
+        course_tag: share.course_tag || '',
+        category: share.category || 'Summary',
+        tags: Array.isArray(share.tags) ? share.tags : [],
+        description: share.description || '',
+        payload: share.payload || {},
+        created_at: new Date().toISOString(),
+      };
+      state.communityShares.unshift(record);
+      flush();
+      return { ...record };
+    },
+    async deleteCommunityShare(userId, shareId) {
+      const idx = state.communityShares.findIndex((s) => s.id === shareId && s.author_id === userId);
+      if (idx === -1) return false;
+      state.communityShares.splice(idx, 1);
+      flush();
+      return true;
+    },
+    async getCalendarConnection(userId) {
+      return state.calendarConns[userId] ? { ...state.calendarConns[userId] } : null;
+    },
+    async saveCalendarConnection(userId, conn) {
+      state.calendarConns[userId] = { ...conn, user_id: userId, updated_at: new Date().toISOString() };
+      flush();
+      return { ...state.calendarConns[userId] };
+    },
+
+    // ── Knowledge Graph Fallback & Review History ────────────────
+    async upsertGraphNodesAndEdges(userId, nodesArr = [], edgesArr = []) {
+      if (!state.graphNodes[userId]) state.graphNodes[userId] = {};
+      if (!state.graphEdges[userId]) state.graphEdges[userId] = {};
+      for (const n of nodesArr) state.graphNodes[userId][n.id] = { ...n };
+      for (const e of edgesArr) state.graphEdges[userId][e.id] = { ...e };
+      flush();
+    },
+    async getKnowledgeSubgraph(userId, courseTag = null) {
+      const nMap = state.graphNodes[userId] || {};
+      const eMap = state.graphEdges[userId] || {};
+      const nodesOut = Object.values(nMap).filter(
+        (n) => !courseTag || courseTag === 'GENERAL' || n.course_tag === courseTag
+      );
+      const ids = new Set(nodesOut.map((n) => n.id));
+      const edgesOut = Object.values(eMap).filter((e) => ids.has(e.fromNode) && ids.has(e.toNode));
+      return { nodes: nodesOut, edges: edgesOut };
+    },
+    async updateNodeMastery(userId, nodeId, deltaScore) {
+      const node = state.graphNodes[userId]?.[nodeId];
+      if (!node) return null;
+      const prev = Number(node.mastery_score ?? 0.5);
+      node.mastery_score = Number(Math.max(0, Math.min(1, prev + deltaScore)).toFixed(2));
+      flush();
+      return { ...node };
+    },
+    async recordReviewAttempt(userId, attempt) {
+      const record = { id: randomUUID(), ...attempt, created_at: new Date().toISOString() };
+      arrOf(state.reviewHistory, userId).unshift(record);
+      flush();
+      return record;
+    },
+    async listReviewHistory(userId, courseTag = null) {
+      return arrOf(state.reviewHistory, userId)
+        .filter((r) => !courseTag || r.course === courseTag)
+        .map((r) => ({ ...r }));
+    },
+  };
+}

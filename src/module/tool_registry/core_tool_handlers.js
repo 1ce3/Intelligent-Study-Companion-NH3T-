@@ -14,6 +14,7 @@
 import {
   CORE_TOOL_NAMES,
   DEFAULT_PUBLIC_TOOL_SCHEMAS,
+  ARCHIVED_TOOL_SCHEMAS,
   sanitizePublicToolSchema,
   validateAndSanitizeToolArgs,
 } from './schema_catalog.js';
@@ -22,6 +23,7 @@ import {
   executeInSandbox,
 } from './sandbox_executor.js';
 import { createToolAuditLogger } from './tool_audit_logger.js';
+import { isAllowedExternalUrl } from '../security/guardrails.js';
 import { randomUUID } from 'node:crypto';
 
 /**
@@ -38,6 +40,7 @@ import { randomUUID } from 'node:crypto';
  */
 export function createCoreToolHandlers({
   storagePort,
+  featureStore = null,
   aiClientPort = null,
   knowledgeGraphEngine = null,
   studyGamificationEngine = null,
@@ -46,15 +49,12 @@ export function createCoreToolHandlers({
     /**
      * Tool 1: `search_study_materials`
      * Input: `{ course_tag: str, query: str, top_k: int }`
-     * Action: Generates optional query embedding and searches `document_chunks` via `storagePort`.
+     * Action: Searches uploaded chunks (filtered by `context.sourceIds` when set) via featureStore and/or storagePort.
      */
     async [CORE_TOOL_NAMES.SEARCH_STUDY_MATERIALS](args, context) {
-      if (!storagePort || typeof storagePort.searchDocumentChunks !== 'function') {
-        throw new Error('Database adapter missing searchDocumentChunks() implementation.');
-      }
-
       const courseTag = args.course_tag || context.courseTag || 'GENERAL';
       const topK = Math.min(10, Math.max(1, Number(args.top_k ?? 4)));
+      const sourceIds = Array.isArray(context.sourceIds) && context.sourceIds.length ? context.sourceIds : null;
 
       let queryEmbedding = null;
       if (aiClientPort && typeof aiClientPort.generateEmbeddings === 'function') {
@@ -64,13 +64,27 @@ export function createCoreToolHandlers({
         }
       }
 
-      const rawChunks = await storagePort.searchDocumentChunks({
-        userId: context.userId,
-        courseTag,
-        queryText: args.query,
-        queryEmbedding,
-        topK,
-      });
+      let rawChunks = [];
+      if (featureStore && typeof featureStore.searchSourceChunks === 'function') {
+        rawChunks = await featureStore.searchSourceChunks({
+          userId: context.userId,
+          courseTag,
+          queryText: args.query,
+          queryEmbedding,
+          sourceIds,
+          topK,
+        });
+      }
+      if (rawChunks.length === 0 && storagePort && typeof storagePort.searchDocumentChunks === 'function') {
+        rawChunks = await storagePort.searchDocumentChunks({
+          userId: context.userId,
+          courseTag,
+          queryText: args.query,
+          queryEmbedding,
+          sourceIds,
+          topK,
+        });
+      }
 
       const normalizedChunks = (Array.isArray(rawChunks) ? rawChunks : []).map((c) => ({
         chunk_id: c.chunk_id || c.id || null,
@@ -322,7 +336,95 @@ export function createCoreToolHandlers({
     },
 
     /**
-     * Extended Tool 7: `start_study_minigame` (Gamified Quick-Study Challenge)
+     * Active Tool: `complete_roadmap_lesson`
+     * Confirms lesson completion -> ticks off roadmap lesson + saves structured summary note
+     * (main_theory, formulas, ref_links, subject tags) + updates Knowledge Graph.
+     */
+    async [CORE_TOOL_NAMES.COMPLETE_ROADMAP_LESSON](args, context) {
+      const courseTag = args.course_tag || context.courseTag || 'GENERAL';
+      const lessonId = String(args.lesson_id || '').trim();
+      const title = String(args.lesson_title || 'Lesson Summary').trim();
+      const mainTheory = String(args.main_theory || '').trim();
+      const formulas = Array.isArray(args.formulas) ? args.formulas.map(String).filter(Boolean) : [];
+      const refLinks = Array.isArray(args.ref_links)
+        ? args.ref_links.map(String).filter((u) => isAllowedExternalUrl(u))
+        : [];
+      const tags = Array.isArray(args.tags)
+        ? [...new Set(args.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean))]
+        : [courseTag.toLowerCase()];
+
+      const formattedText = [
+        `## ${title}`,
+        '',
+        '### Main Theory',
+        mainTheory,
+        formulas.length ? `\n### Key Formulas\n${formulas.map((f) => `- \`${f}\``).join('\n')}` : '',
+        refLinks.length ? `\n### Reference Links\n${refLinks.map((u) => `- ${u}`).join('\n')}` : '',
+      ].filter(Boolean).join('\n');
+
+      let savedNote = null;
+      let tickedLesson = null;
+
+      if (featureStore && typeof featureStore.createNote === 'function') {
+        savedNote = await featureStore.createNote(context.userId, {
+          notebook_id: courseTag,
+          course: courseTag,
+          title,
+          text: formattedText,
+          main_theory: mainTheory,
+          formulas,
+          ref_links: refLinks,
+          tags,
+          chat_id: context.sessionId || null,
+          lesson_id: lessonId,
+          is_finalized: true,
+        });
+      }
+
+      if (featureStore && typeof featureStore.updateRoadmapLessonStatus === 'function') {
+        const ack = await featureStore.updateRoadmapLessonStatus(context.userId, courseTag, lessonId, {
+          status: 'done',
+          summaryNoteId: savedNote?.id || null,
+        });
+        tickedLesson = ack?.lesson || null;
+      }
+
+      if (knowledgeGraphEngine && typeof knowledgeGraphEngine.ingestNodeWithAutoLinks === 'function') {
+        await knowledgeGraphEngine.ingestNodeWithAutoLinks({
+          userId: context.userId,
+          courseTag,
+          node: {
+            id: savedNote ? `note_${savedNote.id}` : `lesson_${lessonId}`,
+            node_type: 'note',
+            title,
+            content: `${mainTheory} ${formulas.join(' ')}`,
+            tags,
+            mastery_score: 0.75,
+          },
+        }).catch(() => {});
+      }
+
+      return {
+        acknowledged: true,
+        course_tag: courseTag,
+        lesson_id: lessonId,
+        lesson_ticked: Boolean(tickedLesson),
+        summary_note: savedNote,
+        ui_widget: {
+          widget_type: 'lesson_completed',
+          course_tag: courseTag,
+          lesson_id: lessonId,
+          lesson_title: title,
+          summary_note_id: savedNote?.id || null,
+          tags,
+          formulas,
+          ref_links: refLinks,
+        },
+      };
+    },
+
+    /**
+     * Extended Tool 7 (Archived): `start_study_minigame`
      */
     async [CORE_TOOL_NAMES.START_STUDY_MINIGAME](args, context) {
       if (
@@ -372,28 +474,45 @@ export function createCoreToolHandlers({
  */
 export function createToolRegistry({
   storagePort,
+  featureStore = null,
   aiClientPort = null,
   knowledgeGraphEngine = null,
   studyGamificationEngine = null,
   timeoutMs = DEFAULT_TOOL_TIMEOUT_MS,
+  includeArchivedTools = false,
+  allowArchivedExecution = true,
 } = {}) {
   const schemasMap = new Map();
+  const archivedSchemasMap = new Map();
   const handlersMap = new Map();
   const auditLogger = createToolAuditLogger(storagePort);
 
-  // Register default schemas and core handlers
   const defaultHandlers = createCoreToolHandlers({
     storagePort,
+    featureStore,
     aiClientPort,
     knowledgeGraphEngine,
     studyGamificationEngine,
   });
 
-  for (const schema of DEFAULT_PUBLIC_TOOL_SCHEMAS) {
+  const activeSchemas = includeArchivedTools
+    ? [...DEFAULT_PUBLIC_TOOL_SCHEMAS, ...ARCHIVED_TOOL_SCHEMAS]
+    : DEFAULT_PUBLIC_TOOL_SCHEMAS;
+
+  for (const schema of activeSchemas) {
     const cleanSchema = sanitizePublicToolSchema(schema);
     schemasMap.set(cleanSchema.name, cleanSchema);
     if (defaultHandlers[cleanSchema.name]) {
       handlersMap.set(cleanSchema.name, defaultHandlers[cleanSchema.name]);
+    }
+  }
+  if (!includeArchivedTools && allowArchivedExecution) {
+    for (const schema of ARCHIVED_TOOL_SCHEMAS) {
+      const cleanSchema = sanitizePublicToolSchema(schema);
+      archivedSchemasMap.set(cleanSchema.name, cleanSchema);
+      if (defaultHandlers[cleanSchema.name]) {
+        handlersMap.set(cleanSchema.name, defaultHandlers[cleanSchema.name]);
+      }
     }
   }
 
@@ -432,7 +551,7 @@ export function createToolRegistry({
      * @returns {Promise<{ status: 'success'|'error', result: Object, latencyMs: number }>}
      */
     async executeToolSafely(toolName, rawArgs = {}, context = {}) {
-      const schemaDef = schemasMap.get(toolName);
+      const schemaDef = schemasMap.get(toolName) || archivedSchemasMap.get(toolName);
       const handlerFn = handlersMap.get(toolName);
 
       if (!schemaDef || !handlerFn) {

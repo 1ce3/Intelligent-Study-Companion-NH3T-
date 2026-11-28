@@ -92,7 +92,7 @@ test('Server: tool turn (flashcards, args streamed in pieces) emits tool_start/t
   });
 });
 
-test('Server: roadmap / dot-map / minigame widgets and the Pomodoro client_command reach the stream', async () => {
+test('Server: roadmap & dot-map widgets reach the stream; pruned Pomodoro/Minigame tools are blocked', async () => {
   await withStack(async ({ appUrl }) => {
     const pick = async (msg, type) => (await chat(appUrl, `s_${type}_${msg.split(' ')[1]}`, { message: msg })).packets.filter((p) => p.type === type);
 
@@ -102,16 +102,14 @@ test('Server: roadmap / dot-map / minigame widgets and the Pomodoro client_comma
 
     const [map] = await pick('show map', 'ui_widget');
     assert.equal(map.data.widget_type, 'dot_map_canvas');
-    assert.deepEqual(map.data.nodes, []); // memory storage has no knowledge graph yet
+    assert.ok(Array.isArray(map.data.nodes));
 
-    const [game] = await pick('play game', 'ui_widget');
-    assert.equal(game.data.widget_type, 'minigame_card');
-    assert.equal(game.data.game_type, 'boss_quiz');
+    // Pruned tools (start_study_minigame / manage_focus_session) are disabled on the live server
+    const gameWidgets = await pick('play game', 'ui_widget');
+    assert.equal(gameWidgets.filter((w) => w.data.widget_type === 'minigame_card').length, 0);
 
-    const [cmd] = await pick('start focus', 'client_command');
-    assert.equal(cmd.data.command, 'start_pomodoro');
-    assert.equal(cmd.data.duration_minutes, 1);
-    assert.equal(cmd.data.task_label, 'Read chapter 2');
+    const focusCmds = await pick('start focus', 'client_command');
+    assert.equal(focusCmds.length, 0);
   });
 });
 
