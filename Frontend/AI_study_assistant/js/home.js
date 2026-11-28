@@ -159,7 +159,7 @@ async function renderContinue(el) {
   el.innerHTML = `<div class="continue">
       <i class="spine" style="--h:${courseHue(nb.course)};height:48px" aria-hidden="true"></i>
       <div class="grow"><span class="hand">${esc(nb.name)}</span>
-        <p class="muted">${nextTitle ? `Next up: <b>${esc(nextTitle)}</b>` : "Pick up where you left off."}${total ? ` · ${done}/${total} concepts` : ""}</p></div>
+        <p class="muted">${nextTitle ? `Next up: <b>${esc(lessonTitle(nextTitle, nb.course))}</b>` : "Pick up where you left off."}${total ? ` · ${done}/${total} concepts` : ""}</p></div>
       ${nextTitle ? `<button type="button" class="btn primary" data-resume="${esc(nb.id)}" data-lesson="${esc(next?.lesson_id || "")}" data-title="${esc(nextTitle)}">Resume lesson ${ico("arrow-right")}</button>`
         : `<a class="btn primary" href="#/nb/${esc(nb.id)}">Open notebook ${ico("arrow-right")}</a>`}</div>`;
 }
