@@ -25,11 +25,11 @@ import { dirname } from 'node:path';
 export const DEFAULT_USER_PREFERENCES = Object.freeze({
   profile: { display_name: 'Student', program: '', year: '' },
   study: {
-    availability: [
-      ['evening'], ['evening'], ['evening'], ['evening'], ['afternoon', 'evening'],
-      ['morning', 'afternoon'], ['morning'],
+    availability: [   // khoảng giờ rảnh mỗi thứ (Thứ Hai..Chủ nhật) – planner/study_prefs.js
+      ['19:00-22:00'], ['19:00-22:00'], ['19:00-22:00'], ['19:00-22:00'], ['14:00-17:00', '19:00-22:00'],
+      ['08:00-11:00', '14:00-17:00'], ['08:00-11:00'],
     ],
-    max_minutes_per_day: 120,
+    max_minutes_per_day: 135,
     session_minutes: 45,
     horizon_days: 7,
     reminder_days: 2,

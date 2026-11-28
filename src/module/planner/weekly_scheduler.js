@@ -1,56 +1,18 @@
 /**
- * Deterministic Weekly Study Planner Algorithm (R2)
+ * Deterministic Weekly Study Planner
  * Path: src/module/planner/weekly_scheduler.js
  *
- * Strictly honors EVERY Profile › Personalize preference from `Frontend/AI_study_assistant/js/profile.js`
- * and `Frontend/shared/api.js` (`GET/PUT /api/me/preferences`), combined with per-notebook Roadmaps:
- *
- * 1. Exact Time Windows (`availability[0..6]` Mon..Sun):
- *    - `morning`   : 08:00 – 11:00 (180 min)
- *    - `afternoon` : 14:00 – 17:00 (180 min)
- *    - `evening`   : 19:00 – 22:00 (180 min)
- *    Sessions are ONLY placed inside enabled free windows; today skips slots `<= now`.
- * 2. Exact Limits & Breaks:
- *    - `session_minutes` (25 | 45 | 60 | 90) — lessons longer than this split cleanly into parts.
- *    - `max_minutes_per_day` (60 – 360) — strict daily cap (deadlines do not consume daily study minutes).
- *    - Transition break between sessions in the same block: 5 min if `minutes <= 25`, else 10 min.
- * 3. Learner Model (`confidence[course]` = 1..5):
- *    - Courses rated 1–2 ("Lost" / "Shaky") are ranked earlier AND their deadlines get 2 prep sessions instead of 1.
- * 4. Selected Notebook Roadmaps + Sources + Deadlines:
- *    - Pulls upcoming deadlines (strictly before due date) + next uncompleted `roadmap_lessons`
- *      from the student's chosen notebooks (`notebook_ids`/`course_ids`, respecting prerequisite order)
- *      + selected sources when a notebook has no roadmap yet.
- * 5. Spaced Review (`spaced_review === true`):
- *    - Adds short "Recall" sessions (+1 day and +3 days later, duration `max(20, round(session_minutes/2 / 5)*5)`).
- * 6. Weekly Review Quiz:
- *    - Places one 30-min "Weekly review quiz" in the last available free slot of the 7-day window.
- * 7. Transparency & Safety:
- *    - Never mutates `/api/events` on draft; unplaceable items are reported in `unplaced[]` with exact reasons.
- *    - `validateDraftItem()` re-validates 7-day bounds and time clashes on `approve`.
+ * Giờ rảnh = khoảng giờ theo từng thứ (planner/study_prefs.js; khối cũ morning/afternoon/evening được đổi sang khoảng giờ).
+ * Phiên 45 hoặc 90 phút, giới hạn ngày 90–360 phút theo bước 45. Luật xếp lịch A–F ghi ở buildWeeklyDraft.
+ * Không sửa /api/events khi tạo nháp; mục không xếp được nằm trong `unplaced[]` kèm lý do; validateDraftItem kiểm lại lúc approve.
  */
 
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_USER_PREFERENCES } from '../storage/feature_store.js';
+import { dayWindows, normalizeStudy, isValidAvailability, studyError, SESSION_CHOICES, DAILY_MIN, DAILY_MAX } from './study_prefs.js';
 
 export const PLAN_DAYS = 7;
-
-// Exact match with `Frontend/AI_study_assistant/js/profile.js` BLOCKS & `api.js` PREF_BLOCKS
-export const BLOCK_START_MINUTES = Object.freeze({
-  morning: 8 * 60,     // 08:00 – 11:00
-  afternoon: 14 * 60,  // 14:00 – 17:00
-  evening: 19 * 60,    // 19:00 – 22:00
-});
-
-export const BLOCK_DURATION_MINUTES = 180; // 3 hours per block
-
-export const BLOCK_END_MINUTES = Object.freeze({
-  morning: BLOCK_START_MINUTES.morning + BLOCK_DURATION_MINUTES,     // 11:00
-  afternoon: BLOCK_START_MINUTES.afternoon + BLOCK_DURATION_MINUTES, // 17:00
-  evening: BLOCK_START_MINUTES.evening + BLOCK_DURATION_MINUTES,     // 22:00
-});
-
-export const ALLOWED_SESSION_MINUTES = Object.freeze([25, 45, 60, 90]);
-export const ALLOWED_BLOCKS = Object.freeze(['morning', 'afternoon', 'evening']);
+export const ALLOWED_SESSION_MINUTES = SESSION_CHOICES;
 
 export function formatLocalDate(d = new Date()) {
   const y = d.getFullYear();
@@ -87,55 +49,27 @@ export function intervalsOverlap(startA, endA, startB, endB) {
 }
 
 /**
- * Validates `PUT /api/me/preferences` payload strictly on the server (R7).
+ * Validates `PUT /api/me/preferences` payload strictly on the server (R7). Dữ liệu cũ được chuẩn hóa trước khi kiểm.
  */
 export function validatePreferencesPayload(prefs) {
   if (!prefs || typeof prefs !== 'object') return { valid: false, error: 'Preferences must be an object' };
   const s = prefs.study;
   if (s) {
-    if (s.availability !== undefined) {
-      if (!Array.isArray(s.availability) || s.availability.length !== 7) {
-        return { valid: false, error: 'availability must have 7 day entries (Mon–Sun)' };
-      }
-      for (const day of s.availability) {
-        if (!Array.isArray(day) || day.some((b) => !ALLOWED_BLOCKS.includes(b))) {
-          return { valid: false, error: 'availability blocks must be morning, afternoon, or evening' };
-        }
-      }
-    }
-    if (s.max_minutes_per_day !== undefined) {
-      const m = Number(s.max_minutes_per_day);
-      if (!Number.isFinite(m) || m < 60 || m > 360) {
-        return { valid: false, error: 'max_minutes_per_day must be between 60 and 360' };
-      }
-    }
-    if (s.session_minutes !== undefined) {
-      const sm = Number(s.session_minutes);
-      if (!ALLOWED_SESSION_MINUTES.includes(sm)) {
-        return { valid: false, error: 'session_minutes must be 25, 45, 60, or 90' };
-      }
-    }
+    const err = studyError(normalizeStudy(s));
+    if (err) return { valid: false, error: err };
     if (s.reminder_days !== undefined) {
       const rd = Number(s.reminder_days);
-      if (!Number.isInteger(rd) || rd < 1 || rd > 7) {
-        return { valid: false, error: 'reminder_days must be between 1 and 7' };
-      }
+      if (!Number.isInteger(rd) || rd < 1 || rd > 7) return { valid: false, error: 'reminder_days must be between 1 and 7' };
     }
-    if (s.default_mode !== undefined && !['answer', 'tutor'].includes(s.default_mode)) {
-      return { valid: false, error: 'default_mode must be answer or tutor' };
-    }
+    if (s.default_mode !== undefined && !['answer', 'tutor'].includes(s.default_mode)) return { valid: false, error: 'default_mode must be answer or tutor' };
   }
   if (prefs.confidence && typeof prefs.confidence === 'object') {
     for (const [k, v] of Object.entries(prefs.confidence)) {
       const n = Number(v);
-      if (!Number.isInteger(n) || n < 1 || n > 5) {
-        return { valid: false, error: `confidence for "${k}" must be an integer 1–5` };
-      }
+      if (!Number.isInteger(n) || n < 1 || n > 5) return { valid: false, error: `confidence for "${k}" must be an integer 1–5` };
     }
   }
-  if (typeof prefs.instructions === 'string' && prefs.instructions.length > 2000) {
-    return { valid: false, error: 'Instructions must be 2000 characters or fewer' };
-  }
+  if (typeof prefs.instructions === 'string' && prefs.instructions.length > 2000) return { valid: false, error: 'Instructions must be 2000 characters or fewer' };
   return { valid: true };
 }
 
@@ -232,71 +166,57 @@ export function subtractIntervals(freeWindows = [], busyIntervals = []) {
 }
 
 /**
- * Computes weekly usable capacity (matching `profile.js` line 116) and per-day open windows.
+ * Khoảng trống trong ngày (giờ rảnh − sự kiện đã có − 10 phút nghỉ) + giới hạn phút học / ngày.
+ * Phiên 90 chiếm 100 phút (45 + nghỉ 10 + 45). Chỉ buổi học (kind "study") tính vào giới hạn ngày.
+ * Luật E: không xếp cùng notebook liền nhau nếu còn chỗ khác (allocate trả null khi chỉ còn chỗ liền kề, trừ khi cho phép).
  */
+const BREAK_MIN = 10;
+const footprint = (minutes) => minutes + (minutes >= 90 ? BREAK_MIN : 0);
 function createCalendarAllocator({ days, todayStr, nowMinutes, availability, maxPerDay, existingEvents }) {
-  const freeWindowsByDay = new Map();
-  const usedMinutesByDay = new Map();
-  const coursesCountByDay = new Map();
-
+  const free = new Map(), used = new Map(), placed = new Map();
   for (const dateStr of days) {
-    const dayBlocks = availability[weekdayIndex(dateStr)] || [];
-    const baseWindows = ALLOWED_BLOCKS
-      .filter((b) => dayBlocks.includes(b))
-      .map((b) => ({
-        start: dateStr === todayStr ? Math.max(BLOCK_START_MINUTES[b], nowMinutes) : BLOCK_START_MINUTES[b],
-        end: BLOCK_END_MINUTES[b],
-      }))
-      .filter((w) => w.start < w.end);
-
-    // Deadlines are due-date milestones, NOT study-time blocks (matches Frontend `api.js` line 908)
-    const dayBusy = [];
-    let existingMinutes = 0;
-    for (const ev of existingEvents) {
-      if (ev.date !== dateStr || ev.status === 'done' || ev.kind === 'deadline') continue;
-      const start = timeToMinutes(ev.time || '08:00');
-      const len = Number(ev.minutes || 60);
-      const gap = len <= 25 ? 5 : 10;
-      dayBusy.push({ start, end: start + len + gap });
-      existingMinutes += len;
+    let wins = dayWindows(availability[weekdayIndex(dateStr)] || []);
+    if (dateStr === todayStr) {
+      const from = Math.ceil(nowMinutes / 15) * 15;
+      wins = wins.map((w) => ({ start: Math.max(w.start, from), end: w.end })).filter((w) => w.start < w.end);
     }
-
-    freeWindowsByDay.set(dateStr, subtractIntervals(baseWindows, dayBusy));
-    usedMinutesByDay.set(dateStr, existingMinutes);
-    coursesCountByDay.set(dateStr, new Map());
+    const busy = [], plc = [];
+    let mins = 0;
+    for (const ev of existingEvents) {
+      if (ev.date !== dateStr || ev.status === 'done' || ev.kind === 'deadline' || !ev.time) continue;   // deadline = mốc, không chiếm giờ
+      const start = timeToMinutes(ev.time), len = Number(ev.minutes || 60);
+      busy.push({ start, end: start + len + BREAK_MIN });
+      if (ev.kind === 'study') { mins += len; plc.push({ start, end: start + len, course: ev.course }); }
+    }
+    free.set(dateStr, subtractIntervals(wins, busy));
+    used.set(dateStr, mins);
+    placed.set(dateStr, plc);
   }
-
+  const adjacentSame = (dateStr, start, end, course) => course && (placed.get(dateStr) || []).some(
+    (p) => p.course === course && (Math.abs(p.end + BREAK_MIN - start) <= 1 || Math.abs(end + BREAK_MIN - p.start) <= 1));
+  const findSlot = (dateStr, minutes, course, allowAdjacent) => {
+    if ((used.get(dateStr) || 0) + minutes > maxPerDay) return null;
+    const need = footprint(minutes);
+    for (const [i, w] of (free.get(dateStr) || []).entries()) {
+      if (w.end - w.start < need) continue;
+      if (!allowAdjacent && adjacentSame(dateStr, w.start, w.start + need, course)) continue;
+      return { i, start: w.start, need };
+    }
+    return null;
+  };
   return {
-    getUsedMinutes: (dateStr) => usedMinutesByDay.get(dateStr) || 0,
-    getCourseCountOnDay: (dateStr, course) => coursesCountByDay.get(dateStr)?.get(course) || 0,
-    canFit(dateStr, durationMinutes) {
-      if ((usedMinutesByDay.get(dateStr) || 0) + durationMinutes > maxPerDay) return false;
-      const wins = freeWindowsByDay.get(dateStr) || [];
-      return wins.some((w) => w.end - w.start >= durationMinutes);
-    },
-    allocate(dateStr, durationMinutes, course) {
-      const used = usedMinutesByDay.get(dateStr) || 0;
-      if (used + durationMinutes > maxPerDay) return null;
-
-      const wins = freeWindowsByDay.get(dateStr) || [];
-      const winIdx = wins.findIndex((w) => w.end - w.start >= durationMinutes);
-      if (winIdx === -1) return null;
-
-      const chosen = wins[winIdx];
-      const start = chosen.start;
-      const breakMins = durationMinutes <= 25 ? 5 : 10;
-      const nextStart = start + durationMinutes + breakMins;
-
-      if (nextStart >= chosen.end) {
-        wins.splice(winIdx, 1);
-      } else {
-        wins[winIdx] = { start: nextStart, end: chosen.end };
-      }
-
-      usedMinutesByDay.set(dateStr, used + durationMinutes);
-      const cMap = coursesCountByDay.get(dateStr);
-      if (cMap && course) cMap.set(course, (cMap.get(course) || 0) + 1);
-      return start;
+    usedMinutes: (dateStr) => used.get(dateStr) || 0,
+    freeMinutes: (dateStr) => (free.get(dateStr) || []).reduce((s, w) => s + w.end - w.start, 0),
+    courseCount: (dateStr, course) => (placed.get(dateStr) || []).filter((p) => p.course === course).length,
+    canFit: (dateStr, minutes, course, allowAdjacent = false) => !!findSlot(dateStr, minutes, course, allowAdjacent),
+    allocate(dateStr, minutes, course, allowAdjacent = false) {
+      const slot = findSlot(dateStr, minutes, course, allowAdjacent);
+      if (!slot) return null;
+      const wins = free.get(dateStr), w = wins[slot.i], next = slot.start + slot.need + BREAK_MIN;
+      if (next >= w.end) wins.splice(slot.i, 1); else wins[slot.i] = { start: next, end: w.end };
+      used.set(dateStr, (used.get(dateStr) || 0) + minutes);
+      placed.get(dateStr).push({ start: slot.start, end: slot.start + slot.need, course });
+      return slot.start;
     },
   };
 }
@@ -320,10 +240,21 @@ function applyNoteBlockedDays(availability, note = '') {
   return next;
 }
 
+const WEEKDAY = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const dayName = (dateStr) => WEEKDAY[weekdayIndex(dateStr)];
+const baseTitle = (t) => String(t || '').replace(/^(Catch up|Prep|Review|Study|Work on):\s*/i, '').replace(/\s*\((part )?\d+ (of|\/) \d+\)$/i, '').trim();
+
 /**
- * Generates a deterministic 7-day study plan draft respecting EVERY Profile setting
- * (`availability`, `session_minutes`, `max_minutes_per_day`, `confidence`, `spaced_review`)
- * and selected Notebook Roadmaps.
+ * Bản nháp 7 ngày. Luật (đã thống nhất với người dùng):
+ *  A. bài đã có trên lịch (chưa xong, từ hôm nay) không thêm lần nữa;
+ *  B. buổi học đã qua mà chưa tick "done" (14 ngày gần đây) -> "Catch up: …" xếp trước, không tạo bản sao khác;
+ *  C. test / deadline: buổi ôn cách 5, 3, 1 ngày trước hạn – tự tin 1–2: 3 buổi, 3: 2 buổi, 4–5: 1 buổi;
+ *  D. lấy bài roadmap tới khi dùng ~80% giờ rảnh còn lại của tuần (không cố định 3 bài / notebook), 20% để dư;
+ *  E. mỗi buổi một notebook, xen kẽ các notebook trong ngày;
+ *  F. mỗi mục có lý do.
+ *  + Ôn tập: tối đa một khối "Review" 45 phút / ngày, chỉ ngày có bài cần nhắc lại (+1, +3 ngày) hoặc có thẻ đến hạn.
+ *  + Quiz cuối tuần 45 phút khi tuần có ≥ 2 bài.
+ *  Phiên 45 hoặc 90 phút; giới hạn ngày là bội số 45.
  */
 export function buildWeeklyDraft({
   courses = [],
@@ -337,323 +268,175 @@ export function buildWeeklyDraft({
   note = '',
   rescheduleEventIds = [],
   weakTopicIds = [],
+  dueFlashcards = 0,
   todayStr = formatLocalDate(),
   nowMinutes = null,
 } = {}) {
-  const studyPrefs = { ...DEFAULT_USER_PREFERENCES.study, ...(preferences?.study || {}) };
+  const studyPrefs = normalizeStudy({ ...DEFAULT_USER_PREFERENCES.study, ...(preferences?.study || {}) });
   const confidence = preferences?.confidence || {};
   const confOf = (c) => Math.max(1, Math.min(5, Number(confidence[c] ?? 3)));
-
-  const sessionMinutes = ALLOWED_SESSION_MINUTES.includes(Number(studyPrefs.session_minutes))
-    ? Number(studyPrefs.session_minutes)
-    : 45;
-  const maxPerDay = Math.max(60, Math.min(360, Number(studyPrefs.max_minutes_per_day || 120)));
-  const rawAvailability = Array.isArray(studyPrefs.availability) && studyPrefs.availability.length === 7
-    ? studyPrefs.availability
-    : DEFAULT_USER_PREFERENCES.study.availability;
-  const availability = applyNoteBlockedDays(rawAvailability, note);
+  const unit = SESSION_CHOICES.includes(Number(studyPrefs.session_minutes)) ? Number(studyPrefs.session_minutes) : 45;
+  const maxPerDay = Math.max(DAILY_MIN, Math.min(DAILY_MAX, Number(studyPrefs.max_minutes_per_day) || 135));
+  const availability = applyNoteBlockedDays(isValidAvailability(studyPrefs.availability) ? studyPrefs.availability : normalizeStudy(DEFAULT_USER_PREFERENCES.study).availability, note);
   const spacedReviewOn = Boolean(studyPrefs.spaced_review);
 
   const days = Array.from({ length: PLAN_DAYS }, (_, i) => addDaysToDateStr(todayStr, i));
   const planEndExclusive = addDaysToDateStr(todayStr, PLAN_DAYS);
   const currentMinutes = nowMinutes ?? (new Date().getHours() * 60 + new Date().getMinutes() + 1);
+  const allocator = createCalendarAllocator({ days, todayStr, nowMinutes: currentMinutes, availability, maxPerDay, existingEvents: events });
 
-  // Weekly usable minutes capacity (exact same formula shown to user in Profile › Personalize!)
-  const weeklyUsableMinutes = days.reduce(
-    (sum, d) => sum + Math.min((availability[weekdayIndex(d)]?.length || 0) * BLOCK_DURATION_MINUTES, maxPerDay),
-    0
-  );
+  // sức chứa tuần = Σ min(giới hạn ngày, giờ rảnh của ngày) – công thức hiện ở Settings
+  const weeklyUsableMinutes = days.reduce((s, d) => s + Math.min(maxPerDay, dayWindows(availability[weekdayIndex(d)] || []).reduce((t, w) => t + w.end - w.start, 0)), 0);
+  const remainingMinutes = days.reduce((s, d) => s + Math.max(0, Math.min(maxPerDay - allocator.usedMinutes(d), allocator.freeMinutes(d))), 0);
+  const lessonTarget = Math.floor((0.8 * remainingMinutes) / 45) * 45;   // luật D
 
-  const allocator = createCalendarAllocator({
-    days,
-    todayStr,
-    nowMinutes: currentMinutes,
-    availability,
-    maxPerDay,
-    existingEvents: events,
-  });
-
-  // Determine which notebooks are included in this week's plan
   const selectedIdSet = new Set((selectedCourseIds || []).map(String));
-  const includedCourses = courses.filter((c) => {
-    if (selectedIdSet.size > 0) {
-      return selectedIdSet.has(String(c.id)) || selectedIdSet.has(String(c.name));
-    }
-    if (courseFilter) return c.name === courseFilter || String(c.id) === String(courseFilter);
-    return true;
-  });
-  const includedCourseNames = new Set(includedCourses.map((c) => c.name));
+  const includedCourses = courses.filter((c) => (selectedIdSet.size ? selectedIdSet.has(String(c.id)) || selectedIdSet.has(String(c.name))
+    : courseFilter ? c.name === courseFilter || String(c.id) === String(courseFilter) : true));
+  const included = (course) => includedCourses.some((c) => c.name === course);
   const includedCourseIds = new Set(includedCourses.map((c) => String(c.id)));
 
-  const items = [];
-  const unplaced = [];
+  const items = [], unplaced = [];
   let tmpCounter = 1;
-  const pushItem = (it) => items.push({ tmp_id: `tmp_${tmpCounter++}`, minutes: sessionMinutes, ...it });
+  const pushItem = (it) => items.push({ tmp_id: `tmp_${tmpCounter++}`, minutes: unit, ...it });
 
   if (Array.isArray(rescheduleEventIds) && rescheduleEventIds.length > 0) {
-    // ── Mode 1: Reschedule missed sessions to earliest feasible free slot ──
+    // ── Mode 1: dời buổi đã lỡ sang chỗ trống sớm nhất ──
     const idSet = new Set(rescheduleEventIds.map(String));
     for (const ev of events) {
       if (!idSet.has(String(ev.id))) continue;
-      const dur = Number(ev.minutes || sessionMinutes);
-      let placed = false;
-      for (const dateStr of days) {
-        const start = allocator.allocate(dateStr, dur, ev.course);
-        if (start !== null) {
-          pushItem({
-            event_id: ev.id,
-            from_date: ev.date,
-            title: ev.title,
-            course: ev.course,
-            course_id: ev.course_id || null,
-            lesson_id: ev.lesson_id || null,
-            date: dateStr,
-            time: minutesToTime(start),
-            minutes: dur,
-            reason: `Missed on ${ev.date} – moved to your next free slot`,
-          });
-          placed = true;
-          break;
-        }
-      }
-      if (!placed) {
-        unplaced.push({
-          title: ev.title,
-          course: ev.course,
-          reason: `No free ${dur}-min slot in the next ${PLAN_DAYS} days – add more free time or raise your daily limit in Profile`,
-        });
-      }
-    }
-  } else {
-    // ── Mode 2: Synthesize weekly plan from Deadlines + Selected Notebook Roadmaps + Sources ──
-    const tasks = [];
-
-    // 2A. Deadlines (confidence <= 2 gets 2 prep sessions, matching Profile contract!)
-    events
-      .filter((e) => {
-        if (e.kind !== 'deadline' || e.status === 'done' || e.date <= todayStr) return false;
-        if (selectedIdSet.size > 0 && !includedCourseNames.has(e.course)) return false;
-        if (courseFilter && e.course !== courseFilter) return false;
-        return true;
-      })
-      .forEach((dl) => {
-        const c = confOf(dl.course);
-        const parts = c <= 2 ? 2 : 1;
-        for (let i = 1; i <= parts; i += 1) {
-          tasks.push({
-            id: `dl_${dl.id}_p${i}`,
-            title: `Work on: ${dl.title}${parts > 1 ? ` (part ${i}/${parts})` : ''}`,
-            course: dl.course,
-            due: dl.date,
-            minutes: sessionMinutes,
-            prereqTaskId: i > 1 ? `dl_${dl.id}_p${i - 1}` : null,
-            reviewEligible: false,
-            reason: `Due ${dl.date}${parts > 1 ? ` · ${dl.course} rated ${c}/5 (extra session)` : ''}`,
-          });
-        }
-      });
-
-    // 2B. Selected Notebook Roadmaps (pull next uncompleted lessons in week/day/DAG order)
-    const matchedRoadmaps = roadmaps.filter((rm) => {
-      if (selectedIdSet.size > 0) {
-        return includedCourseIds.has(String(rm.course_id)) || includedCourseNames.has(rm.course_tag);
-      }
-      if (courseFilter) return rm.course_tag === courseFilter || String(rm.course_id) === String(courseFilter);
-      return true;
-    });
-
-    const weakIdSet = new Set((Array.isArray(weakTopicIds) ? weakTopicIds : []).map((x) => String(x).toLowerCase()));
-
-    for (const rm of matchedRoadmaps) {
-      const c = confOf(rm.course_tag);
-      const nextLessons = (rm.lessons || [])
-        .filter((l) => l.status !== 'done')
-        .sort((a, b) => {
-          const pA = Number(a.priority_rank ?? 999);
-          const pB = Number(b.priority_rank ?? 999);
-          if (pA !== pB) return pA - pB;
-          return Number(a.order_index ?? 0) - Number(b.order_index ?? 0);
-        })
-        .slice(0, 3);
-      let prevTaskId = null;
-
-      nextLessons.forEach((lesson, idx) => {
-        const lid = String(lesson.lesson_id || lesson.id || '').toLowerCase();
-        const titleLow = String(lesson.title || '').toLowerCase();
-        const mastery =
-          lesson.mastery_score !== undefined && lesson.mastery_score !== null
-            ? Number(lesson.mastery_score)
-            : null;
-        const isWeak =
-          weakIdSet.has(lid) ||
-          weakIdSet.has(titleLow) ||
-          lesson.status_tag === 'needs_focus' ||
-          (mastery !== null && mastery > 0 && mastery < 0.6);
-
-        const est = Number(lesson.estimated_minutes || sessionMinutes);
-        // Split lessons larger than `session_minutes` into clean parts respecting the user's chosen session length
-        const parts = Math.max(1, Math.min(3, Math.ceil(est / sessionMinutes)));
-        for (let p = 1; p <= parts; p += 1) {
-          const partMinutes = p === parts && est % sessionMinutes !== 0 && parts > 1
-            ? Math.max(15, est % sessionMinutes)
-            : sessionMinutes;
-          const taskId = `rm_${rm.course_id}_${lesson.lesson_id || lesson.id}_p${p}`;
-          tasks.push({
-            id: taskId,
-            title: parts > 1 ? `${lesson.title} (part ${p}/${parts})` : lesson.title,
-            course: rm.course_tag,
-            course_id: rm.course_id,
-            lesson_id: lesson.lesson_id || lesson.id,
-            due: planEndExclusive,
-            minutes: partMinutes,
-            isWeak,
-            priorityRank: Number(lesson.priority_rank ?? idx + 1),
-            prereqTaskId: isWeak ? null : prevTaskId,
-            reviewEligible: p === parts,
-            reason: isWeak
-              ? `Adaptive boost: weak topic (priority #${lesson.priority_rank ?? idx + 1}) from "${rm.course_tag}"`
-              : `Roadmap W${lesson.week_number}D${lesson.day_number} (${rm.course_tag} · confidence ${c}/5)`,
-          });
-          prevTaskId = taskId;
-        }
-      });
-    }
-
-    // 2C. Selected sources (for courses without a roadmap or explicitly ticked sources)
-    const roadmappedCourses = new Set(matchedRoadmaps.map((r) => r.course_tag));
-    const srcIdSet = new Set((sourceIds || []).map(String));
-    sources
-      .filter((s) => {
-        if (roadmappedCourses.has(s.course) && srcIdSet.size === 0) return false;
-        if (selectedIdSet.size > 0 && !includedCourseNames.has(s.course)) return false;
-        if (courseFilter && s.course !== courseFilter) return false;
-        if (srcIdSet.size > 0 && !srcIdSet.has(String(s.id))) return false;
-        return true;
-      })
-      .forEach((s) => {
-        const c = confOf(s.course);
-        tasks.push({
-          id: `src_${s.id}`,
-          title: `Study ${String(s.name || 'material').replace(/\.\w+$/, '')}`,
-          course: s.course,
-          due: planEndExclusive,
-          minutes: sessionMinutes,
-          source: s.name,
-          prereqTaskId: null,
-          reviewEligible: true,
-          reason: `From selected source · ${s.course} confidence ${c}/5`,
-        });
-      });
-
-    // Rank tasks: Earliest Deadline First (EDF), adaptive weak topics first, then lowest confidence & priority_rank
-    tasks.sort(
-      (a, b) =>
-        a.due.localeCompare(b.due) ||
-        Number(Boolean(b.isWeak)) - Number(Boolean(a.isWeak)) ||
-        confOf(a.course) - confOf(b.course) ||
-        Number(a.priorityRank ?? 999) - Number(b.priorityRank ?? 999)
-    );
-
-    const scheduledDayIdxByTaskId = new Map();
-
-    for (const task of tasks) {
-      // Respect prerequisite chain: never schedule Part 2 / Lesson 2 before Part 1 / Lesson 1
-      const minDayIdx = task.prereqTaskId && scheduledDayIdxByTaskId.has(task.prereqTaskId)
-        ? scheduledDayIdxByTaskId.get(task.prereqTaskId)
-        : 0;
-
-      // Collect feasible days strictly before `task.due`
-      const feasibleDays = [];
-      for (let dayIdx = minDayIdx; dayIdx < PLAN_DAYS; dayIdx += 1) {
-        const dateStr = days[dayIdx];
-        if (dateStr >= task.due) break;
-        if (allocator.canFit(dateStr, task.minutes)) {
-          // Load-balanced + interleaved scoring:
-          // Prefer days with fewer minutes scheduled and avoid stacking same-course sessions on one day
-          const sameCoursePenalty = allocator.getCourseCountOnDay(dateStr, task.course) * 90;
-          const loadPenalty = allocator.getUsedMinutes(dateStr);
-          const spacingBonus = task.prereqTaskId && dayIdx === minDayIdx ? 45 : 0;
-          const urgencyTie = task.due < planEndExclusive ? dayIdx * 15 : dayIdx * 5;
-          feasibleDays.push({
-            dayIdx,
-            dateStr,
-            cost: sameCoursePenalty + loadPenalty + spacingBonus + urgencyTie,
-          });
-        }
-      }
-
-      if (feasibleDays.length === 0) {
-        unplaced.push({
-          title: task.title,
-          course: task.course,
-          reason: `No free ${task.minutes}-min slot before ${task.due} – add free time or raise daily limit (${maxPerDay} min/day) in Profile`,
-        });
+      const dur = Number(ev.minutes || unit);
+      const dateStr = days.find((d) => allocator.canFit(d, dur, ev.course, true));
+      const start = dateStr ? allocator.allocate(dateStr, dur, ev.course, true) : null;
+      if (start === null) {
+        unplaced.push({ title: ev.title, course: ev.course, reason: `No free ${dur}-min slot in the next ${PLAN_DAYS} days – add free time or raise your daily limit in Settings` });
         continue;
       }
+      pushItem({ event_id: ev.id, from_date: ev.date, title: ev.title, course: ev.course, course_id: ev.course_id || null, lesson_id: ev.lesson_id || null,
+        date: dateStr, time: minutesToTime(start), minutes: dur, reason: `Missed on ${dayName(ev.date)} ${ev.date.slice(5)} – moved to your next free slot` });
+    }
+  } else {
+    // đã có trên lịch từ hôm nay (luật A)
+    const upcoming = events.filter((e) => e.date >= todayStr && e.status !== 'done' && e.kind === 'study');
+    const plannedLessons = new Set(upcoming.map((e) => e.lesson_id).filter(Boolean).map(String));
+    const plannedTitles = new Set(upcoming.map((e) => baseTitle(e.title).toLowerCase()));
+    const isPlanned = (title, lessonId) => (lessonId && plannedLessons.has(String(lessonId))) || plannedTitles.has(baseTitle(title).toLowerCase());
 
-      feasibleDays.sort((a, b) => a.cost - b.cost || a.dayIdx - b.dayIdx);
-      const best = feasibleDays[0];
-      const startMin = allocator.allocate(best.dateStr, task.minutes, task.course);
-      scheduledDayIdxByTaskId.set(task.id, best.dayIdx);
-
-      pushItem({
-        title: task.title,
-        course: task.course,
-        course_id: task.course_id || null,
-        lesson_id: task.lesson_id || null,
-        date: best.dateStr,
-        time: minutesToTime(startMin),
-        minutes: task.minutes,
-        reason: task.reason,
-        ...(task.source ? { source: task.source } : {}),
+    const tasks = [];
+    // B. buổi đã lỡ -> "Catch up" (mỗi buổi một lần; nếu đã được xếp lại thì bỏ qua)
+    const since = addDaysToDateStr(todayStr, -14);
+    for (const e of events) {
+      if (e.kind !== 'study' || e.status === 'done' || e.date >= todayStr || e.date < since || !included(e.course)) continue;
+      if (isPlanned(e.title, e.lesson_id)) continue;
+      plannedTitles.add(baseTitle(e.title).toLowerCase()); if (e.lesson_id) plannedLessons.add(String(e.lesson_id));
+      tasks.push({ kind: 'catchup', title: `Catch up: ${baseTitle(e.title)}`, course: e.course, course_id: e.course_id || null, lesson_id: e.lesson_id || null,
+        due: planEndExclusive, prefer: 0, reason: `Catch-up – missed on ${dayName(e.date)} ${e.date.slice(5)}` });
+    }
+    // C. ôn cho test / deadline, cách 5–3–1 ngày, số buổi theo độ tự tin
+    for (const dl of events) {
+      if (!['deadline', 'test'].includes(dl.kind) || dl.status === 'done' || dl.date <= todayStr || !included(dl.course)) continue;
+      const c = confOf(dl.course), n = c <= 2 ? 3 : c === 3 ? 2 : 1;
+      [5, 3, 1].slice(3 - n).forEach((off, k) => {
+        const target = addDaysToDateStr(dl.date, -off);
+        if (target >= planEndExclusive) return;   // để tuần sau
+        const title = `Prep: ${dl.title}${n > 1 ? ` (${k + 1} of ${n})` : ''}`;
+        if (upcoming.some((e) => e.title === title)) return;
+        tasks.push({ kind: 'prep', title, course: dl.course, course_id: dl.course_id || null, due: dl.date,
+          prefer: Math.max(0, days.indexOf(target) >= 0 ? days.indexOf(target) : 0),
+          reason: `${dl.kind === 'test' ? 'Test' : 'Deadline'} prep – ${dl.title} on ${dayName(dl.date)} ${dl.date.slice(5)} (${k + 1} of ${n})` });
       });
-
-      // Spaced review (+1 and +3 days later) when enabled in Profile › Personalize!
-      if (task.reviewEligible && spacedReviewOn) {
-        const recallMins = Math.max(20, Math.round(sessionMinutes / 2 / 5) * 5);
-        for (const gap of [1, 3]) {
-          const rIdx = best.dayIdx + gap;
-          if (rIdx >= PLAN_DAYS) continue;
-          const rDate = days[rIdx];
-          const rStart = allocator.allocate(rDate, recallMins, task.course);
-          if (rStart !== null) {
-            pushItem({
-              title: `Recall: ${task.title.replace(/^(Study|Work on:)\s+/i, '')}`,
-              course: task.course,
-              course_id: task.course_id || null,
-              lesson_id: task.lesson_id || null,
-              date: rDate,
-              time: minutesToTime(rStart),
-              minutes: recallMins,
-              reason: `Spaced review ${gap} day${gap > 1 ? 's' : ''} after studying it`,
-            });
-          }
+    }
+    // A + D. bài roadmap (bỏ bài đã xếp), xen kẽ notebook – tự tin thấp đi trước, chủ đề yếu được đẩy lên
+    const weak = new Set((weakTopicIds || []).map((x) => String(x).toLowerCase()));
+    const queues = includedCourses.map((c) => {
+      const rm = roadmaps.find((r) => String(r.course_id) === String(c.id) || r.course_tag === c.name);
+      const all = rm?.lessons || [];
+      const left = all.filter((l) => l.status !== 'done' && !isPlanned(l.title, l.lesson_id || l.id));
+      const isWeak = (l) => weak.has(String(l.lesson_id || l.id).toLowerCase()) || weak.has(String(l.title).toLowerCase()) || l.status_tag === 'needs_focus'
+        || (l.mastery_score != null && l.mastery_score > 0 && l.mastery_score < 0.6);
+      left.sort((a, b) => Number(isWeak(b)) - Number(isWeak(a)) || Number(a.order_index ?? 0) - Number(b.order_index ?? 0));
+      const qs = left.map((l) => ({ kind: 'lesson', title: l.title, course: c.name, course_id: c.id, lesson_id: l.lesson_id || l.id, due: planEndExclusive, prefer: 0,
+        reason: `Roadmap lesson ${all.indexOf(l) + 1} of ${all.length}${isWeak(l) ? ' – Adaptive boost: needs practice' : ''}` }));
+      if (!rm && !qs.length) {   // chưa có roadmap: học từ tệp đã chọn
+        const srcIds = new Set((sourceIds || []).map(String));
+        for (const s of sources.filter((x) => x.course === c.name && (!srcIds.size || srcIds.has(String(x.id))))) {
+          const title = `Study ${String(s.name || 'material').replace(/\.\w+$/, '')}`;
+          if (!isPlanned(title)) qs.push({ kind: 'lesson', title, course: c.name, course_id: c.id, due: planEndExclusive, prefer: 0, source: s.name, reason: 'From your files – this notebook has no roadmap yet' });
         }
       }
-    }
+      return { course: c.name, conf: confOf(c.name), qs };
+    }).filter((q) => q.qs.length).sort((a, b) => a.conf - b.conf);
+    const lessons = [];
+    for (let round = 0; queues.some((q) => q.qs.length); round += 1) for (const q of queues) if (q.qs.length) lessons.push(q.qs.shift());
 
-    // Weekly review quiz (30 min) in the last free slot of the 7-day window (matches Frontend contract)
-    if (items.length > 0) {
-      const quizCourse = courseFilter || includedCourses[0]?.name || items[0].course || 'General';
-      for (let dayIdx = PLAN_DAYS - 1; dayIdx >= 0; dayIdx -= 1) {
-        const startMin = allocator.allocate(days[dayIdx], 30, quizCourse);
-        if (startMin !== null) {
-          pushItem({
-            title: 'Weekly review quiz',
-            course: quizCourse,
-            date: days[dayIdx],
-            time: minutesToTime(startMin),
-            minutes: 30,
-            reason: 'Practice testing: quiz yourself on this week’s topics',
-          });
+    // xếp: catch-up -> prep (hạn gần trước) -> bài học (tới khi đủ ~80% giờ rảnh)
+    tasks.sort((a, b) => (a.kind === b.kind ? a.due.localeCompare(b.due) || a.prefer - b.prefer : a.kind === 'catchup' ? -1 : 1));
+    const placedLessonDay = new Map();   // course -> ngày (index) của bài gần nhất, giữ thứ tự bài
+    let lessonMinutes = 0;
+    const onlyOneCourse = new Set([...tasks, ...lessons].map((t) => t.course)).size <= 1;
+    const place = (t) => {
+      const minDay = t.kind === 'lesson' ? placedLessonDay.get(t.course) ?? 0 : 0;
+      let best = null;
+      for (let d = minDay; d < PLAN_DAYS; d += 1) {
+        if (days[d] >= t.due) break;
+        if (t.kind === 'lesson' && allocator.courseCount(days[d], t.course) >= 2) continue;   // không dồn > 2 buổi một notebook vào một ngày
+        for (const allowAdjacent of onlyOneCourse ? [true] : [false, true]) {
+          if (!allocator.canFit(days[d], unit, t.course, allowAdjacent)) continue;
+          const cost = allocator.usedMinutes(days[d]) + allocator.courseCount(days[d], t.course) * 60 + (allowAdjacent ? 120 : 0)
+            + (t.kind === 'prep' ? Math.abs(d - t.prefer) * 90 : d * (t.kind === 'catchup' ? 40 : 12));
+          if (!best || cost < best.cost) best = { d, cost, allowAdjacent };
           break;
         }
+      }
+      if (!best && t.kind === 'lesson') return false;   // bài thêm cho đủ tuần là tùy chọn: hết chỗ thì dừng, không báo lỗi
+      if (!best) { unplaced.push({ title: t.title, course: t.course, reason: `No free ${unit}-min slot before ${t.due === planEndExclusive ? 'the end of the week' : t.due} – add free time or raise your daily limit (${maxPerDay} min/day) in Settings` }); return false; }
+      const start = allocator.allocate(days[best.d], unit, t.course, best.allowAdjacent);
+      pushItem({ title: t.title, course: t.course, course_id: t.course_id || null, lesson_id: t.lesson_id || null, date: days[best.d], time: minutesToTime(start), minutes: unit, reason: t.reason, kind: t.kind, ...(t.source ? { source: t.source } : {}) });
+      if (t.kind === 'lesson') placedLessonDay.set(t.course, best.d);
+      return true;
+    };
+    tasks.forEach(place);
+    for (const t of lessons) {
+      if (lessonMinutes + unit > lessonTarget) break;   // 20% giờ rảnh còn lại để dư
+      if (!place(t)) break;   // bài sau phải sau bài trước: một bài không vừa thì các bài sau cũng không
+      lessonMinutes += unit;
+    }
+
+    // Ôn tập: tối đa một khối Review 45 phút / ngày
+    if (spacedReviewOn) {
+      const recall = new Map();
+      for (const it of items.filter((x) => x.kind === 'lesson' || x.kind === 'catchup')) {
+        const d = days.indexOf(it.date);
+        for (const gap of [1, 3]) if (d + gap < PLAN_DAYS) (recall.get(d + gap) || recall.set(d + gap, []).get(d + gap)).push(it);
+      }
+      if (dueFlashcards > 0 && !recall.has(0)) recall.set(0, []);
+      for (const d of [...recall.keys()].sort((a, b) => a - b)) {
+        const list = recall.get(d), names = [...new Set(list.map((x) => baseTitle(x.title)))];
+        const courseOf = list[0]?.course || includedCourses[0]?.name || 'General';
+        const start = allocator.allocate(days[d], 45, list.length && list.every((x) => x.course === courseOf) ? courseOf : null, true);
+        if (start === null) continue;
+        const cards = d === 0 && dueFlashcards > 0 ? `${dueFlashcards} flashcard${dueFlashcards === 1 ? '' : 's'} due` : '';
+        pushItem({ title: `Review: ${names.slice(0, 2).join(', ')}${names.length > 2 ? ` +${names.length - 2}` : ''}${!names.length ? 'flashcards' : ''}`,
+          course: courseOf, date: days[d], time: minutesToTime(start), minutes: 45, kind: 'review',
+          reason: `Spaced review${names.length ? ` of ${names.join(', ')}` : ''}${names.length && cards ? '; ' : names.length ? '' : ': '}${cards}` });
+      }
+    }
+    // Quiz cuối tuần (45 phút) khi tuần có ≥ 2 bài
+    const weekLessons = items.filter((x) => x.kind === 'lesson');
+    if (weekLessons.length >= 2) {
+      const counts = {}; weekLessons.forEach((x) => (counts[x.course] = (counts[x.course] || 0) + 1));
+      const quizCourse = Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
+      for (let d = PLAN_DAYS - 1; d >= 0; d -= 1) {
+        const start = allocator.allocate(days[d], 45, quizCourse, true);
+        if (start === null) continue;
+        pushItem({ title: 'Weekly review quiz', course: quizCourse, date: days[d], time: minutesToTime(start), minutes: 45, kind: 'quiz',
+          reason: `Mixed questions on this week's ${weekLessons.length} lessons` });
+        break;
       }
     }
   }
 
   items.sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
-
   const plannedMinutes = items.reduce((s, it) => s + Number(it.minutes || 0), 0);
   const summary = rescheduleEventIds?.length
     ? `Rescheduled ${items.length} missed session${items.length === 1 ? '' : 's'} into your next ${PLAN_DAYS} days.`

@@ -727,3 +727,15 @@ mark.hl { background: #ffe066; color: inherit; border-radius: 3px; padding: 0 1p
 .map-list { font-size: .9rem; }
 .map-list summary { cursor: pointer; color: var(--ink-soft); }
 @media (max-width: 760px) { .map-stage { min-height: 60vh; } .map-detail { top: auto; bottom: 12px; max-height: 55%; } }
+
+/* ---------- giờ rảnh: Settings (danh sách khoảng giờ) + lịch Plan (vùng tô) ---------- */
+.avail-list { display: flex; flex-direction: column; gap: 6px; max-width: 620px; }
+.avail-row { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px dashed var(--rule); }
+.avail-row:last-child { border-bottom: 0; }
+.avail-ranges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.avail-range { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 8px; border-radius: 10px; background: var(--green-50); border: 1px solid var(--green-100); }
+.avail-range input[type=time] { border: 0; background: transparent; font: inherit; font-variant-numeric: tabular-nums; color: var(--ink); padding: 2px; }
+.avail-range .icon-btn { width: 26px; height: 26px; }
+.cal-free { position: absolute; left: 0; right: 0; border-radius: 6px; pointer-events: none;
+  background: repeating-linear-gradient(135deg, rgb(58 167 109 / .10) 0 6px, rgb(58 167 109 / .04) 6px 12px); border-left: 3px solid rgb(58 167 109 / .45); }
+.k-free { background: repeating-linear-gradient(135deg, rgb(58 167 109 / .25) 0 3px, rgb(58 167 109 / .08) 3px 6px); border-left: 2px solid rgb(58 167 109 / .6); }

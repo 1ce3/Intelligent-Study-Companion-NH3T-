@@ -13,9 +13,11 @@ const ADMIN_ROLES = [["default", "Fast answers (default)"], ["router", "Router (
   ["vision", "Images & PDFs"], ["planning", "Planning"], ["quiz", "Quizzes & flashcards"], ["research", "Research"]];
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
-// Khớp với hợp đồng /api/me/preferences: mỗi khung dài 3 giờ, bắt đầu lúc 08:00 / 14:00 / 19:00
-const BLOCKS = [["morning", "Morning", "08–11"], ["afternoon", "Afternoon", "14–17"], ["evening", "Evening", "19–22"]];
-const BLOCK_HOURS = 3;
+// Giờ rảnh = khoảng giờ "HH:MM-HH:MM", tối đa 4 / ngày (khớp planner/study_prefs.js; server đổi khối cũ sang khoảng giờ)
+const MAX_RANGES = 4;
+const rangeMin = (r) => { const [a, b] = String(r).split("-"); const m = (t) => +t.slice(0, 2) * 60 + +t.slice(3, 5); return { start: m(a), end: m(b) }; };
+const dayFreeMin = (day) => day.reduce((n, r) => { const { start, end } = rangeMin(r); return n + Math.max(0, end - start); }, 0);
+const fmtDur = (m) => `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60}` : ""}`;
 const CONFIDENCE_LABELS = ["", "Lost", "Shaky", "Okay", "Good", "Confident"];
 let settingsTab = "account", rulesNb = null;
 
@@ -54,7 +56,6 @@ const setRow = (title, desc, panel, usedFor = "") => `
 const seg = (key, options, value) => `<div class="seg" role="radiogroup">${options.map(([v, label]) =>
   `<button type="button" role="radio" data-k="${key}:${v}" data-set="${key}" data-val="${esc(v)}" class="${String(value) === String(v) ? "on" : ""}" aria-checked="${String(value) === String(v)}">${label}</button>`).join("")}</div>`;
 const toggle = (key, on, label) => `<button type="button" class="switch" role="switch" data-k="${key}" data-set="${key}" data-val="${!on}" aria-checked="${on}" aria-label="${esc(label)}"><i></i></button>`;
-const fmtHours = (h) => (Number.isInteger(h) ? h : h.toFixed(1)) + " h";
 
 /* ---------- Account ---------- */
 function accountTab() {
@@ -102,24 +103,27 @@ function confidenceRow() {
 }
 function studyTab() {
   const s = state.prefs.study;
-  const freeHours = s.availability.reduce((n, d) => n + d.length, 0) * BLOCK_HOURS;
-  const usable = s.availability.reduce((n, d) => n + Math.min(d.length * BLOCK_HOURS * 60, s.max_minutes_per_day), 0) / 60;
-  const grid = `<div class="avail" role="group" aria-label="Weekly free time">
-      <span></span>${DAYS.map(d => `<span class="avail-day">${d}</span>`).join("")}
-      ${BLOCKS.map(([b, label, hrs]) => `<span class="avail-blk">${label}<small class="muted">${hrs}</small></span>` + DAYS.map((d, i) => {
-        const on = s.availability[i].includes(b);
-        return `<button type="button" class="slot ${on ? "on" : ""}" data-k="slot:${i}:${b}" data-slot="${i}:${b}" aria-pressed="${on}" aria-label="${DAY_NAMES[i]} ${label.toLowerCase()}"></button>`;
-      }).join("")).join("")}</div>
-    <p class="muted small" style="margin-top:8px"><b class="num">${freeHours} h</b> free per week · the planner uses at most <b class="num">${fmtHours(usable)}</b> because of your daily limit.</p>`;
+  const freeMin = s.availability.reduce((n, d) => n + dayFreeMin(d), 0);
+  const usable = s.availability.reduce((n, d) => n + Math.min(dayFreeMin(d), s.max_minutes_per_day), 0);
+  // mỗi ngày: các khoảng giờ (2 ô chọn giờ, bước 15 phút) + xóa + thêm
+  const grid = `<div class="avail-list" role="group" aria-label="Weekly free time">${DAYS.map((d, i) => `<div class="avail-row">
+      <b class="avail-day">${d}</b>
+      <div class="avail-ranges">${s.availability[i].map((r, k) => { const [a, b] = r.split("-");
+        return `<span class="avail-range"><input type="time" step="900" value="${a}" data-range="${i}:${k}:0" aria-label="${DAY_NAMES[i]} from">–<input type="time" step="900" value="${b}" data-range="${i}:${k}:1" aria-label="${DAY_NAMES[i]} until">
+          <button type="button" class="icon-btn" data-range-del="${i}:${k}" aria-label="Remove ${DAY_NAMES[i]} ${r}" title="Remove">${ico("x")}</button></span>`; }).join("")
+        || `<span class="muted small">Not free</span>`}
+        ${s.availability[i].length < MAX_RANGES ? `<button type="button" class="btn small ghost" data-range-add="${i}">${ico("plus")}Add time</button>` : ""}
+        ${i === 0 && s.availability[0].length ? `<button type="button" class="btn small ghost" data-range-copy>Copy to Tue–Fri</button>` : ""}</div></div>`).join("")}</div>
+    <p class="muted small" style="margin-top:8px"><b class="num">${fmtDur(freeMin)}</b> free per week · the planner uses at most <b class="num">${fmtDur(usable)}</b> because of your daily limit, and leaves about 20% of it open.</p>`;
   return confidenceRow()
-    + setRow("When are you free to study?", "Tap the times you can usually study. Sessions only go inside these slots.", grid, "Planner → fills these slots, earliest deadline first.")
+    + setRow("When are you free to study?", "Add the hours you can usually study. Sessions only go inside these times, and the Plan calendar shows them.", grid, "Planner → fills these times, nearest deadline first.")
     + setRow("Session length and daily limit", "Shorter sessions are easier to start; the daily limit stops a day from overloading.",
-      `<div class="field"><span>Session length</span>${seg("session_minutes", [[25, "25 min"], [45, "45 min"], [60, "60 min"], [90, "90 min"]], s.session_minutes)}</div>
-       <label class="field"><span>Most study time per day</span><select data-k="max_minutes_per_day" data-num="study.max_minutes_per_day">${[60, 90, 120, 180, 240, 360].map(m =>
-         `<option value="${m}" ${m === s.max_minutes_per_day ? "selected" : ""}>${fmtHours(m / 60)}</option>`).join("")}</select></label>`)
+      `<div class="field"><span>Session length</span>${seg("session_minutes", [[45, "45 min"], [90, "90 min (45 + break + 45)"]], s.session_minutes)}</div>
+       <label class="field"><span>Most study time per day</span><select data-k="max_minutes_per_day" data-num="study.max_minutes_per_day">${Array.from({ length: 7 }, (_, k) => 90 + k * 45).map(m =>
+         `<option value="${m}" ${m === s.max_minutes_per_day ? "selected" : ""}>${fmtDur(m)} (${m / 45} × 45 min)</option>`).join("")}</select></label>`)
     + setRow("Spaced review", "Plans cover the next 7 days.",
       `<div class="switch-row">${toggle("spaced_review", s.spaced_review, "Spaced review")}
-         <div><b>Add review sessions</b><p class="muted small">After you study something, add short review sessions 1 and 3 days later. Spacing practice out is one of the best-proven study techniques.</p></div></div>`,
+         <div><b>Add review sessions</b><p class="muted small">One 45-minute Review block on the days a lesson should come back (1 and 3 days after you study it), plus any flashcards due. Spacing practice out is one of the best-proven study techniques.</p></div></div>`,
       "Planner → adds review sessions to the 7-day draft.")
     + setRow("Reminders", "How early deadlines show up on Home.",
       `<label class="field"><span>Warn me about deadlines</span><select data-k="reminder_days" data-num="study.reminder_days">${[1, 2, 3, 5, 7].map(n =>
@@ -193,10 +197,13 @@ const settingsBody = $("#settingsBody");
 settingsBody.addEventListener("click", safe(async (e) => {
   const b = e.target.closest("button"); if (!b) return;
   const d = b.dataset;
-  if (d.slot) {
-    const [i, blk] = d.slot.split(":");
-    return updatePrefs(p => { const day = p.study.availability[+i]; p.study.availability[+i] = day.includes(blk) ? day.filter(x => x !== blk) : BLOCKS.map(x => x[0]).filter(x => x === blk || day.includes(x)); });
+  if (d.rangeDel) { const [i, k] = d.rangeDel.split(":").map(Number); return updatePrefs(p => p.study.availability[i].splice(k, 1)); }
+  if (d.rangeAdd) {   // thêm khoảng 1 giờ sau khoảng cuối (mặc định 19:00–21:00)
+    const i = +d.rangeAdd, day = state.prefs.study.availability[i], last = day.length ? rangeMin(day.at(-1)).end : 18 * 60;
+    const start = Math.min(last + 60, 22 * 60), hm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+    return updatePrefs(p => p.study.availability[i].push(`${hm(start)}-${hm(Math.min(start + 120, 24 * 60 - 15))}`));
   }
+  if ("rangeCopy" in d) return updatePrefs(p => { for (let i = 1; i <= 4; i++) p.study.availability[i] = [...p.study.availability[0]]; });
   if (d.conf) return updatePrefs(p => (p.confidence[d.conf] = +d.val));
   if (d.set) { const v = d.val === "true" ? true : d.val === "false" ? false : isNaN(+d.val) ? d.val : +d.val; return updatePrefs(p => (p.study[d.set] = v)); }
   if (d.face) { state.avatar = await API.saveAvatar({ face: d.face, head: null, top: null }); renderUserRow(); renderSettings(); return stamp("Saved"); }
@@ -238,6 +245,12 @@ settingsBody.addEventListener("change", safe(async (e) => {
   const t = e.target, d = t.dataset;
   if (d.text) return updatePrefs(p => setPath(p, d.text, t.value.trim()));
   if (d.num) return updatePrefs(p => setPath(p, d.num, +t.value));
+  if (d.range) {   // sửa giờ bắt đầu / kết thúc của một khoảng
+    const [i, k, side] = d.range.split(":").map(Number), [a, b] = state.prefs.study.availability[i][k].split("-");
+    const next = side === 0 ? [t.value, b] : [a, t.value];
+    if (!t.value || next[0] >= next[1]) { toast("The end time must be after the start time"); return renderSettings(); }
+    return updatePrefs(p => (p.study.availability[i][k] = next.join("-")));
+  }
   if ("rulesNb" in d) { rulesNb = t.value; state.nbInstructions = (await API.getInstructions(rulesNb)).text || ""; return renderSettings(); }
   if ("nbIns" in d) { stamp("Saving…"); await API.saveInstructions(rulesNb, t.value.trim()); state.nbInstructions = t.value.trim(); stamp("Saved"); }
 }));

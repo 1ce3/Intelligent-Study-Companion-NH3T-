@@ -68,7 +68,7 @@ function plannerInputsHTML() {
   const free = s.availability.map((d, i) => d.length ? days[i] : null).filter(Boolean);
   return `<div class="planner-inputs">
       <span>${ico("calendar")}Free on <b>${free.length ? free.join(", ") : "no days yet"}</b></span>
-      <span>${ico("clock")}<b class="num">${s.session_minutes}-min</b> sessions, up to <b class="num">${s.max_minutes_per_day / 60} h</b>/day</span>
+      <span>${ico("clock")}<b class="num">${s.session_minutes}-min</b> sessions, up to <b class="num">${Math.floor(s.max_minutes_per_day / 60)} h${s.max_minutes_per_day % 60 ? ` ${s.max_minutes_per_day % 60}` : ""}</b>/day</span>
       <a class="text-link small" href="#/settings/study">Change in Settings</a></div>`;
 }
 $("#plannerCard").addEventListener("input", (e) => { if (e.target.id === "planNote") planner.note = e.target.value; });
@@ -183,10 +183,15 @@ function calBars(days, visible) {
     .map(x => ({ ...x, start: toMin(x.time), len: +x.minutes || (x.kind === "deadline" ? 30 : 60) }));
 }
 // khung giờ của tuần (đơn vị giờ, nguyên): bao mọi thanh + 1h mỗi phía, kẹp 0–24, ít nhất MIN_SPAN giờ
-function calRange(bars) {
-  if (!bars.length) return [CAL.DEFAULT_FROM, CAL.DEFAULT_FROM + CAL.MIN_SPAN];
-  let from = Math.max(0, Math.floor(Math.min(...bars.map(b => b.start)) / 60) - 1);
-  let to = Math.min(24, Math.ceil(Math.max(...bars.map(b => b.start + b.len)) / 60) + 1);
+// giờ rảnh của một ngày trong tuần (Settings › Study): [{start, end}] phút; "HH:MM-HH:MM"
+const freeWindows = (dateStr) => ((state.prefs?.study?.availability || [])[(new Date(dateStr + "T00:00:00").getDay() + 6) % 7] || [])
+  .map(r => String(r).split("-")).filter(p => p.length === 2).map(([a, b]) => ({ start: toMin(a), end: toMin(b) })).filter(w => w.end > w.start);
+// khung giờ của tuần: bao giờ rảnh + mọi thanh, thêm 1 giờ mỗi phía
+function calRange(bars, days = []) {
+  const spans = [...bars.map(b => ({ start: b.start, end: b.start + b.len })), ...days.flatMap(freeWindows)];
+  if (!spans.length) return [CAL.DEFAULT_FROM, CAL.DEFAULT_FROM + CAL.MIN_SPAN];
+  let from = Math.max(0, Math.floor(Math.min(...spans.map(b => b.start)) / 60) - 1);
+  let to = Math.min(24, Math.ceil(Math.max(...spans.map(b => b.end)) / 60) + 1);
   while (to - from < CAL.MIN_SPAN) { if (to < 24) to++; if (to - from < CAL.MIN_SPAN && from > 0) from--; }
   return [from, to];
 }
@@ -194,7 +199,7 @@ function renderCalendar() {
   const mon = weekStart(state.calDate), days = [0, 1, 2, 3, 4, 5, 6].map(n => addDays(mon, n));
   const visible = state.events.filter(x => inPlan(x.course));
   const bars = calBars(days, visible);
-  const [from, to] = calRange(bars), span = to - from;
+  const [from, to] = calRange(bars, days), span = to - from;
   const hp = CAL.HOUR_PX, px = hp / 60, trackH = span * hp, minLen = CAL.MIN_BAR_PX / px;
   $("#calTitle").textContent = fmtDate(state.calDate, { month: "long", year: "numeric" });
   const hours = [];
@@ -217,7 +222,7 @@ function renderCalendar() {
     }).join("");
     return `<div class="cal-day ${d === state.calDate ? "sel" : ""} ${d === today() ? "today" : ""}">
       <button type="button" class="cal-date" data-date="${d}" aria-pressed="${d === state.calDate}"><small>${fmtDate(d, { weekday: "short" })}</small><span>${+d.slice(8)}</span></button>
-      <div class="cal-track" data-date="${d}">${html}</div></div>`;
+      <div class="cal-track" data-date="${d}">${freeWindows(d).map(w => `<i class="cal-free" aria-hidden="true" style="top:${Math.max(0, (w.start - from * 60) * px)}px;height:${Math.max(0, (Math.min(w.end, to * 60) - Math.max(w.start, from * 60)) * px)}px"></i>`).join("")}${html}</div></div>`;
   }).join("");
   $("#dayTitle").textContent = fmtDate(state.calDate, { weekday: "long", month: "long", day: "numeric" }) + (state.calDate === today() ? " · today" : "");
   const events = visible.filter(x => x.date === state.calDate).sort((a, b) => (a.time || "").localeCompare(b.time || ""));

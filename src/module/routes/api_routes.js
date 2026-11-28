@@ -720,14 +720,17 @@ export function createApiRouter({
     if (path === '/api/plan/drafts' && method === 'POST') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
-      const [courses, roadmaps, sources, events, prefs, allSubgraph] = await Promise.all([
+      const [courses, roadmaps, sources, events, prefs, allSubgraph, cards] = await Promise.all([
         featureStore.listCourses(uid),
         featureStore.listAllUserRoadmaps(uid),
         featureStore.listSources(uid),
         featureStore.listEvents(uid),
         featureStore.getPreferences(uid),
         featureStore.getKnowledgeSubgraph(uid, null),
+        featureStore.listFlashcards(uid).catch(() => []),
       ]);
+      const now = Date.now();
+      const dueFlashcards = (cards || []).filter((c) => !c.next_review_at || Date.parse(c.next_review_at) <= now).length;   // khối Review hôm nay
       const weakTopicIds = (allSubgraph?.nodes || [])
         .filter((n) => n && ((n.mastery_score !== undefined && Number(n.mastery_score) > 0 && Number(n.mastery_score) < 0.6) || n.status_tag === 'needs_focus'))
         .flatMap((n) => [n.id, n.title].filter(Boolean));
@@ -749,6 +752,7 @@ export function createApiRouter({
         note: sanitizePlainText(body.note || '', { maxLength: 300 }),
         rescheduleEventIds: Array.isArray(body.reschedule_event_ids) ? body.reschedule_event_ids : [],
         weakTopicIds,
+        dueFlashcards,
         todayStr: body.today || formatLocalDate(),
       });
       await featureStore.savePlanDraft(uid, draft);

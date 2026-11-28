@@ -395,65 +395,70 @@ test('Security Red-Team (R7): Boundary Injection, Guest 401, Cross-User IDOR, Un
   }, { chatRateLimitMax: 3 });
 });
 
-test('Planner Algorithm: strictly honors Profile availability (08-11/14-17/19-22), session_minutes, max_minutes_per_day, confidence <=2 (2 deadline parts), spaced_review (+1/+3d Recall), and server-side preference validation', async () => {
+test('Planner Algorithm: time-range free time, 45-min units, spaced test prep, one Review block a day, no duplicates on re-plan, missed sessions become catch-ups, a reason on every item', async () => {
   await withStack(async ({ appUrl }) => {
     const { cookie } = await signUp(appUrl, 'PlannerUser', 'planner@prefs.test');
 
-    // Invalid preference rejected by server (R7)
-    const badPref = await api(appUrl, 'PUT', '/api/me/preferences', {
-      study: { session_minutes: 999, max_minutes_per_day: 600 },
-    }, cookie);
-    assert.equal(badPref.res.status, 400);
+    // Invalid preferences rejected by the server (R7): 25-min sessions no longer exist, limit must be a 45-min step
+    for (const study of [{ session_minutes: 999 }, { max_minutes_per_day: 600 }, { availability: [['25:00-26:00'], [], [], [], [], [], []] }]) {
+      assert.equal((await api(appUrl, 'PUT', '/api/me/preferences', { study }, cookie)).res.status, 400, JSON.stringify(study));
+    }
+    // a limit off the 45-min grid is rounded to the nearest step
+    assert.equal((await api(appUrl, 'PUT', '/api/me/preferences', { study: { max_minutes_per_day: 100 } }, cookie)).res.status, 200);
+    assert.equal((await api(appUrl, 'GET', '/api/me/preferences', null, cookie)).json.study.max_minutes_per_day, 90);
+    // Legacy blocks still accepted and read back as time ranges
+    const legacy = await api(appUrl, 'PUT', '/api/me/preferences', { study: { availability: [['morning'], [], [], [], [], [], []] } }, cookie);
+    assert.equal(legacy.res.status, 200);
+    assert.deepEqual((await api(appUrl, 'GET', '/api/me/preferences', null, cookie)).json.study.availability[0], ['08:00-11:00']);
 
-    // Set exact Profile preferences: Morning (08-11) on every day, 25-min sessions, max 60 min/day, Physics confidence = 1 (Lost), spaced_review = true
+    // 18:00–21:00 every day, 45-min sessions, max 90 min/day, Physics confidence 1 (Lost)
     const prefRes = await api(appUrl, 'PUT', '/api/me/preferences', {
       profile: { display_name: 'PlannerUser', program: 'CS', year: '2nd year' },
       study: {
-        availability: [['morning'], ['morning'], ['morning'], ['morning'], ['morning'], ['morning'], ['morning']],
-        max_minutes_per_day: 60,
-        session_minutes: 25,
-        reminder_days: 2,
-        spaced_review: true,
-        default_mode: 'tutor',
+        availability: Array.from({ length: 7 }, () => ['18:00-21:00']),
+        max_minutes_per_day: 90, session_minutes: 45, reminder_days: 2, spaced_review: true, default_mode: 'tutor',
       },
-      confidence: { Physics: 1, Math: 5 },
+      confidence: { Physics: 1 },
       instructions: '',
     }, cookie);
     assert.equal(prefRes.res.status, 200);
 
     const todayStr = formatLocalDate();
     const nb = await createNotebookWithRoadmap(appUrl, { name: 'Physics', goal: 'Physics in 4 weeks', use_llm: false }, cookie);
-    await api(appUrl, 'POST', '/api/events', {
-      title: 'Physics Exam', course: 'Physics', date: addDaysToDateStr(todayStr, 4), time: '10:00', kind: 'deadline',
-    }, cookie);
+    await api(appUrl, 'POST', '/api/events', { title: 'Physics Exam', course: 'Physics', date: addDaysToDateStr(todayStr, 6), time: '10:00', kind: 'test' }, cookie);
+    // a study session two days ago that was never ticked done -> catch-up
+    await api(appUrl, 'POST', '/api/events', { title: 'Newton laws', course: 'Physics', date: addDaysToDateStr(todayStr, -2), time: '18:00', minutes: 45, kind: 'study' }, cookie);
 
     const draft = await api(appUrl, 'POST', '/api/plan/drafts', { notebook_ids: [nb.json.id], today: todayStr }, cookie);
     assert.equal(draft.res.status, 201);
-
-    // Every scheduled session MUST be inside Morning (08:00 - 11:00)
-    for (const it of draft.json.items) {
-      assert.ok(it.time >= '08:00' && it.time < '11:00', `Expected morning slot (08-11), got ${it.time}`);
+    const items = draft.json.items;
+    for (const it of items) {
+      assert.ok(it.time >= '18:00' && it.time < '21:00', `inside free time: ${it.time}`);
+      assert.equal(it.minutes % 45, 0, `45-min units: ${it.title} ${it.minutes}`);
+      assert.ok(it.reason && it.reason.length > 5, `reason on ${it.title}`);   // rule F
     }
+    const byDay = new Map();
+    for (const it of items) byDay.set(it.date, (byDay.get(it.date) || 0) + it.minutes);
+    for (const [d, total] of byDay) assert.ok(total <= 90, `daily cap on ${d}: ${total}`);
 
-    // Strict daily cap (max_minutes_per_day = 60) must never be exceeded on any day
-    const minsByDay = new Map();
-    for (const it of draft.json.items) {
-      minsByDay.set(it.date, (minsByDay.get(it.date) || 0) + Number(it.minutes));
-    }
-    for (const [d, total] of minsByDay.entries()) {
-      assert.ok(total <= 60, `Day ${d} exceeded max_minutes_per_day (60): got ${total}`);
-    }
+    // rule C: Physics rated 1 -> 3 prep sessions spaced 5, 3, 1 days before the test (all inside this week)
+    const prep = items.filter((it) => it.title.startsWith('Prep: Physics Exam')).sort((a, b) => a.date.localeCompare(b.date));
+    assert.deepEqual(prep.map((p) => p.date), [1, 3, 5].map((n) => addDaysToDateStr(todayStr, n)));
+    // rule B: the missed session comes back once, as a catch-up
+    assert.equal(items.filter((it) => it.title === 'Catch up: Newton laws').length, 1);
+    // at most one Review block a day, 45 min, no 20-min "Recall:" items any more
+    const reviews = items.filter((it) => it.title.startsWith('Review'));
+    assert.equal(new Set(reviews.map((r) => r.date)).size, reviews.length);
+    assert.ok(!items.some((it) => it.title.startsWith('Recall:')));
+    assert.ok(items.some((it) => /Roadmap lesson \d+ of \d+/.test(it.reason)));
 
-    // Weak course (confidence=1) deadline generates 2 prep sessions (part 1/2 and part 2/2)
-    const dlParts = draft.json.items.filter((it) => it.title.startsWith('Work on: Physics Exam'));
-    assert.equal(dlParts.length, 2);
-
-    // Spaced review (+1 / +3 days) generates Recall sessions
-    const recalls = draft.json.items.filter((it) => it.title.startsWith('Recall:'));
-    assert.ok(recalls.length >= 1, 'Expected at least 1 spaced review Recall session');
-
-    // Weekly usable capacity matches Profile formula: 7 days * min(180, 60) = 420 min
-    assert.equal(draft.json.weekly_usable_minutes, 420);
+    // rule A: approve, then plan again -> nothing already on the calendar is added again
+    const approved = await api(appUrl, 'POST', `/api/plan/drafts/${draft.json.id}/approve`, { items: items.map((it) => ({ ...it, include: true })) }, cookie);
+    assert.equal(approved.res.status, 200, approved.text);
+    const again = await api(appUrl, 'POST', '/api/plan/drafts', { notebook_ids: [nb.json.id], today: todayStr }, cookie);
+    const firstLessons = new Set(items.filter((it) => it.lesson_id).map((it) => it.lesson_id));
+    assert.ok(!again.json.items.some((it) => it.lesson_id && firstLessons.has(it.lesson_id)), 'lesson planned twice');
+    assert.ok(!again.json.items.some((it) => it.title.startsWith('Prep: Physics Exam') || it.title.startsWith('Catch up:')), 'prep / catch-up planned twice');
   });
 });
 

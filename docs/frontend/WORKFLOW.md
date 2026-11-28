@@ -44,7 +44,10 @@ Lý do của từng quyết định: [DESIGN.md](DESIGN.md).
 
 ## Plan (`#/plan`)
 1. **Lịch tuần** (Thứ Hai–Chủ nhật): mọi mục hiện đủ, không cuộn. Bấm thanh → chi tiết (xóa được buổi học / activity); bấm ngày → danh sách ngày bên dưới. **＋ Add**: deadline / test / activity / study (ngày đã qua → hỏi lại).
-2. **Plan my week** (cột phải) + ghi chú tùy chọn → AI xếp buổi vào giờ rảnh 7 ngày tới.
+2. **Plan my week** (cột phải) + ghi chú tùy chọn → xếp buổi vào giờ rảnh 7 ngày tới (`planner/weekly_scheduler.js`). Lịch tô sọc xanh giờ rảnh của từng ngày và chỉ hiện những giờ đó (± 1 giờ). Luật:
+   - Phiên 45 hoặc 90 phút (90 = 45 + nghỉ 10 + 45); giới hạn ngày 90–360 phút, bước 45.
+   - A: bài đã có trên lịch không thêm lại · B: buổi đã qua chưa tick → "Catch up: …" xếp trước · C: test / deadline có buổi "Prep" cách 5–3–1 ngày (tự tin 1–2: 3 buổi, 3: 2, 4–5: 1) · D: lấy bài roadmap tới khoảng 80% giờ rảnh còn lại · E: một notebook mỗi buổi, xen kẽ, tối đa 2 buổi / notebook / ngày · F: mỗi mục có "Why".
+   - Ôn tập: tối đa một khối **Review** 45 phút / ngày (bài cần nhắc lại sau 1 và 3 ngày, thẻ đến hạn); **Weekly review quiz** 45 phút khi tuần có ≥ 2 bài.
 3. Duyệt dưới lịch: thanh viền đứt trên lịch; bỏ tick / sửa tên, ngày, giờ, phút → **Approve & add** → lịch cập nhật. Discard / Regenerate.
 4. **Deadlines & sync**: deadline sắp tới (bấm → nhảy tới ngày đó); **Sync to Google Calendar** (lần đầu mở trang cho phép ở tab mới).
 5. **Included notebooks**: bỏ tick → notebook đó ẩn khỏi lịch và không vào bản nháp.
@@ -57,7 +60,7 @@ Lý do của từng quyết định: [DESIGN.md](DESIGN.md).
 ## Settings (`#/settings/<tab>`)
 - **Account**: tên, ngành, năm • màu avatar • email, Log out.
 - **Assistant rules**: chỉ dẫn chung (lưu khi rời ô) • chỉ dẫn riêng từng notebook • Share as a rule pack • Share my Home layout.
-- **Study preferences**: độ tự tin từng notebook • giờ rảnh • độ dài buổi, giới hạn/ngày • ôn ngắt quãng • nhắc deadline • Answer/Tutor mặc định.
+- **Study preferences**: độ tự tin từng notebook • giờ rảnh = khoảng giờ mỗi thứ (tối đa 4, "Copy to Tue–Fri"; dữ liệu cũ sáng / chiều / tối tự đổi thành 08–11 / 14–17 / 19–22) • độ dài buổi 45 / 90, giới hạn/ngày bước 45 • ôn ngắt quãng • nhắc deadline • Answer/Tutor mặc định.
 - **Data**: dữ liệu được lưu, tải JSON, xóa cài đặt trên thiết bị. **Admin** (chỉ admin): model từng vai trò, khóa nhà cung cấp, quota mặc định.
 
 ## Cố ý KHÔNG làm
