@@ -485,8 +485,11 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
     async upsertGraphNodesAndEdges(userId, nodes, edges) {
       // cả lô trong 1 câu mỗi bảng (trước: 1 câu mỗi dòng, mỗi câu 1 vòng mạng). Trùng id trong lô: giữ dòng cuối.
       const last = (list, key) => [...new Map(list.map((x) => [key(x), x])).values()];
+      // mastery / nội dung ngắn / tags không có cột riêng -> lưu trong metadata (trước đây mất sau khi khởi động lại)
       const nodeRows = last(nodes, (n) => n.id).map((n) => ({
-        node_id: n.id, course_tag: n.course_tag, node_type: n.node_type || 'topic', title: n.title, metadata: n.metadata || {},
+        node_id: n.id, course_tag: n.course_tag, node_type: n.node_type || 'topic', title: n.title,
+        metadata: { ...(n.metadata || {}), ...(n.mastery_score != null ? { mastery_score: n.mastery_score } : {}),
+          ...(n.content ? { content: String(n.content).slice(0, 600) } : {}), ...(n.tags?.length ? { tags: n.tags.slice(0, 20) } : {}) },
         x: n.x ?? 0, y: n.y ?? 0, width: n.width ?? 250, height: n.height ?? 120, color: n.color ?? null,
       }));
       const edgeRows = last(edges, (e) => e.id).map((e) => ({
@@ -500,7 +503,7 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
                                                    x int, y int, width int, height int, color text)
            ON CONFLICT (node_id, user_id) DO UPDATE SET
              title      = EXCLUDED.title,
-             metadata   = EXCLUDED.metadata,
+             metadata   = graph_nodes.metadata || EXCLUDED.metadata,   -- gộp, không ghi đè (mastery + tóm tắt cùng sống)
              updated_at = now()`,
           [userId, JSON.stringify(nodeRows)]
         );
@@ -523,9 +526,9 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
      * Trả về đúng dạng JSONCanvasExport mà Module 6 / frontend cần.
      */
     async getKnowledgeSubgraph(userId, courseTag) {
-      const [nodes, edges] = await Promise.all([query(
-        `SELECT node_id AS id, node_type, title, course_tag, metadata, x, y, width, height, color
-         FROM graph_nodes WHERE user_id = $1 AND course_tag = $2`,
+      const [rows, edges] = await Promise.all([query(
+        `SELECT node_id AS id, node_type, title, course_tag, metadata, x, y, width, height, color, updated_at
+         FROM graph_nodes WHERE user_id = $1 AND lower(course_tag) = lower($2)`,
         [userId, courseTag]
       ), query(
         `SELECT edge_id AS id, from_node AS "fromNode", to_node AS "toNode",
@@ -533,6 +536,7 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
          FROM graph_edges WHERE user_id = $1`,
         [userId]
       )]);
+      const nodes = rows.map((r) => ({ ...r, mastery_score: r.metadata?.mastery_score ?? null, content: r.metadata?.content || '', tags: r.metadata?.tags || [] }));
       return { nodes, edges };
     },
 

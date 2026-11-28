@@ -159,6 +159,7 @@
         <a class="pill" role="tab" data-nb-tab="overview">Overview</a>
         <a class="pill" role="tab" data-nb-tab="chat">Chat</a>
         <a class="pill" role="tab" data-nb-tab="notes">Notes</a>
+        <a class="pill" role="tab" data-nb-tab="map">Map</a>
         <a class="pill" role="tab" data-nb-tab="review">Review</a>
         <span class="grow"></span>
         <button type="button" class="btn small" id="newChatBtn"><svg class="ico"><use href="#i-plus"/></svg>New chat</button>
@@ -182,6 +183,7 @@
             <ol class="timeline roadmap-list roadmap-scroll" style="margin-top:12px"></ol></div>
           <div class="card"><div class="card-head"><h2 class="hand">Memory</h2>
               <button type="button" class="switch" role="switch" id="nbMemorySwitch" aria-label="Let the assistant remember things from this notebook"><i></i></button></div>
+            <p class="muted small" style="margin:-4px 0 8px">How you learn – used to adapt the teaching. Your notes keep what <i>you</i> chose; the Map holds the ideas the assistant tracks.</p>
             <div id="nbMemory"></div></div>
           <div class="card"><div class="card-head"><h2 class="hand">Instructions</h2><span class="save-stamp" id="nbInstrStamp" aria-live="polite"></span></div>
             <label class="field" style="margin:0"><span class="sr">Instructions for this notebook</span>
@@ -199,6 +201,7 @@
           <p id="quotaNote" class="quota-note muted small" hidden></p>
         </div>
         <div class="nb-pane" data-pane="notes" id="notesPane"></div>
+        <div class="nb-pane" data-pane="map" id="mapPane"></div>
         <div class="nb-pane" data-pane="review" id="reviewPane"></div>
       </section>
 
@@ -348,6 +351,7 @@
 <script src="js/viewer.js"></script>
 <script src="js/visuals.js"></script>
 <script src="js/notebook.js"></script>
+<script src="js/map.js"></script>
 <script src="js/plan.js"></script>
 <script src="js/community.js"></script>
 <script src="js/settings.js"></script>

@@ -16,7 +16,7 @@ const messagesEl = $("#messages");
 let msgStore = [];          // tin nhắn đang hiện (nút trong câu trả lời lấy dữ liệu theo vị trí)
 let lessonId = null;        // bài học trên roadmap mà chat này đang học (gửi lên server làm lesson_id)
 let roadmapData = null;     // {kind: "lessons"|"nodes", items:[{id, title, status, sub}]}
-const NB_TABS = ["overview", "chat", "notes", "review"];
+const NB_TABS = ["overview", "chat", "notes", "map", "review"];
 
 const chatComposer = createComposer($("#chatComposer"), {
   placeholder: "Ask about this notebook…",
@@ -55,6 +55,7 @@ async function loadNotebook(id, tab) {
   if (tab === "overview") renderOverview();
   if (tab === "chat") { renderMessages(); chatComposer.focus(); }
   if (tab === "notes") renderNotes();
+  if (tab === "map") renderMap();   // js/map.js
   if (tab === "review") await renderReviewHome();   // chờ xong để Studio mở thẳng thẻ / quiz mà không bị vẽ đè
 }
 loaders.notebook = loadNotebook;
@@ -123,7 +124,7 @@ $("#studioGrid").addEventListener("click", safe(async (e) => {
   const nb = state.nb;
   if (t === "cards" || t === "quiz") { await navigate(`#/nb/${nb.id}/review`); return t === "quiz" ? startQuiz() : startCards(); }
   if (t === "notes") return navigate(`#/nb/${nb.id}/notes`);
-  if (t === "map") { const body = openSheet("Knowledge map", `<span class="spinner"></span>`); body.innerHTML = knowledgeMapSVG(toWidget({ widget_type: "dot_map_canvas", ...(await API.graph(nb.course)) })); return; }
+  if (t === "map") return navigate(`#/nb/${nb.id}/map`);
   if (t === "reads") {
     const body = openSheet(`Material for ${nb.name}`, `<span class="spinner"></span>`);
     const show = safe(async (refresh) => {
@@ -585,6 +586,7 @@ function openWidget(w) {
   if (w.kind === "flashcards") return showFlashcards(openSheet(w.topic, ""), w.cards.map(c => ({ front: c.front, back: c.back })));
   if (w.kind === "quiz") return runReview(openSheet(w.topic, ""), w.questions.map(q => ({ type: "mcq", question: q.question, options: q.options, answer_index: q.answer_index, explanation: q.explanation })), true);
   if (w.kind === "roadmap") return openSheet(w.topic, `<ol class="timeline">${w.steps.map(s => `<li><span class="dot" aria-hidden="true"></span><div><b>${esc(s.title)}</b><small>${s.after.length ? "After: " + esc(s.after.join(", ")) : "Start here"}</small></div></li>`).join("")}</ol>`);
+  if (state.nb?.course) return navigate(`#/nb/${state.nb.id}/map`);   // bản đồ đầy đủ ở tab Map
   openSheet(w.topic, knowledgeMapSVG(w));
 }
 
@@ -600,22 +602,14 @@ function knowledgeMapSVG(w) {
 }
 
 /* =====================================================================
- * NOTES – danh sách (giấy kẻ dòng) hoặc đồ thị
+ * NOTES – điều NGƯỜI HỌC chọn giữ lại (giấy kẻ dòng). Đồ thị nằm ở tab Map (js/map.js).
  * ===================================================================== */
-let notesView = "list";
 const renderNotes = safe(async () => {
   const pane = $("#notesPane"), nb = state.nb;
-  pane.innerHTML = `<div class="notes-head"><div class="seg" role="radiogroup" aria-label="View">
-      <button type="button" role="radio" data-notes-view="list" class="${notesView === "list" ? "on" : ""}" aria-checked="${notesView === "list"}">${ico("list")} List</button>
-      <button type="button" role="radio" data-notes-view="graph" class="${notesView === "graph" ? "on" : ""}" aria-checked="${notesView === "graph"}">${ico("graph")} Graph</button></div>
-      <span class="grow"></span><button type="button" class="btn small" data-share-notes>${ico("people")}Share notes</button></div>
+  pane.innerHTML = `<div class="notes-head"><p class="muted small grow">What you chose to keep. The ideas the assistant tracks are on the <a href="#/nb/${esc(nb.id)}/map">Map</a>.</p>
+      <button type="button" class="btn small" data-share-notes>${ico("people")}Share notes</button></div>
     <div id="notesBody"><span class="spinner"></span></div>`;
   const body = $("#notesBody");
-  if (notesView === "graph") {
-    const g = await API.graph(nb.course);
-    body.innerHTML = knowledgeMapSVG(toWidget({ widget_type: "dot_map_canvas", ...g }));
-    return;
-  }
   const notes = await API.listNotes(nb.course);
   if (state.nb !== nb) return;
   body.innerHTML = notes.map(n => `<article class="note ruled">
@@ -627,7 +621,6 @@ const renderNotes = safe(async () => {
   typesetMath(body);
 });
 $("#notesPane").addEventListener("click", safe(async (e) => {
-  const v = e.target.closest("[data-notes-view]"); if (v) { notesView = v.dataset.notesView; return renderNotes(); }
   const d = e.target.closest("[data-del-note]");
   if (d) { if (!(await ask("Delete this note?", "It will be removed from this notebook."))) return; await API.deleteNote(d.dataset.delNote); return renderNotes(); }
   if (e.target.closest("[data-share-notes]")) return shareDialog("notes");   // js/community.js

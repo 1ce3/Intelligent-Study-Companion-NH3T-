@@ -714,7 +714,10 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     async upsertGraphNodesAndEdges(userId, nodesArr = [], edgesArr = []) {
       if (!state.graphNodes[userId]) state.graphNodes[userId] = {};
       if (!state.graphEdges[userId]) state.graphEdges[userId] = {};
-      for (const n of nodesArr) state.graphNodes[userId][n.id] = { ...n };
+      for (const n of nodesArr) {   // gộp: mastery và tóm tắt cùng sống
+        const prev = state.graphNodes[userId][n.id];
+        state.graphNodes[userId][n.id] = prev ? { ...prev, ...n, metadata: { ...prev.metadata, ...n.metadata }, mastery_score: n.mastery_score ?? prev.mastery_score } : { ...n };
+      }
       for (const e of edgesArr) state.graphEdges[userId][e.id] = { ...e };
       await flush();
     },

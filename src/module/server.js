@@ -49,6 +49,7 @@ import { checkSignupEmail } from './email_policy.js';
 import { LEARNING_NOTE_TOOL_SCHEMA, createLearningNoteHandler } from './tool_registry/learning_note_tool.js';
 import { CITE_SOURCES_TOOL_SCHEMA, createCiteSourcesHandler } from './tool_registry/evidence_tool.js';
 import { CREATE_VISUAL_TOOL_SCHEMA, createVisualHandler } from './tool_registry/visual_tool.js';
+import { REMEMBER_CONCEPTS_TOOL_SCHEMA, createRememberConceptsHandler } from './tool_registry/concept_tool.js';
 import { randomBytes } from 'node:crypto';
 import {
   SESSION_COOKIE,
@@ -197,6 +198,7 @@ export function createAppServer({
   toolRegistry.registerTool(LEARNING_NOTE_TOOL_SCHEMA, createLearningNoteHandler(storage));
   toolRegistry.registerTool(CITE_SOURCES_TOOL_SCHEMA, createCiteSourcesHandler(storage));   // bằng chứng: tệp + trang + trích dẫn đã dò lại
   toolRegistry.registerTool(CREATE_VISUAL_TOOL_SCHEMA, createVisualHandler());               // biểu đồ / sơ đồ / hình SVG đã lọc
+  toolRegistry.registerTool(REMEMBER_CONCEPTS_TOOL_SCHEMA, createRememberConceptsHandler({ featureStore, knowledgeGraphEngine }));   // nút bản đồ kiến thức
   const runtime = config || createRuntimeConfig({ storage, env: {}, warn: () => {} });
   const apiRoutes = createApiRoutes({ storage, config: runtime, lessonRoadmap: (uid, cid) => featureStore.getNotebookRoadmap(uid, cid) });
   const secret = sessionSecret || randomBytes(32).toString('hex');

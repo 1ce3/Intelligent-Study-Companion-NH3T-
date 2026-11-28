@@ -49,6 +49,11 @@ const FAKE_TOOLS = [
     { title: 'Functions', evidence: 'Week 3: Functions and scope', prerequisite_titles: ['Variables', 'Loops'] },
   ] }],
   ['map', 'export_dot_map', { course_tag: 'CSC10014' }],
+  ['remember', 'remember_concepts', { concepts: [
+    { title: 'Recursion', summary: 'A function solves a problem by calling itself on a smaller input.', related: ['Base case', 'Call stack'] },
+    { title: 'Base case', summary: 'The input small enough to answer directly, which stops the recursion.', related: ['Recursion'] },
+    { title: 'Call stack', summary: 'Each recursive call waits on the stack until the calls below it return.', related: ['Recursion', 'Stack'] },
+  ] }],
   ['chart', 'create_visual', { kind: 'bar', title: 'Comparisons to sort 1,000 items', caption: 'Quadratic sorts grow much faster.', labels: ['Bubble', 'Insertion', 'Merge', 'Quick'], series: [{ name: 'Worst case', values: [499500, 499500, 9976, 499500] }, { name: 'Average', values: [499500, 249750, 8700, 11000] }] }],
   ['diagram', 'create_visual', { kind: 'flow', title: 'fact(3) call stack', nodes: [{ id: 'a', label: 'fact(3)' }, { id: 'b', label: 'fact(2)' }, { id: 'c', label: 'fact(1)' }, { id: 'd', label: 'return 1' }], edges: [{ from: 'a', to: 'b', label: '3 * …' }, { from: 'b', to: 'c', label: '2 * …' }, { from: 'c', to: 'd' }] }],
   ['drawing', 'create_visual', { kind: 'svg', title: 'Stack of plates', svg: '<svg viewBox="0 0 120 80" onload="alert(1)"><script>alert(2)</script><rect x="20" y="50" width="80" height="12" rx="6" fill="#9cc7f0"/><rect x="24" y="36" width="72" height="12" rx="6" fill="#b5e3c4"/><rect x="28" y="22" width="64" height="12" rx="6" fill="#ffe08a"/><text x="60" y="76" text-anchor="middle" font-size="8">push / pop at the top</text><image href="https://evil.example/x.png"/></svg>' }],

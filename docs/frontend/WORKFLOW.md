@@ -36,9 +36,11 @@ Lý do của từng quyết định: [DESIGN.md](DESIGN.md).
    - **Hình** (công cụ `create_visual`, vẽ ở `js/visuals.js`): biểu đồ cột / đường / tròn, dòng thời gian, sơ đồ khối – vẽ SVG theo màu của app ngay trong câu trả lời; hình SVG tự do được server lọc rồi đặt trong iframe sandbox (không script, không tải ngoài). Lưu ghi chú → hình thành bảng / danh sách chữ.
    - Dưới câu trả lời: **Save to notes** (gồm cả thẻ / quiz / roadmap đi kèm), 👍/👎. Lỗi mạng → **Try again**. Bôi đen một đoạn → **Save to note** / **Explain more**.
    - Mở lại chat cũ: server chỉ lưu chữ; widget, trích dẫn, trạng thái "Saved" của 12 chat gần nhất được giữ trong trình duyệt (`sc.chatCache`).
-4. **Notes**: danh sách (giấy kẻ dòng) hoặc **Graph**; xóa từng ghi chú; **Share notes** → Community.
-5. **Review**: **Flashcards due** (lật thẻ → Again / Hard / Good / Easy) và **Practice quiz** (trắc nghiệm, đúng/sai, tự luận, nối ý → Check my answers).
-6. **General**: chỉ chat; không có Resources, Roadmap, Notes, Review.
+4. **Notes**: điều **bạn** chọn giữ (giấy kẻ dòng); xóa từng ghi chú; **Share notes** → Community.
+5. **Map** (`js/map.js`, d3-force): bản đồ kiến thức kiểu Obsidian. Nút tròn = **Knowledge node** – điều **trợ lý** cho là đáng nhớ (công cụ `remember_concepts` sau mỗi phần giải thích, cùng tên thì gộp, nhớ chat nào đã nhắc); màu theo mức thành thạo từ quiz / ôn tập (xám chưa kiểm · vàng < 0.6 cần luyện · xanh dương 0.6–0.85 · xanh lá ≥ 0.85 vững – `adaptive/learner_profile.js`). Nút vuông tím = ghi chú của bạn, nối tới khái niệm mà ghi chú nhắc tên. Kéo nền / lăn chuột / kéo nút; bấm nút → tóm tắt, mức thành thạo, chat đã nhắc, **Quiz me on this**. **All notebooks**: gộp mọi notebook, khái niệm trùng tên nối nét đứt vàng. Có danh sách thay thế cho bàn phím / trình đọc màn hình.
+   - Phân biệt: **Notes** = bạn chọn giữ · **Knowledge nodes** = trợ lý thấy quan trọng · **Memory** (Overview) = trợ lý biết gì về *cách* bạn học (`record_learning_note`: understanding, preference, milestone, learning style) + hồ sơ thích ứng (độ tự tin, mastery, chiến lược scaffold / balanced / accelerate).
+6. **Review**: **Flashcards due** (lật thẻ → Again / Hard / Good / Easy) và **Practice quiz** (trắc nghiệm, đúng/sai, tự luận, nối ý → Check my answers).
+7. **General**: chỉ chat; không có Resources, Roadmap, Notes, Review.
 
 ## Plan (`#/plan`)
 1. **Lịch tuần** (Thứ Hai–Chủ nhật): mọi mục hiện đủ, không cuộn. Bấm thanh → chi tiết (xóa được buổi học / activity); bấm ngày → danh sách ngày bên dưới. **＋ Add**: deadline / test / activity / study (ngày đã qua → hỏi lại).
