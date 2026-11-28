@@ -47,6 +47,7 @@ import { pickRole, createRoutedClient, modelsList } from './config/llm_router.js
 import { createApiRoutes } from './api_routes.js';
 import { checkSignupEmail } from './email_policy.js';
 import { LEARNING_NOTE_TOOL_SCHEMA, createLearningNoteHandler } from './tool_registry/learning_note_tool.js';
+import { CITE_SOURCES_TOOL_SCHEMA, createCiteSourcesHandler } from './tool_registry/evidence_tool.js';
 import { randomBytes } from 'node:crypto';
 import {
   SESSION_COOKIE,
@@ -80,7 +81,7 @@ const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
-  '.ico': 'image/x-icon', '.woff2': 'font/woff2',
+  '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.mjs': 'text/javascript; charset=utf-8',   // pdf.js (vendor/pdfjs)
 };
 
 /** Serves one file under `root`; false when missing or outside root (path traversal) → caller answers 404. */
@@ -193,6 +194,7 @@ export function createAppServer({
     allowArchivedExecution: false,
   });
   toolRegistry.registerTool(LEARNING_NOTE_TOOL_SCHEMA, createLearningNoteHandler(storage));
+  toolRegistry.registerTool(CITE_SOURCES_TOOL_SCHEMA, createCiteSourcesHandler(storage));   // bằng chứng: tệp + trang + trích dẫn đã dò lại
   const runtime = config || createRuntimeConfig({ storage, env: {}, warn: () => {} });
   const apiRoutes = createApiRoutes({ storage, config: runtime, lessonRoadmap: (uid, cid) => featureStore.getNotebookRoadmap(uid, cid) });
   const secret = sessionSecret || randomBytes(32).toString('hex');

@@ -31,7 +31,7 @@ Lý do của từng quyết định: [DESIGN.md](DESIGN.md).
    - **Checklist buổi học** (tự tick dần). Tick hết → thanh xanh trên ô chat: **Yes, mark done** (tick roadmap + lịch + lưu tóm tắt vào Notes) hoặc Not yet.
    - **Quick check**: trả lời ngay trong chat → Correct / Not quite.
    - **Khái niệm mới** (chip gạch chấm): bấm → giải thích ngắn → **Save** (vào Notes của notebook đang mở) hoặc **Learn more** (chat Tutor mới).
-   - Trích dẫn → mở tệp đúng trang ở cột phải. Nhãn "Checked against your files" / cảnh báo khi câu trả lời lệch tài liệu.
+   - Trích dẫn → mở tệp đúng trang ở cột phải (khung xem PDF tự làm bằng pdf.js, không dùng trình xem của trình duyệt). Trợ lý gọi `cite_sources`: server dò lại từng trích dẫn trong chữ của tệp → chip có dấu ✓ viền vàng = đoạn trích được **tô vàng** đúng chỗ; chip thường = chỉ mở đúng trang (trích dẫn không khớp nguyên văn). Nhãn "Checked against your files" / cảnh báo khi câu trả lời lệch tài liệu.
    - Flashcards, quiz, roadmap, bản đồ kiến thức → nút mở trong hộp thoại.
    - Dưới câu trả lời: **Save to notes** (gồm cả thẻ / quiz / roadmap đi kèm), 👍/👎. Lỗi mạng → **Try again**. Bôi đen một đoạn → **Save to note** / **Explain more**.
    - Mở lại chat cũ: server chỉ lưu chữ; widget, trích dẫn, trạng thái "Saved" của 12 chat gần nhất được giữ trong trình duyệt (`sc.chatCache`).

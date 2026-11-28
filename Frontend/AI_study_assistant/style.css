@@ -616,3 +616,24 @@ button.chip:hover { background: var(--blue-50); }
 .rm-build .field { align-items: stretch; }
 .rm-build > .btn { align-self: flex-start; }
 .inline-form.rm-build { align-items: stretch; flex-wrap: nowrap; }   /* thắng .inline-form { align-items: center } khai báo sau */
+
+/* ---------- khung xem PDF tự làm (js/viewer.js, pdf.js) ---------- */
+.pdf-doc { display: flex; flex-direction: column; gap: 12px; padding: 4px 2px 16px; }
+.pdf-page { position: relative; width: 100%; background: #fff; border-radius: 8px; box-shadow: 0 1px 3px rgb(30 43 69 / .12), 0 0 0 1px var(--rule); overflow: hidden; }
+.pdf-page canvas { display: block; width: 100%; height: auto; }
+.pdf-page.hit { box-shadow: 0 0 0 3px #f5c400, 0 1px 3px rgb(30 43 69 / .12); }
+.pdf-num { position: absolute; right: 8px; bottom: 6px; z-index: 2; padding: 1px 6px; border-radius: 6px; background: rgb(255 255 255 / .85); color: var(--ink-soft); font-size: .72rem; }
+/* lớp chữ của pdf.js (rút từ pdf_viewer.css 4.10): chữ trong suốt nằm đúng chỗ trên canvas -> chọn / tìm / tô được */
+.textLayer { position: absolute; text-align: initial; inset: 0; overflow: clip; opacity: 1; line-height: 1; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; caret-color: CanvasText; z-index: 0; }
+.textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
+.textLayer > :not(.markedContent), .textLayer .markedContent span:not(.markedContent) { z-index: 1; }
+.textLayer span.markedContent { top: 0; height: 0; }
+.textLayer ::selection { background: rgb(47 111 181 / .3); }
+/* bằng chứng: tô vàng (cả PDF lẫn tệp chữ) */
+.textLayer .hl { background: rgb(255 214 0 / .45); border-radius: 2px; box-shadow: 0 0 0 1px rgb(230 180 0 / .5); }
+mark.hl { background: #ffe066; color: inherit; border-radius: 3px; padding: 0 1px; }
+.cite.verified { border-color: #e6b400; background: #fff8d6; }
+/* trang PDF xoay (slide ngang lưu dạng /Rotate): lớp chữ xoay theo, đúng như pdf_viewer.css */
+.textLayer[data-main-rotation="90"] { transform: rotate(90deg) translateY(-100%); }
+.textLayer[data-main-rotation="180"] { transform: rotate(180deg) translate(-100%, -100%); }
+.textLayer[data-main-rotation="270"] { transform: rotate(270deg) translateX(-100%); }

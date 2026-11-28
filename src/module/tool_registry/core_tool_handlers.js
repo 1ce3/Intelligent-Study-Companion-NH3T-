@@ -91,6 +91,7 @@ export function createCoreToolHandlers({
 
       const normalizedChunks = (Array.isArray(rawChunks) ? rawChunks : []).map((c) => ({
         chunk_id: c.chunk_id || c.id || null,
+        source_id: c.source_id || null,   // để trích dẫn mở đúng tệp (cite_sources / khung xem)
         file: c.file || c.file_name || 'LectureNotes.pdf',
         page: Number(c.page ?? c.page_number ?? 1),
         excerpt: c.excerpt ?? c.content_text ?? '',

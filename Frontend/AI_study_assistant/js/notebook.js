@@ -175,7 +175,8 @@ $$("[data-rail]").forEach(b => (b.onclick = () => { toggleSidePanel(true); $(b.d
 
 /* ---------- khung xem tệp ---------- */
 document.addEventListener("click", (e) => { const b = e.target.closest("[data-preview]"); if (b) openPreview(b.dataset.preview, b.dataset.page || undefined); });
-const openPreview = safe(async (sourceId, page) => {
+// evidence = {quote, match} từ cite_sources: tô vàng đúng đoạn trích (js/viewer.js)
+const openPreview = safe(async (sourceId, page, evidence = {}) => {
   const s = state.sources.find(x => String(x.id) === String(sourceId));
   if (!s) return toast("That file isn't in this notebook anymore");
   if (viewNb.dataset.tab !== "chat") await navigate(`#/nb/${state.nb.id}/chat`);
@@ -183,23 +184,21 @@ const openPreview = safe(async (sourceId, page) => {
   $("#previewOpen").href = API.sourceFileUrl(s.id);
   $(".side-body").hidden = true; $("#preview").hidden = false;
   viewNb.classList.add("previewing"); viewNb.classList.remove("side-closed");
-  const body = $("#previewBody");
+  const body = $("#previewBody"), opts = { page, quote: evidence.quote || null, match: evidence.match || null };
   if (/\.pdf$/i.test(s.name) || s.type === "pdf") {
-    body.innerHTML = `<iframe title="${esc(s.name)}" src="${esc(API.sourceFileUrl(s.id))}${page ? "#page=" + encodeURIComponent(page) : ""}"></iframe>
-      <p class="muted small">Blank? <button type="button" class="text-link" data-preview-text="${esc(s.id)}">Show the text instead</button></p>`;
-    return;
+    try { return await renderPdf(body, API.sourceFileUrl(s.id), opts); }
+    catch (err) {   // tệp gốc không lưu / pdf.js lỗi -> xem phần chữ đã trích, vẫn tô được trích dẫn
+      console.warn("[viewer] PDF render failed, showing text", err);
+    }
   }
-  return showPreviewText(s.id, page);
+  return showPreviewText(s.id, opts);
 });
-async function showPreviewText(id, page) {
+async function showPreviewText(id, opts = {}) {
   const body = $("#previewBody");
   body.innerHTML = `<span class="spinner"></span>`;
   const c = await API.sourceContent(id);
-  body.innerHTML = (c.pages || []).map(p => `<div class="preview-page ruled ${String(p.page) === String(page) ? "hit" : ""}" data-page="${esc(p.page)}"><small class="muted">Page ${esc(p.page)}</small>\n${esc(p.text)}</div>`).join("")
-    || `<p class="muted">No text could be read from this file.</p>`;
-  $(".preview-page.hit", body)?.scrollIntoView({ block: "start" });
+  renderTextPages(body, c.pages || [], opts);
 }
-$("#previewBody").addEventListener("click", (e) => { const b = e.target.closest("[data-preview-text]"); if (b) safe(showPreviewText)(b.dataset.previewText); });
 function closePreview() { $("#preview").hidden = true; $(".side-body").hidden = false; viewNb.classList.remove("previewing"); applySide(); }
 $("#preview").addEventListener("click", (e) => { if (e.target.closest("[data-close-preview]")) closePreview(); });
 
@@ -304,7 +303,9 @@ function messageHTML(m, i) {
   const meta = (m.mode === "tutor" ? `<span class="chip">Tutor</span>` : "")
     + (v && v.status !== "warning" ? `<span class="trust ${v.status === "partial" ? "partial" : ""}" title="${esc(v.summary || "")}">${ico("shield")}${v.status === "verified" ? "Checked against your files" : "Partly checked"}</span>` : "")
     + (m.model ? `<span class="chip" title="Model used">${esc(modelName)}</span>` : "");
-  const cites = (m.citations || []).map((c, j) => `<button type="button" class="cite" data-cite="${i}:${j}" title="Open this page">${ico("file")}${esc(c.source)}${c.page ? " · p." + esc(c.page) : ""}</button>`).join("");
+  // trích dẫn đã kiểm chứng (cite_sources): "exact" = tô vàng đúng câu; "passage" = chỉ mở đúng trang
+  const cites = (m.citations || []).map((c, j) => `<button type="button" class="cite ${c.match === "exact" ? "verified" : ""}" data-cite="${i}:${j}"
+      title="${esc(c.claim ? `${c.claim}${c.quote ? ` – “${c.quote}”` : ""}` : "Open this page")}">${ico(c.match === "exact" ? "check" : "file")}${esc(c.source)}${c.page ? " · p." + esc(c.page) : ""}</button>`).join("");
   // cảnh báo kiểm chứng: done.warning (m.warning) và widget verify cùng nội dung -> chỉ hiện một lần
   const widgets = (m.widgets || []).map((w, j) => m.warning && w.kind === "verify" ? "" : widgetHTML(w, i, j)).join("");
   const actions = m.error ? `<div class="msg-actions"><button type="button" data-retry="${i}">${ico("refresh")}Try again</button></div>` : `<div class="msg-actions">
@@ -494,7 +495,7 @@ messagesEl.addEventListener("click", safe(async (e) => {
   if (cite) {
     const [i, j] = cite.dataset.cite.split(":").map(Number), c = msgStore[i].citations[j];
     const s = state.sources.find(x => (c.source_id && x.id === c.source_id) || x.name === c.source);
-    return s ? openPreview(s.id, c.page) : toast(`${c.source}${c.page ? ", page " + c.page : ""}: “${(c.snippet || "").slice(0, 140)}”`);
+    return s ? openPreview(s.id, c.page, { quote: c.quote, match: c.match }) : toast(`${c.source}${c.page ? ", page " + c.page : ""}: “${(c.snippet || "").slice(0, 140)}”`);
   }
   const wb = e.target.closest("[data-chat-widget]");
   if (wb) { const [i, j] = wb.dataset.chatWidget.split(":").map(Number); return openWidget(msgStore[i].widgets[j]); }

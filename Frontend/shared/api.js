@@ -143,6 +143,7 @@ async function liveChat(p, onEvent = () => {}) {
 
   let reply = "", error = null, done = {}, routeInfo = null;
   const tools = new Set(), citations = [], widgets = [];
+  let evidence = null;   // cite_sources: bằng chứng trợ lý dùng thật (đã dò lại) – thay cho mọi đoạn tìm được
   const handle = (pkt) => {
     const d = pkt.data || {};
     if (pkt.type === "text_delta") reply += d.delta || "";
@@ -150,6 +151,8 @@ async function liveChat(p, onEvent = () => {}) {
     else if (pkt.type === "tool_start") tools.add(d.tool_name);
     else if (pkt.type === "tool_end" && d.tool_name === "search_study_materials" && d.status === "success")
       for (const c of d.result?.chunks || []) citations.push({ source: c.file, page: c.page, snippet: c.excerpt, source_id: c.source_id || undefined });
+    else if (pkt.type === "tool_end" && d.tool_name === "cite_sources" && d.status === "success")
+      evidence = (d.result?.citations || []).map(c => ({ source: c.source, page: c.page, source_id: c.source_id, quote: c.quote, match: c.match, claim: c.claim, snippet: c.quote || c.claim }));
     else if (pkt.type === "ui_widget") { const w = toWidget(d); if (w) widgets.push(w); else console.info("[api] widget has no UI yet:", d.widget_type); }
     else if (pkt.type === "done") done = d;
     else if (pkt.type === "route") routeInfo = d;
@@ -174,7 +177,7 @@ async function liveChat(p, onEvent = () => {}) {
 
   const route = tools.has("search_study_materials") ? "retrieval"
               : tools.has("generate_practice_quiz") || tools.has("create_flashcards") ? "quiz" : "chat";
-  return { chat_id: chatId, reply: reply || (widgets.length ? "Here it is:" : "(No answer)"), route, citations, widgets,
+  return { chat_id: chatId, reply: reply || (widgets.length ? "Here it is:" : "(No answer)"), route, citations: evidence?.length ? evidence : citations, widgets,
            quota: done.quota || null, warning: done.warning || null, verification: done.verification || null,
            model: done.model || routeInfo?.model, mode: done.mode };
 }

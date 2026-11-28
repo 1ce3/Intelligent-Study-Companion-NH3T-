@@ -71,6 +71,7 @@ tests/markdown.test.js   test richText (gồm cả XSS): node --test Frontend/te
 | Thư viện | Phiên bản | Dùng ở đâu | Tải khi nào | Dung lượng | Dự phòng khi lỗi |
 |---|---|---|---|---|---|
 | [KaTeX](https://katex.org) | 0.16.11 (jsDelivr, SRI) | `js/markdown.js` › `typesetMath()`: công thức `$…$`, `$$…$$`, `\(…\)`, `\[…\]` trong chat và Notes | Lần đầu trang có phần tử `.math` | 269KB JS + 23KB CSS (+ font khi cần) | Hiện mã LaTeX bằng font monospace |
+| [pdf.js](https://mozilla.github.io/pdf.js/) (`pdfjs-dist`) | 4.10.38, Apache-2.0, tự lưu trong `AI_study_assistant/vendor/pdfjs/` (pdf.min.mjs, pdf.worker.min.mjs, standard_fonts) | `js/viewer.js` › `renderPdf()`: khung xem PDF tự làm (canvas + lớp chữ), tô vàng trích dẫn của `cite_sources` | `import()` lần đầu mở một PDF; chỉ vẽ trang gần khung nhìn | 348KB + worker 1.4MB + phông chuẩn 800KB (không có cmaps CJK) | Hiện phần chữ đã trích của tệp (`renderTextPages`), trích dẫn vẫn được tô |
 | Phông [Nunito](https://fonts.google.com/specimen/Nunito) + [Caveat](https://fonts.google.com/specimen/Caveat) | Google Fonts v32 / v23, woff2, SIL OFL | `style.css` › `@font-face`: Nunito cho chữ (latin, latin-ext, vietnamese), Caveat chỉ cho tiêu đề | Tự lưu trong `AI_study_assistant/fonts/` (không tải CDN); trình duyệt chỉ tải bộ ký tự cần (`unicode-range`) | ~190KB tổng | `font-display: swap` → phông hệ thống |
 
 ### Đã đánh giá

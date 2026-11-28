@@ -311,18 +311,21 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
      * Nếu có queryEmbedding → dùng vector similarity (<=>).
      * Nếu không → fallback về full-text LIKE search.
      */
-    async searchDocumentChunks({ userId, courseTag, queryText, queryEmbedding, topK = 4 }) {
+    async searchDocumentChunks({ userId, courseTag, queryText, queryEmbedding, sourceIds = null, topK = 4 }) {
+      // chỉ những tệp đang tick (source_ids); tên notebook so không phân biệt hoa/thường
+      const ids = Array.isArray(sourceIds) && sourceIds.length ? sourceIds.filter((x) => UUID_RE.test(String(x))) : null;
       if (queryEmbedding && Array.isArray(queryEmbedding) && queryEmbedding.length > 0) {
         // Vector similarity search (cosine distance)
         const vectorLiteral = `[${queryEmbedding.join(',')}]`;
         const rows = await query(
-          `SELECT chunk_id, document_id, course_tag, file_name, page_number, content_text,
-                  1 - (embedding <=> $3::vector) AS similarity_score
-           FROM document_chunks
-           WHERE user_id = $1 AND course_tag = $2 AND embedding IS NOT NULL
-           ORDER BY embedding <=> $3::vector
+          `SELECT dc.chunk_id, dc.document_id, d.source_id, dc.course_tag, dc.file_name, dc.page_number, dc.content_text,
+                  1 - (dc.embedding <=> $3::vector) AS similarity_score
+           FROM document_chunks dc JOIN documents d ON d.document_id = dc.document_id
+           WHERE dc.user_id = $1 AND lower(dc.course_tag) = lower($2) AND dc.embedding IS NOT NULL
+             AND ($5::uuid[] IS NULL OR d.source_id = ANY($5::uuid[]))
+           ORDER BY dc.embedding <=> $3::vector
            LIMIT $4`,
-          [userId, courseTag, vectorLiteral, topK]
+          [userId, courseTag, vectorLiteral, topK, ids]
         );
         return rows.map(r => ({
           chunk_id:         r.chunk_id,
@@ -339,14 +342,21 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
         }));
       }
 
-      // Fallback: keyword search khi chưa có embedding
+      // Chưa có embedding: tìm theo TỪ (trước đây cả câu hỏi phải nằm nguyên văn trong trang nên gần như không bao giờ khớp).
+      // Xếp hạng = số từ của câu hỏi có trong trang.
+      const STOP = new Set(['the', 'and', 'for', 'what', 'how', 'why', 'with', 'this', 'that', 'are', 'is', 'của', 'và', 'là', 'gì', 'cho', 'các', 'những', 'trong', 'được', 'một']);
+      const words = [...new Set(String(queryText || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => (w.length >= 3 || /[^\x00-\x7f]/.test(w)) && !STOP.has(w)))].slice(0, 12)   // từ tiếng Việt có dấu thường chỉ 2 chữ
+        .map((w) => w.replace(/[\\%_]/g, (ch) => `\\${ch}`));
+      if (!words.length) return [];
       const rows = await query(
-        `SELECT chunk_id, document_id, course_tag, file_name, page_number, content_text
-         FROM document_chunks
-         WHERE user_id = $1 AND course_tag = $2
-           AND content_text ILIKE $3
+        `SELECT dc.chunk_id, dc.document_id, d.source_id, dc.course_tag, dc.file_name, dc.page_number, dc.content_text, s.score
+         FROM document_chunks dc JOIN documents d ON d.document_id = dc.document_id
+         CROSS JOIN LATERAL (SELECT count(*)::int AS score FROM unnest($3::text[]) w WHERE dc.content_text ILIKE '%' || w || '%') s
+         WHERE dc.user_id = $1 AND lower(dc.course_tag) = lower($2) AND s.score > 0
+           AND ($5::uuid[] IS NULL OR d.source_id = ANY($5::uuid[]))
+         ORDER BY s.score DESC, dc.page_number
          LIMIT $4`,
-        [userId, courseTag, `%${queryText || ''}%`, topK]
+        [userId, courseTag, words, topK, ids]
       );
       return rows.map(r => ({
         ...r,

@@ -49,6 +49,11 @@ const FAKE_TOOLS = [
     { title: 'Functions', evidence: 'Week 3: Functions and scope', prerequisite_titles: ['Variables', 'Loops'] },
   ] }],
   ['map', 'export_dot_map', { course_tag: 'CSC10014' }],
+  // trích dẫn theo tên tệp; server dò lại trong chữ của tệp (sai -> chỉ đánh dấu trang, không tô)
+  ['cite', 'cite_sources', { citations: [
+    { claim: "Newton's second law", file: 'newton.txt', page: 1, quote: 'Second law: F = m a.' },
+    { claim: 'Invented claim', file: 'newton.txt', page: 1, quote: 'Fourth law: everything is relative to the observer.' },
+  ] }],
   ['game', 'start_study_minigame', { course_tag: 'CSC10014', topic: 'Decomposition', game_type: 'boss_quiz' }],
   ['focus', 'manage_focus_session', { action: 'start', duration_mins: 1, task_label: 'Read chapter 2' }],
 ];
