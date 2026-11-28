@@ -13,6 +13,7 @@ import { generateNotebookRoadmap } from '../roadmap/roadmap_generator.js';
 import {
   buildWeeklyDraft,
   validateDraftItem,
+  validatePreferencesPayload,
   formatLocalDate,
 } from '../planner/weekly_scheduler.js';
 import { evaluateDailyStreaks } from '../streaks/streak_evaluator.js';
@@ -331,6 +332,131 @@ export function createApiRouter({
       const ok = await featureStore.deleteSource(uid, decodeURIComponent(sourceIdMatch[1]));
       if (!ok) { fail(res, 404, 'NOT_FOUND', 'Source not found'); return true; }
       sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // ── Level-3 Session Checklist & User-Confirmed Goal Completion ──
+    const sessionChecklistMatch = path.match(/^\/api\/sessions\/([^/]+)\/checklist$/);
+    if (sessionChecklistMatch && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const plan = await featureStore.getSessionPlan(uid, decodeURIComponent(sessionChecklistMatch[1]));
+      if (!plan) { fail(res, 404, 'CHECKLIST_NOT_FOUND', 'No checklist found for this session'); return true; }
+      sendJson(res, 200, plan);
+      return true;
+    }
+
+    const sessionConfirmMatch = path.match(/^\/api\/sessions\/([^/]+)\/confirm-goal$/);
+    if (sessionConfirmMatch && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const sessionId = decodeURIComponent(sessionConfirmMatch[1]);
+      const plan = await featureStore.getSessionPlan(uid, sessionId);
+      if (!plan) { fail(res, 404, 'CHECKLIST_NOT_FOUND', 'No session checklist found'); return true; }
+
+      const body = await readJsonBody(req);
+      if (body.confirmed === false) {
+        sendJson(res, 200, { ok: true, confirmed: false, ticked: false });
+        return true;
+      }
+
+      if (plan.confirmed) {
+        sendJson(res, 200, { ok: true, confirmed: true, already_confirmed: true, summary_note_id: plan.summary_note_id });
+        return true;
+      }
+
+      const rawSummary = body.summary && typeof body.summary === 'object' ? body.summary : (plan.draft_summary || {});
+      const title = sanitizePlainText(rawSummary.lesson_title || plan.goal_title, { maxLength: 120 }) || plan.goal_title;
+      const mainTheory = sanitizePlainText(
+        rawSummary.main_theory || `Completed session checklist for "${plan.goal_title}": ${plan.items.map((i) => i.title).join(', ')}.`,
+        { maxLength: 5000 }
+      );
+      const formulas = Array.isArray(rawSummary.formulas) ? rawSummary.formulas.map(String).filter(Boolean).slice(0, 20) : [];
+      const refLinks = Array.isArray(rawSummary.ref_links)
+        ? rawSummary.ref_links.map(String).filter((u) => isAllowedExternalUrl(u))
+        : [];
+      const tags = Array.isArray(rawSummary.tags) && rawSummary.tags.length
+        ? [...new Set(rawSummary.tags.map((t) => sanitizePlainText(t, { maxLength: 32 }).toLowerCase()).filter(Boolean))].slice(0, 10)
+        : [plan.course_tag.toLowerCase()];
+
+      const formattedText = [
+        `## ${title}`,
+        '',
+        '### Main Theory',
+        mainTheory,
+        formulas.length ? `\n### Key Formulas\n${formulas.map((f) => `- \`${f}\``).join('\n')}` : '',
+        refLinks.length ? `\n### Reference Links\n${refLinks.map((u) => `- ${u}`).join('\n')}` : '',
+      ].filter(Boolean).join('\n');
+
+      // 1. Save structured Lesson Summary Note
+      const summaryNote = await featureStore.createNote(uid, {
+        notebook_id: plan.course_tag,
+        course: plan.course_tag,
+        title,
+        text: formattedText,
+        main_theory: mainTheory,
+        formulas,
+        ref_links: refLinks,
+        tags,
+        chat_id: sessionId,
+        lesson_id: plan.lesson_id,
+        is_finalized: true,
+      });
+
+      // 2. Tick off Roadmap lesson (if linked)
+      let lessonTicked = false;
+      if (plan.lesson_id) {
+        const ack = await featureStore.updateRoadmapLessonStatus(uid, plan.course_tag, plan.lesson_id, {
+          status: 'done',
+          summaryNoteId: summaryNote.id,
+        });
+        lessonTicked = Boolean(ack?.lesson);
+      }
+
+      // 3. Tick off today's matching scheduled study event (if any) and evaluate Personal & Group Streaks
+      let eventTicked = null;
+      let streakUpdate = null;
+      const todayStr = formatLocalDate();
+      const allEvents = await featureStore.listEvents(uid);
+      const targetEvent =
+        (plan.event_id && allEvents.find((e) => String(e.id) === String(plan.event_id))) ||
+        allEvents.find(
+          (e) =>
+            e.date === todayStr &&
+            e.status !== 'done' &&
+            e.kind === 'study' &&
+            ((plan.lesson_id && e.lesson_id === plan.lesson_id) || e.course === plan.course_tag)
+        );
+      if (targetEvent) {
+        eventTicked = await featureStore.updateEventStatus(uid, targetEvent.id, 'done');
+        streakUpdate = await evaluateDailyStreaks({ featureStore, userId: uid, dateStr: targetEvent.date });
+      }
+
+      // 4. Ingest summary note into Knowledge Graph
+      if (knowledgeGraphEngine) {
+        await knowledgeGraphEngine.ingestNodeWithAutoLinks({
+          userId: uid,
+          courseTag: plan.course_tag,
+          node: {
+            id: `note_${summaryNote.id}`,
+            node_type: 'note',
+            title,
+            content: `${mainTheory} ${formulas.join(' ')}`,
+            tags,
+            mastery_score: 0.75,
+          },
+        }).catch(() => {});
+      }
+
+      // 5. Mark session goal confirmed
+      await featureStore.markSessionGoalConfirmed(uid, sessionId, { summaryNoteId: summaryNote.id });
+
+      sendJson(res, 200, {
+        ok: true,
+        confirmed: true,
+        lesson_ticked: lessonTicked,
+        event_ticked: eventTicked,
+        summary_note: summaryNote,
+        streak_update: streakUpdate,
+      });
       return true;
     }
 
@@ -670,6 +796,8 @@ export function createApiRouter({
       const graded = gradeQuickCheckAnswer({
         studentAnswer: body.student_answer,
         expectedAnswer: body.expected_answer,
+        selectedIndex: body.selected_index,
+        answerIndex: body.answer_index,
         note,
       });
       let updatedNode = null;
@@ -803,8 +931,9 @@ export function createApiRouter({
     if (path === '/api/me/preferences' && method === 'PUT') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
-      if (typeof body.instructions === 'string' && body.instructions.length > MAX_INSTRUCTIONS_CHARS) {
-        fail(res, 400, 'INSTRUCTIONS_TOO_LONG', `Instructions must be <= ${MAX_INSTRUCTIONS_CHARS} characters`);
+      const check = validatePreferencesPayload(body);
+      if (!check.valid) {
+        fail(res, 400, 'INVALID_PREFERENCES', check.error);
         return true;
       }
       await featureStore.savePreferences(uid, body);

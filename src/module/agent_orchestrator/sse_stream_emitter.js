@@ -169,7 +169,7 @@ export function createSSEWriter(httpResponse = null, onPacketCallback = null) {
      * @param {Object} usage - { prompt_tokens, completion_tokens, total_tokens }
      * @param {Object} [quotaSnapshot=null] - Optional { token_limit, tokens_used, remaining_tokens }
      */
-    emitDone(finishReason = 'stop', usage = {}, quotaSnapshot = null) {
+    emitDone(finishReason = 'stop', usage = {}, quotaSnapshot = null, verificationSummary = null) {
       const promptTokens = Number(usage.prompt_tokens ?? 0);
       const completionTokens = Number(usage.completion_tokens ?? 0);
       const totalTokens = Number(usage.total_tokens ?? promptTokens + completionTokens);
@@ -185,6 +185,19 @@ export function createSSEWriter(httpResponse = null, onPacketCallback = null) {
 
       if (quotaSnapshot) {
         doneData.quota = quotaSnapshot;
+      }
+
+      if (verificationSummary && verificationSummary.should_emit) {
+        doneData.verification = {
+          status: verificationSummary.status,
+          rag_used: verificationSummary.rag_used,
+          grounding_score: verificationSummary.grounding_score,
+          flags: verificationSummary.flags,
+          summary: verificationSummary.summary,
+        };
+        if (verificationSummary.status === 'warning' && verificationSummary.summary) {
+          doneData.warning = verificationSummary.summary;
+        }
       }
 
       send(SSE_EVENT_TYPES.DONE, doneData);

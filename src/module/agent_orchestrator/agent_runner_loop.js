@@ -23,6 +23,7 @@ import {
   formatSafeToolMessageContent,
 } from './rag_delimiter_guard.js';
 import { createSSEWriter } from './sse_stream_emitter.js';
+import { verifyAssistantReply } from '../security/hallucination_checker.js';
 
 export const MAX_ITERATIONS = 5;
 export const FALLBACK_CIRCUIT_BREAKER_MESSAGE =
@@ -41,7 +42,7 @@ function dispatchFrontendSideEffects(toolName, toolOutput, sseWriter) {
     return;
   }
 
-  // 1. Explicit widget payload returned by tool handler
+  // 1. Explicit widget payload(s) returned by tool handler
   if (toolOutput.ui_widget && typeof toolOutput.ui_widget === 'object') {
     const { widget_type, ...restWidget } = toolOutput.ui_widget;
     if (widget_type) {
@@ -76,6 +77,16 @@ function dispatchFrontendSideEffects(toolName, toolOutput, sseWriter) {
       game_type: toolOutput.game_type || 'speed_match',
       state: toolOutput.state || {},
     });
+  }
+
+  // 1b. Optional secondary widgets (e.g. `session_goal_reached` confirmation banner after final checklist step)
+  if (Array.isArray(toolOutput.extra_ui_widgets)) {
+    for (const w of toolOutput.extra_ui_widgets) {
+      if (w && typeof w === 'object' && w.widget_type) {
+        const { widget_type, ...rest } = w;
+        sseWriter.emitUIWidget(widget_type, rest);
+      }
+    }
   }
 
   // 2. Explicit client command (e.g. Pomodoro timer control or dot-map refresh)
@@ -119,6 +130,7 @@ export async function runAgentChatTurn({
   sourceIds = [],
   model = null,
   roadmapContext = null,
+  sessionChecklistContext = null,
   resourceNames = [],
   customInstructions = null,
   conceptHighlighter = null,
@@ -157,6 +169,7 @@ export async function runAgentChatTurn({
     courseTag,
     mode,
     roadmapContext,
+    sessionChecklistContext,
     resourceNames,
     customInstructions,
   });
@@ -182,6 +195,9 @@ export async function runAgentChatTurn({
   let iterations = 0;
   let finishReason = 'stop';
   let finalAnswerProduced = false;
+  let ragCalled = false;
+  const retrievedChunks = [];
+  let hallucinationReport = null;
 
   try {
     // 4. Agent Runtime Loop (Hardcoded Circuit Breaker: MAX_ITERATIONS = 5)
@@ -252,6 +268,30 @@ export async function runAgentChatTurn({
         finalAnswerProduced = true;
         finishReason = 'stop';
 
+        // Layers 2–4 Deterministic Hallucination Check (citations, RAG grounding, inline arithmetic, URL whitelist)
+        if (assistantTextBuffer.trim()) {
+          try {
+            hallucinationReport = verifyAssistantReply({
+              text: assistantTextBuffer,
+              retrievedChunks,
+              ragCalled,
+              resourceNames,
+            });
+            if (hallucinationReport?.should_emit) {
+              sseWriter.emitUIWidget('hallucination_check', {
+                course_tag: courseTag || 'GENERAL',
+                status: hallucinationReport.status,
+                rag_used: hallucinationReport.rag_used,
+                grounding_score: hallucinationReport.grounding_score,
+                flags: hallucinationReport.flags,
+                summary: hallucinationReport.summary,
+              });
+            }
+          } catch {
+            // Verification errors must never fail the chat stream
+          }
+        }
+
         // TF-IDF + Trie Concept Highlighter & Coursera-style In-Lesson Quick Check
         if (
           conceptHighlighter &&
@@ -261,13 +301,16 @@ export async function runAgentChatTurn({
           try {
             const analysis = await conceptHighlighter.analyzeReply({
               userId,
+              sessionId,
               courseTag: courseTag || 'GENERAL',
+              mode,
               text: assistantTextBuffer,
             });
             if (analysis?.concept_highlights?.length) {
               sseWriter.emitUIWidget('concept_highlights', {
                 course_tag: courseTag || 'GENERAL',
                 concepts: analysis.concept_highlights,
+                known_matches: analysis.known_matches || [],
               });
             }
             if (analysis?.in_lesson_quick_check) {
@@ -348,6 +391,14 @@ export async function runAgentChatTurn({
         }
 
         const executionTimeMs = Date.now() - startTimeMs;
+
+        // Track retrieved RAG chunks for Layers 2 & 3 Hallucination Check
+        if (toolName === 'search_study_materials' && toolStatus === 'success') {
+          ragCalled = true;
+          if (Array.isArray(toolResultPayload?.chunks)) {
+            retrievedChunks.push(...toolResultPayload.chunks);
+          }
+        }
 
         // If tool is search_study_materials, wrap chunks in <untrusted_document_content> before feeding to LLM
         const llmSafeResult =
@@ -443,7 +494,7 @@ export async function runAgentChatTurn({
     }
 
     if (!sseWriter.isClosed()) {
-      sseWriter.emitDone(finishReason, cumulativeUsage, updatedQuotaSnapshot);
+      sseWriter.emitDone(finishReason, cumulativeUsage, updatedQuotaSnapshot, hallucinationReport);
     }
   }
 

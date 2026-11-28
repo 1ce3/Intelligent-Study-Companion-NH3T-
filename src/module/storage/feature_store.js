@@ -59,6 +59,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     graphNodes: {},        // userId -> { [nodeId]: Node }
     graphEdges: {},        // userId -> { [edgeId]: Edge }
     reviewHistory: {},     // userId -> ReviewAttempt[]
+    sessionPlans: {},      // sessionId -> { userId, session_id, course_tag, lesson_id, event_id, goal_title, items[], draft_summary, goal_reached, confirmed }
   };
 
   if (persistFilePath) {
@@ -636,6 +637,74 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       return arrOf(state.reviewHistory, userId)
         .filter((r) => !courseTag || r.course === courseTag)
         .map((r) => ({ ...r }));
+    },
+
+    // ── Level-3 In-Session Learning Checklist & Goal Confirmation ──
+    async upsertSessionPlan(userId, sessionId, plan) {
+      const existing = state.sessionPlans[sessionId];
+      if (existing && existing.userId !== userId) {
+        throw new Error('Session checklist belongs to another user');
+      }
+      const items = Array.isArray(plan.items)
+        ? plan.items.map((it, idx) => ({
+            id: String(it.id || `step_${idx + 1}`),
+            title: String(it.title || `Step ${idx + 1}`).trim(),
+            done: Boolean(it.done),
+          }))
+        : [];
+      const goalReached = items.length > 0 && items.every((i) => i.done);
+      const record = {
+        userId,
+        session_id: sessionId,
+        course_tag: plan.course_tag || existing?.course_tag || 'GENERAL',
+        lesson_id: plan.lesson_id ?? existing?.lesson_id ?? null,
+        event_id: plan.event_id ?? existing?.event_id ?? null,
+        goal_title: String(plan.goal_title || existing?.goal_title || 'Study Session').trim(),
+        items,
+        draft_summary: plan.draft_summary ?? existing?.draft_summary ?? null,
+        goal_reached: goalReached,
+        confirmed: Boolean(existing?.confirmed),
+        summary_note_id: existing?.summary_note_id ?? null,
+        updated_at: new Date().toISOString(),
+      };
+      state.sessionPlans[sessionId] = record;
+      flush();
+      const { userId: _u, ...publicPlan } = record;
+      return structuredClone(publicPlan);
+    },
+
+    async getSessionPlan(userId, sessionId) {
+      const existing = state.sessionPlans[sessionId];
+      if (!existing || existing.userId !== userId) return null;
+      const { userId: _u, ...publicPlan } = existing;
+      return structuredClone(publicPlan);
+    },
+
+    async updateSessionChecklistItem(userId, sessionId, { stepId, done = true, draftSummary = null }) {
+      const existing = state.sessionPlans[sessionId];
+      if (!existing || existing.userId !== userId) return null;
+      const step = existing.items.find((i) => String(i.id) === String(stepId));
+      if (!step) return null;
+      step.done = Boolean(done);
+      if (draftSummary && typeof draftSummary === 'object') {
+        existing.draft_summary = structuredClone(draftSummary);
+      }
+      existing.goal_reached = existing.items.length > 0 && existing.items.every((i) => i.done);
+      existing.updated_at = new Date().toISOString();
+      flush();
+      const { userId: _u, ...publicPlan } = existing;
+      return structuredClone(publicPlan);
+    },
+
+    async markSessionGoalConfirmed(userId, sessionId, { summaryNoteId = null } = {}) {
+      const existing = state.sessionPlans[sessionId];
+      if (!existing || existing.userId !== userId) return null;
+      existing.confirmed = true;
+      if (summaryNoteId) existing.summary_note_id = summaryNoteId;
+      existing.updated_at = new Date().toISOString();
+      flush();
+      const { userId: _u, ...publicPlan } = existing;
+      return structuredClone(publicPlan);
     },
   };
 }

@@ -1,4 +1,9 @@
 /**
+ * [ARCHIVED / DEFERRED — 2026-11-27 Product Scope]
+ * Study Minigames & XP leveling are currently disabled on the live server (`server.js` sets
+ * `allowArchivedExecution: false` and `start_study_minigame` is excluded from LLM schemas).
+ * Kept archived here for reference/legacy compatibility only.
+ *
  * Module 7.3: Gamified Study Minigame Engine & Motivation Tracker
  * Path: ./study_and_gamification/minigame_engine.js
  *

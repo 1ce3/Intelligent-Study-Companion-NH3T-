@@ -211,20 +211,52 @@ export function createAppServer({
       return fail(res, 503, 'LLM_NOT_CONFIGURED', 'The AI model is not configured on the server (set LLM_API_KEY and LLM_MODEL).');
     }
 
-    // Hydrate full notebook context (roadmap, resources, notebook rules + global instructions)
+    // Hydrate full notebook context (roadmap, today's session goal & live checklist, resources, rules)
     let roadmapContext = null;
+    let sessionChecklistContext = null;
     let resourceNames = [];
     let customInstructions = null;
     if (signedInId) {
-      const [prefs, courseObj, roadmap, courseSources] = await Promise.all([
+      const [prefs, courseObj, roadmap, courseSources, sessionPlan, userEvents] = await Promise.all([
         featureStore.getPreferences(signedInId),
         courseTag ? featureStore.getCourse(signedInId, courseTag) : null,
         courseTag ? featureStore.getNotebookRoadmap(signedInId, courseTag) : null,
         courseTag ? featureStore.listSources(signedInId, courseTag) : [],
+        courseTag ? featureStore.getSessionPlan(signedInId, sessionId) : null,
+        courseTag ? featureStore.listEvents(signedInId) : [],
       ]);
       roadmapContext = formatRoadmapForSystemPrompt(roadmap, lessonId);
       resourceNames = (courseSources || []).map((s) => s.name);
       customInstructions = [prefs?.instructions, courseObj?.rules].filter(Boolean).join(' | ') || null;
+
+      if (courseTag && chatType !== 'fast') {
+        const d = new Date();
+        const todayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const todayEvent = (userEvents || []).find(
+          (e) => e.date === todayStr && e.status !== 'done' && e.kind === 'study' && e.course === courseTag
+        );
+        const targetLesson =
+          (lessonId && roadmap?.lessons?.find((l) => l.lesson_id === lessonId)) ||
+          (todayEvent?.lesson_id && roadmap?.lessons?.find((l) => l.lesson_id === todayEvent.lesson_id)) ||
+          roadmap?.lessons?.find((l) => l.status !== 'done') ||
+          null;
+        const goalTitle = todayEvent?.title || targetLesson?.title || `${courseTag} study session`;
+
+        if (!sessionPlan) {
+          sessionChecklistContext =
+            `SESSION PLAN PROTOCOL: Today's goal for ${courseTag} is "${goalTitle}"` +
+            `${targetLesson ? ` (lesson_id: ${targetLesson.lesson_id})` : ''}. ` +
+            `Before diving into teaching, FIRST call \`set_session_checklist\` to create an ordered 3–5 step checklist for this session, then guide the student starting with Step 1. ` +
+            `As the student completes each step, call \`update_session_checklist\` to tick it off; on the final step include \`draft_summary\` (main_theory, formulas, ref_links, subject tags) so the server prompts the student to confirm ticking off today's goal.`;
+        } else {
+          const itemsStr = sessionPlan.items
+            .map((i) => `[${i.done ? 'x' : ' '}] ${i.id}: ${i.title}`)
+            .join('; ');
+          sessionChecklistContext =
+            `ACTIVE SESSION CHECKLIST for "${sessionPlan.goal_title}": ${itemsStr}. ` +
+            `Continue teaching the next unchecked step and call \`update_session_checklist\` when the student completes it (attach \`draft_summary\` on the last unchecked step).`;
+        }
+      }
     }
 
     try {
@@ -237,6 +269,7 @@ export function createAppServer({
         sourceIds,
         model,
         roadmapContext,
+        sessionChecklistContext,
         resourceNames,
         customInstructions,
         conceptHighlighter,

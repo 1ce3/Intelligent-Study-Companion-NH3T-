@@ -1,4 +1,9 @@
 /**
+ * [ARCHIVED / DEFERRED — 2026-11-27 Product Scope]
+ * Pomodoro Focus Timer is currently disabled on the live server (`server.js` sets
+ * `allowArchivedExecution: false` and `manage_focus_session` is excluded from LLM schemas).
+ * Kept archived here for legacy contract test compatibility only.
+ *
  * Module 7.4: Live Pomodoro Focus Controller & Unified Study/Gamification Engine
  * Path: ./study_and_gamification/pomodoro_controller.js
  *

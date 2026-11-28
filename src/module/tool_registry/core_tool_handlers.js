@@ -24,6 +24,7 @@ import {
 } from './sandbox_executor.js';
 import { createToolAuditLogger } from './tool_audit_logger.js';
 import { isAllowedExternalUrl } from '../security/guardrails.js';
+import { verifyPracticeQuizPayload } from '../security/hallucination_checker.js';
 import { randomUUID } from 'node:crypto';
 
 /**
@@ -168,27 +169,51 @@ export function createCoreToolHandlers({
      */
     async [CORE_TOOL_NAMES.GENERATE_PRACTICE_QUIZ](args, context) {
       const quizId = `quiz_${Date.now()}`;
-      const normalizedQuestions = (Array.isArray(args.questions) ? args.questions : []).map(
+      const rawQuestions = (Array.isArray(args.questions) ? args.questions : []).map(
         (q, idx) => ({
           id: q.id || `q_${idx + 1}`,
+          topic_id: q.topic_id || null,
           question: q.question,
           options: Array.isArray(q.options) ? q.options : [],
           answer_index: Number(q.answer_index ?? 0),
           explanation: q.explanation || '',
+          ...(q.expected_value !== undefined ? { expected_value: q.expected_value } : {}),
+          ...(q.verification_expression ? { verification_expression: q.verification_expression } : {}),
         })
       );
+
+      // Layer 1 Hallucination Check: verify & auto-correct STEM/math quiz answer keys before saving!
+      const { questions: verifiedQuestions, summary: verificationSummary } =
+        verifyPracticeQuizPayload(rawQuestions);
 
       let quizPayload = {
         quiz_id: quizId,
         topic: args.topic,
-        questions: normalizedQuestions,
+        questions: verifiedQuestions,
+        verification: verificationSummary,
       };
 
       if (storagePort && typeof storagePort.saveQuiz === 'function') {
         const savedQuiz = await storagePort.saveQuiz(context.userId, quizPayload); // IStoragePort.saveQuiz(userId, quiz)
         if (savedQuiz && typeof savedQuiz === 'object') {
-          quizPayload = { ...quizPayload, ...savedQuiz };
+          quizPayload = { ...quizPayload, ...savedQuiz, questions: verifiedQuestions, verification: verificationSummary };
         }
+      }
+
+      const extraWidgets = [];
+      if (verificationSummary.warning_count > 0 || verificationSummary.auto_corrected_count > 0) {
+        extraWidgets.push({
+          widget_type: 'hallucination_check',
+          course_tag: context.courseTag || 'GENERAL',
+          status: verificationSummary.status,
+          rag_used: false,
+          grounding_score: null,
+          flags: verificationSummary.flags,
+          summary:
+            verificationSummary.warning_count > 0
+              ? `Quiz verification flagged ${verificationSummary.warning_count} issue(s).`
+              : `Subject Checker auto-corrected ${verificationSummary.auto_corrected_count} quiz answer key(s).`,
+        });
       }
 
       return {
@@ -198,7 +223,9 @@ export function createCoreToolHandlers({
           quiz_id: quizPayload.quiz_id,
           topic: quizPayload.topic,
           questions: quizPayload.questions,
+          verification: verificationSummary,
         },
+        ...(extraWidgets.length ? { extra_ui_widgets: extraWidgets } : {}),
       };
     },
 
@@ -332,6 +359,124 @@ export function createCoreToolHandlers({
           nodes: sortedNodes,
           edges,
         },
+      };
+    },
+
+    /**
+     * Active Tool: `set_session_checklist`
+     * Creates the Level-3 in-session learning checklist for today's goal at the start of a chat.
+     */
+    async [CORE_TOOL_NAMES.SET_SESSION_CHECKLIST](args, context) {
+      if (!featureStore || typeof featureStore.upsertSessionPlan !== 'function') {
+        throw new Error('Feature store unavailable for session checklists.');
+      }
+      const courseTag = args.course_tag || context.courseTag || 'GENERAL';
+      const sessionId = context.sessionId || `sess_${Date.now()}`;
+      const rawSteps = Array.isArray(args.steps) ? args.steps : [];
+      if (rawSteps.length === 0) {
+        return { status: 'error', message: 'Checklist must include at least one step.' };
+      }
+
+      // Link to today's scheduled calendar event for this course/lesson if one exists
+      let matchedEventId = null;
+      if (typeof featureStore.listEvents === 'function') {
+        const d = new Date();
+        const todayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const evs = await featureStore.listEvents(context.userId);
+        const hit = evs.find(
+          (e) =>
+            e.date === todayStr &&
+            e.status !== 'done' &&
+            e.kind === 'study' &&
+            ((args.lesson_id && e.lesson_id === args.lesson_id) || e.course === courseTag)
+        );
+        if (hit) matchedEventId = hit.id;
+      }
+
+      const plan = await featureStore.upsertSessionPlan(context.userId, sessionId, {
+        course_tag: courseTag,
+        lesson_id: args.lesson_id || null,
+        event_id: matchedEventId,
+        goal_title: args.goal_title,
+        items: rawSteps.slice(0, 10).map((s, idx) => ({
+          id: String(s.id || `step_${idx + 1}`),
+          title: String(s.title || `Step ${idx + 1}`).trim(),
+          done: false,
+        })),
+      });
+
+      return {
+        ...plan,
+        ui_widget: {
+          widget_type: 'session_checklist',
+          ...plan,
+        },
+      };
+    },
+
+    /**
+     * Active Tool: `update_session_checklist`
+     * Ticks off a checklist item. When the LAST item is checked off, deterministically emits
+     * a `session_goal_reached` confirmation banner above the chat bar (NEVER mutating roadmap/calendar until user confirms!).
+     */
+    async [CORE_TOOL_NAMES.UPDATE_SESSION_CHECKLIST](args, context) {
+      if (!featureStore || typeof featureStore.updateSessionChecklistItem !== 'function') {
+        throw new Error('Feature store unavailable for session checklists.');
+      }
+      const sessionId = context.sessionId;
+      if (!sessionId) {
+        return { status: 'error', message: 'Missing active sessionId for checklist update.' };
+      }
+
+      let safeSummary = null;
+      if (args.draft_summary && typeof args.draft_summary === 'object') {
+        safeSummary = {
+          lesson_title: String(args.draft_summary.lesson_title || '').trim(),
+          main_theory: String(args.draft_summary.main_theory || '').trim(),
+          formulas: Array.isArray(args.draft_summary.formulas)
+            ? args.draft_summary.formulas.map(String).filter(Boolean).slice(0, 20)
+            : [],
+          ref_links: Array.isArray(args.draft_summary.ref_links)
+            ? args.draft_summary.ref_links.map(String).filter((u) => isAllowedExternalUrl(u))
+            : [],
+          tags: Array.isArray(args.draft_summary.tags)
+            ? [...new Set(args.draft_summary.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean))].slice(0, 10)
+            : [],
+        };
+      }
+
+      const plan = await featureStore.updateSessionChecklistItem(context.userId, sessionId, {
+        stepId: args.step_id,
+        done: args.done !== false,
+        draftSummary: safeSummary,
+      });
+
+      if (!plan) {
+        return { status: 'error', message: `Checklist or step "${args.step_id}" not found for this session.` };
+      }
+
+      const extraWidgets = [];
+      if (plan.goal_reached && !plan.confirmed) {
+        extraWidgets.push({
+          widget_type: 'session_goal_reached',
+          session_id: plan.session_id,
+          course_tag: plan.course_tag,
+          lesson_id: plan.lesson_id,
+          event_id: plan.event_id,
+          goal_title: plan.goal_title,
+          banner_message: `Seems like today's goal for ${plan.course_tag} (${plan.goal_title}) has been reached. Do you want to tick off this item?`,
+          confirm_endpoint: `/api/sessions/${encodeURIComponent(plan.session_id)}/confirm-goal`,
+          draft_summary: plan.draft_summary,
+        });
+      }
+
+      return {
+        ...plan,
+        ui_widget: {
+          widget_type: 'session_checklist',
+          ...plan,
+        },
+        ...(extraWidgets.length ? { extra_ui_widgets: extraWidgets } : {}),
       };
     },
 
