@@ -289,6 +289,30 @@ export function createApiRouter({
       return true;
     }
 
+    const courseInstructionsMatch = path.match(/^\/api\/courses\/([^/]+)\/instructions$/);
+    if (courseInstructionsMatch && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const course = await featureStore.getCourse(uid, decodeURIComponent(courseInstructionsMatch[1]));
+      if (!course) { fail(res, 404, 'NOT_FOUND', 'Notebook not found'); return true; }
+      sendJson(res, 200, { text: course.rules || '' });
+      return true;
+    }
+    if (courseInstructionsMatch && method === 'PUT') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const rawText = String(body.text ?? '');
+      if (rawText.length > MAX_INSTRUCTIONS_CHARS) {
+        fail(res, 400, 'INSTRUCTIONS_TOO_LONG', `Instructions must be at most ${MAX_INSTRUCTIONS_CHARS} characters`);
+        return true;
+      }
+      const text = sanitizePlainText(rawText, { maxLength: MAX_INSTRUCTIONS_CHARS });
+      const course = await featureStore.getCourse(uid, decodeURIComponent(courseInstructionsMatch[1]));
+      if (!course) { fail(res, 404, 'NOT_FOUND', 'Notebook not found'); return true; }
+      await featureStore.updateCourse(uid, course.id, { rules: text });
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
     const courseIdMatch = path.match(/^\/api\/courses\/([^/]+)$/);
     if (courseIdMatch && method === 'PATCH') {
       const uid = requireAuth(req, res); if (!uid) return true;
@@ -1043,7 +1067,112 @@ export function createApiRouter({
       return true;
     }
 
-    // ── Preferences, Layout, Dashboard & Whitelisted Recommendations ──
+    // ── Chat History, Folder Move & Observability Feedback (Frontend Contract) ──
+    if (path === '/api/chats' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      sendJson(res, 200, await featureStore.listChatMetas(uid));
+      return true;
+    }
+    const chatIdMatch = path.match(/^\/api\/chats\/([^/]+)$/);
+    if (chatIdMatch && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const chatId = decodeURIComponent(chatIdMatch[1]);
+      const meta = await featureStore.getChatMeta(uid, chatId);
+      if (!meta) { fail(res, 404, 'NOT_FOUND', 'Chat not found'); return true; }
+      const rawMsgs = storage && typeof storage.getSessionMessages === 'function'
+        ? await storage.getSessionMessages(chatId, uid, 100)
+        : [];
+      const messages = (Array.isArray(rawMsgs) ? rawMsgs : [])
+        .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && m.content)
+        .map((m) => ({
+          role: m.role,
+          text: m.content,
+          created_at: m.created_at || null,
+        }));
+      sendJson(res, 200, { id: meta.id, title: meta.title, folder: meta.folder, updated: meta.updated, messages });
+      return true;
+    }
+    if (chatIdMatch && method === 'PATCH') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const chatId = decodeURIComponent(chatIdMatch[1]);
+      const body = await readJsonBody(req);
+      const folder = body.folder ? sanitizePlainText(body.folder, { maxLength: 100 }) : null;
+      const updated = await featureStore.moveChatMeta(uid, chatId, folder);
+      if (!updated) { fail(res, 404, 'NOT_FOUND', 'Chat not found'); return true; }
+      sendJson(res, 200, { ok: true, chat: updated });
+      return true;
+    }
+    if (path === '/api/feedback' && method === 'POST') {
+      // Allowed for both signed-in users and guests (per Frontend/shared/api.js contract)
+      const uid = sessionUserId(req);
+      const body = await readJsonBody(req);
+      await featureStore.recordFeedback(uid, {
+        chat_id: body.chat_id ?? null,
+        message_index: body.message_index ?? 0,
+        useful: Boolean(body.useful),
+        route: sanitizePlainText(body.route || 'chat', { maxLength: 40 }),
+        model: sanitizePlainText(body.model || 'auto', { maxLength: 80 }),
+      });
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // ── Recall History & Goals Toggle (Frontend Contract) ────────
+    if (path === '/api/recall' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const course = urlObj.searchParams.get('course') || null;
+      const hist = await featureStore.listReviewHistory(uid, course);
+      sendJson(res, 200, hist.map((h) => ({
+        id: h.id,
+        created: (h.created_at || '').slice(0, 10),
+        course: h.course,
+        form: h.form || h.trigger || 'mix',
+        count: h.total ?? 0,
+        score: h.score ?? 0,
+        total: h.total ?? 0,
+        percent: h.percent ?? 0,
+      })));
+      return true;
+    }
+    const goalIdMatch = path.match(/^\/api\/goals\/([^/]+)$/);
+    if (goalIdMatch && method === 'PATCH') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const status = body.done ? 'done' : 'todo';
+      const updated = await featureStore.updateEventStatus(uid, decodeURIComponent(goalIdMatch[1]), status);
+      if (!updated) { fail(res, 404, 'NOT_FOUND', 'Goal not found'); return true; }
+      let streakUpdate = null;
+      if (status === 'done') {
+        streakUpdate = await evaluateDailyStreaks({ featureStore, userId: uid, dateStr: updated.date });
+      }
+      sendJson(res, 200, { ok: true, event: updated, streak_update: streakUpdate });
+      return true;
+    }
+
+    // ── Preferences, Layout, Export, Dashboard & Whitelisted Recommendations ──
+    if (path === '/api/me/export' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const [preferences, courses, sources, events, notes, chats, feedback] = await Promise.all([
+        featureStore.getPreferences(uid),
+        featureStore.listCourses(uid),
+        featureStore.listSources(uid),
+        featureStore.listEvents(uid),
+        featureStore.listNotes(uid, {}),
+        featureStore.listChatMetas(uid),
+        featureStore.listFeedback(uid),
+      ]);
+      sendJson(res, 200, {
+        exported_at: new Date().toISOString(),
+        preferences,
+        courses,
+        sources,
+        events,
+        notes,
+        chats,
+        feedback,
+      });
+      return true;
+    }
     if (path === '/api/me/preferences' && method === 'GET') {
       const uid = requireAuth(req, res); if (!uid) return true;
       sendJson(res, 200, await featureStore.getPreferences(uid));
@@ -1074,25 +1203,69 @@ export function createApiRouter({
     }
     if (path === '/api/dashboard' && method === 'GET') {
       const uid = requireAuth(req, res); if (!uid) return true;
-      const [user, evs, streak, courses] = await Promise.all([
+      const [user, evs, streak, courses, reviews] = await Promise.all([
         storage.getUserById(uid),
         featureStore.listEvents(uid),
         featureStore.getUserStreak(uid),
         featureStore.listCourses(uid),
+        featureStore.listReviewHistory(uid),
       ]);
       const todayStr = formatLocalDate();
+
+      // Build 28-day engagement heatmap (oldest -> newest) across ALL courses
+      const last28Dates = Array.from({ length: 28 }, (_, i) => {
+        const d = new Date(`${todayStr}T00:00:00`);
+        d.setDate(d.getDate() - (27 - i));
+        return formatLocalDate(d);
+      });
+      const columns = last28Dates.map((d) => String(Number(d.slice(8, 10))));
+      const courseNames = [...new Set([
+        ...courses.map((c) => c.name),
+        ...evs.map((e) => e.course).filter(Boolean),
+      ])];
+      const rows = courseNames.map((label) => {
+        const levels = last28Dates.map((dateStr) => {
+          const doneEvs = evs.filter((e) => e.course === label && e.date === dateStr && e.status === 'done').length;
+          const revCnt = reviews.filter((r) => r.course === label && (r.created_at || '').slice(0, 10) === dateStr).length;
+          return Math.min(3, doneEvs + revCnt);
+        });
+        return { label, levels };
+      });
+
+      const completedCount = evs.filter((e) => e.status === 'done').length;
+      const totalTracked = Math.max(1, evs.length);
+      const onTimePct = Math.round((completedCount / totalTracked) * 100);
+      const avgReview = reviews.length
+        ? Math.round(reviews.reduce((s, r) => s + Number(r.percent ?? 0), 0) / reviews.length)
+        : null;
+
       sendJson(res, 200, {
         user: user?.display_name || 'Student',
         streak: { current: streak.current_streak || 0, longest: streak.longest_streak || 0 },
         courses_count: courses.length,
+        engagement: { columns, rows },
+        stats: [
+          { id: 'session', label: 'Sessions Done', value: String(completedCount), change: 0 },
+          { id: 'tasks', label: 'Active Courses', value: String(courses.length), change: 0 },
+          { id: 'ontime', label: 'Completion Rate', value: `${onTimePct}%`, change: 0 },
+          ...(avgReview !== null ? [{ id: 'gpa', label: 'Review Avg', value: `${avgReview}%`, change: 0 }] : []),
+        ],
         goals: evs.filter((e) => e.date === todayStr).map((e) => ({ id: e.id, text: e.title, done: e.status === 'done' })),
         progress: {
-          completed: evs.filter((e) => e.status === 'done').length,
+          completed: completedCount,
           in_progress: evs.filter((e) => e.status === 'in_progress').length,
           todo: evs.filter((e) => e.status === 'todo').length,
         },
         reminders: computeUpcomingReminders(evs, { todayStr, windowDays: 2 }),
       });
+      return true;
+    }
+    const recFeedbackMatch = path.match(/^\/api\/recommendations\/([^/]+)\/feedback$/);
+    if (recFeedbackMatch && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      await featureStore.recordRecommendationFeedback(uid, decodeURIComponent(recFeedbackMatch[1]), Boolean(body.useful));
+      sendJson(res, 200, { ok: true });
       return true;
     }
     if (path === '/api/recommendations' && method === 'GET') {

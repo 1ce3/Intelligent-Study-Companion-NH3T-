@@ -61,6 +61,9 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     reviewHistory: {},     // userId -> ReviewAttempt[]
     sessionPlans: {},      // sessionId -> { userId, session_id, course_tag, lesson_id, event_id, goal_title, items[], draft_summary, goal_reached, confirmed }
     flashcards: {},        // userId -> Flashcard[]
+    chatMetas: {},         // userId -> ChatMeta[] ({ id, title, folder, updated })
+    feedback: {},          // userId -> Feedback[]
+    recFeedback: {},       // userId -> RecFeedback[]
   };
 
   if (persistFilePath) {
@@ -773,6 +776,72 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       flush();
       const { userId: _u, ...publicPlan } = existing;
       return structuredClone(publicPlan);
+    },
+
+    // ── Chat Session Metadata & Feedback (Frontend Contract Parity) ──
+    async upsertChatMeta(userId, { id, title, folder = null, updated = null }) {
+      const list = arrOf(state.chatMetas, userId);
+      const today = updated || new Date().toISOString().slice(0, 10);
+      const existing = list.find((c) => String(c.id) === String(id));
+      if (existing) {
+        existing.updated = today;
+        if (folder !== undefined && existing.folder === null) existing.folder = folder;
+        flush();
+        return { ...existing };
+      }
+      const rec = {
+        id: String(id),
+        title: String(title || 'New chat').trim().slice(0, 80),
+        folder: folder || null,
+        updated: today,
+        created_at: new Date().toISOString(),
+      };
+      list.unshift(rec);
+      flush();
+      return { ...rec };
+    },
+    async listChatMetas(userId) {
+      return arrOf(state.chatMetas, userId).map((c) => ({ ...c }));
+    },
+    async getChatMeta(userId, sessionId) {
+      const found = arrOf(state.chatMetas, userId).find((c) => String(c.id) === String(sessionId));
+      return found ? { ...found } : null;
+    },
+    async moveChatMeta(userId, sessionId, folder) {
+      const found = arrOf(state.chatMetas, userId).find((c) => String(c.id) === String(sessionId));
+      if (!found) return null;
+      found.folder = folder || null;
+      found.updated = new Date().toISOString().slice(0, 10);
+      flush();
+      return { ...found };
+    },
+    async recordFeedback(userId, entry) {
+      const bucketKey = userId || 'guest';
+      const rec = {
+        id: randomUUID(),
+        chat_id: entry.chat_id ?? null,
+        message_index: Number(entry.message_index ?? 0),
+        useful: Boolean(entry.useful),
+        route: String(entry.route || 'chat').slice(0, 40),
+        model: String(entry.model || 'auto').slice(0, 80),
+        created_at: new Date().toISOString(),
+      };
+      arrOf(state.feedback, bucketKey).unshift(rec);
+      flush();
+      return { ...rec };
+    },
+    async listFeedback(userId) {
+      return arrOf(state.feedback, userId).map((f) => ({ ...f }));
+    },
+    async recordRecommendationFeedback(userId, recId, useful) {
+      const rec = {
+        id: String(recId),
+        useful: Boolean(useful),
+        created_at: new Date().toISOString(),
+      };
+      arrOf(state.recFeedback, userId).unshift(rec);
+      flush();
+      return { ...rec };
     },
   };
 }

@@ -246,6 +246,14 @@ export function createAppServer({
       resourceNames = (courseSources || []).map((s) => s.name);
       customInstructions = [prefs?.instructions, courseObj?.rules].filter(Boolean).join(' | ') || null;
 
+      if (typeof featureStore.upsertChatMeta === 'function') {
+        await featureStore.upsertChatMeta(signedInId, {
+          id: sessionId,
+          title: message.slice(0, 60),
+          folder: courseTag || null,
+        });
+      }
+
       if (courseTag && chatType !== 'fast') {
         const d = new Date();
         const todayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
