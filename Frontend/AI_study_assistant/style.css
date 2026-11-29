@@ -809,3 +809,7 @@ dialog[open]::backdrop { animation: fade-in .2s ease; }
 @keyframes chip-in { from { opacity: 0; transform: scale(.8); } }
 .roadmap-list li.ticked .dot { animation: dot-pop .5s var(--spring); }
 @keyframes dot-pop { 40% { transform: scale(1.35); } }
+/* bản đồ dạng sơ đồ: đường rõ hơn, nhãn đọc được trên mọi nền */
+.map-link { stroke-width: 1.8; stroke-linecap: round; }
+.map-node text { font-size: 12px; stroke-width: 4px; }
+:root[data-theme="dark"] .map-link { stroke: #5a6b86; }

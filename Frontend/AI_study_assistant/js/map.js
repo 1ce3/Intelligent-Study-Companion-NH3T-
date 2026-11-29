@@ -19,7 +19,8 @@ const loadForce = () => (forceReady ||= window.d3?.forceSimulation ? Promise.res
 }));
 
 const mapState = { scope: "nb", sim: null, selected: null, q: "" };
-const MASTERY = (m) => m == null ? { cls: "m-none", label: "Not checked yet" } : m >= 0.85 ? { cls: "m-good", label: "Solid" } : m >= 0.6 ? { cls: "m-mid", label: "Getting there" } : { cls: "m-weak", label: "Needs practice" };
+// mastery 0 = chưa có quiz / ôn tập nào (bài roadmap bắt đầu ở 0) -> xám, không phải "cần luyện"
+const MASTERY = (m) => m == null || Number(m) <= 0 ? { cls: "m-none", label: "Not checked yet" } : m >= 0.85 ? { cls: "m-good", label: "Solid" } : m >= 0.6 ? { cls: "m-mid", label: "Getting there" } : { cls: "m-weak", label: "Needs practice" };
 const reduceMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** Gom dữ liệu thành {nodes, links} cho mô phỏng */
@@ -81,6 +82,7 @@ const renderMap = safe(async () => {
   ]);
   if (state.nb !== nb || viewNb.dataset.tab !== "map") return;
   const { nodes, links } = buildMapGraph(courses, graphs, notesLists);
+  nodes.forEach((n) => (n.label = n.kind === "note" ? n.title : lessonTitle(n.title, n.course)));
   const msg = $(".map-msg", pane);
   if (!nodes.length) {
     msg.innerHTML = `<div class="empty-state ruled card"><span class="hand">Your map is empty</span>
@@ -103,7 +105,7 @@ const renderMap = safe(async () => {
     g.dataset.id = n.id; g.style.setProperty("--d", `${Math.min(k, 40) * 18}ms`);
     if (courses.length > 1) g.style.setProperty("--ring", `hsl(${courseHue(n.course)} 55% 45%)`);
     g.innerHTML = (n.kind === "note" ? `<rect x="-7" y="-7" width="14" height="14" rx="3"/>` : `<circle r="${n.r}"/>`)
-      + `<text y="${n.r + 13}" text-anchor="middle">${esc(n.title.length > 26 ? n.title.slice(0, 25) + "…" : n.title)}</text>`;
+      + `<text y="${n.r + 13}" text-anchor="middle">${esc(n.label.length > 26 ? n.label.slice(0, 25) + "…" : n.label)}</text>`;
     $(".map-nodes", world).append(g);
     return g;
   });
@@ -114,7 +116,7 @@ const renderMap = safe(async () => {
   const applyView = () => world.setAttribute("transform", `translate(${view.x},${view.y}) scale(${view.k})`);
   const zoomAt = (f, cx = W / 2, cy = H / 2) => { const k = Math.min(3, Math.max(0.3, view.k * f)); view.x = cx - (cx - view.x) * (k / view.k); view.y = cy - (cy - view.y) * (k / view.k); view.k = k; applyView(); };
   const fit = () => {
-    const xs = nodes.map((n) => n.x), ys = nodes.map((n) => n.y), pad = 60;
+    const xs = nodes.map((n) => n.x), ys = nodes.map((n) => n.y), pad = 90;   // chừa chỗ cho nút phóng to / thu nhỏ
     const w = Math.max(...xs) - Math.min(...xs) + pad * 2, h = Math.max(...ys) - Math.min(...ys) + pad * 2;
     view.k = Math.min(1.6, Math.max(0.3, Math.min(W / w, H / h)));
     view.x = W / 2 - view.k * (Math.min(...xs) + Math.max(...xs)) / 2; view.y = H / 2 - view.k * (Math.min(...ys) + Math.max(...ys)) / 2; applyView();
@@ -125,22 +127,38 @@ const renderMap = safe(async () => {
     nodes.forEach((n, k) => nodeEls[k].setAttribute("transform", `translate(${n.x.toFixed(1)},${n.y.toFixed(1)})`));
   };
 
+  // Bố cục CỐ ĐỊNH kiểu sơ đồ (không phải sợi dây lắc lư): duyệt theo liên kết (BFS) rồi xếp vào lưới chạy rắn
+  // (hàng 1 trái->phải, hàng 2 phải->trái…) -> ý liền nhau đứng cạnh nhau, đường nối ngắn. d3-force chỉ chạy một lần
+  // để gỡ chồng lấn theo bề rộng nhãn, rồi đứng yên. Kéo một nút chỉ dời nút đó.
+  const byKey = new Map(nodes.map((n) => [n.id, n]));
+  const adj = new Map(nodes.map((n) => [n.id, []]));
+  links.forEach((l) => { adj.get(l.source)?.push(l.target); adj.get(l.target)?.push(l.source); });
+  const order = [], seen = new Set();
+  // điểm bắt đầu mỗi nhóm: bài có số tuần nhỏ nhất (chuỗi roadmap đi đúng thứ tự Week 1 → 12), không có thì nút nhiều liên kết nhất
+  const week = (n) => Number(n.title.match(/^\s*(?:week|tuần)\s*(\d+)/i)?.[1]) || Infinity;
+  const starts = [...nodes].sort((a, b) => week(a) - week(b) || (adj.get(b.id).length - adj.get(a.id).length) || (a.kind === "note") - (b.kind === "note"));
+  for (const start of starts) {
+    if (seen.has(start.id)) continue;
+    const q = [start.id]; seen.add(start.id);
+    while (q.length) { const id = q.shift(); order.push(byKey.get(id)); for (const nb of adj.get(id)) if (!seen.has(nb)) { seen.add(nb); q.push(nb); } }
+  }
+  const labelW = (n) => Math.min(26, n.label.length) * 6.6 + 16;
+  const CW = Math.max(150, ...nodes.map(labelW)) + 24, CH = 112;
+  const cols = Math.max(2, Math.min(6, Math.ceil(Math.sqrt(nodes.length * 1.8))));
+  order.forEach((n, i) => {
+    const row = Math.floor(i / cols), c = i % cols, col = row % 2 ? cols - 1 - c : c;
+    n.tx = n.x = col * CW; n.ty = n.y = row * CH;
+  });
   let d3lib = null;
   try { d3lib = await loadForce(); } catch (err) { console.warn("[map]", err.message); }
   if (d3lib) {
-    const sim = mapState.sim = d3lib.forceSimulation(nodes)
-      .force("link", d3lib.forceLink(links).id((n) => n.id).distance((l) => l.kind === "note" ? 46 : l.kind === "same" ? 120 : 70).strength((l) => l.kind === "same" ? 0.15 : 0.6))
-      .force("charge", d3lib.forceManyBody().strength(-170))
-      .force("collide", d3lib.forceCollide((n) => n.r + 14))
-      .force("x", d3lib.forceX(W / 2).strength(0.05)).force("y", d3lib.forceY(H / 2).strength(0.05));
-    if (reduceMotion()) { sim.stop(); sim.tick(300); draw(); fit(); }
-    else { let fitted = false; sim.on("tick", () => { draw(); if (!fitted && sim.alpha() < 0.3) { fitted = true; fit(); } }); }
-  } else {   // dự phòng: vòng tròn tĩnh
-    const byKey = new Map(nodes.map((n) => [n.id, n]));
-    links.forEach((l) => { l.source = byKey.get(l.source); l.target = byKey.get(l.target); });
-    nodes.forEach((n, k) => { const a = 2 * Math.PI * k / nodes.length; n.x = W / 2 + Math.min(W, H) * 0.38 * Math.cos(a); n.y = H / 2 + Math.min(W, H) * 0.38 * Math.sin(a); });
-    draw(); fit();
-  }
+    d3lib.forceSimulation(nodes)
+      .force("link", d3lib.forceLink(links).id((n) => n.id).distance(CW * 0.75).strength(0.15))
+      .force("x", d3lib.forceX((n) => n.tx).strength(0.5)).force("y", d3lib.forceY((n) => n.ty).strength(0.7))
+      .force("collide", d3lib.forceCollide((n) => labelW(n) / 2 + 8).strength(1))
+      .stop().tick(240);
+  } else links.forEach((l) => { l.source = byKey.get(l.source); l.target = byKey.get(l.target); });
+  draw(); fit();
 
   // chọn nút: làm mờ phần còn lại, mở khung chi tiết
   const select = (id) => {
@@ -174,18 +192,17 @@ const renderMap = safe(async () => {
     const g = e.target.closest(".map-node"), node = g && nodes.find((n) => n.id === g.dataset.id);
     drag = { node, x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false };
     try { svg.setPointerCapture(e.pointerId); } catch {}   // id lạ (sự kiện tổng hợp) -> bỏ qua
-    if (node && mapState.sim) { node.fx = node.x; node.fy = node.y; mapState.sim.alphaTarget(0.25).restart(); }
   };
   svg.onpointermove = (e) => {
     if (!drag) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
-    if (drag.node) { drag.node.fx = drag.node.x = (e.clientX - svg.getBoundingClientRect().left - view.x) / view.k; drag.node.fy = drag.node.y = (e.clientY - svg.getBoundingClientRect().top - view.y) / view.k; if (!mapState.sim) draw(); }
+    if (drag.node) { drag.node.x = (e.clientX - svg.getBoundingClientRect().left - view.x) / view.k; drag.node.y = (e.clientY - svg.getBoundingClientRect().top - view.y) / view.k; draw(); }   // chỉ dời nút này
     else { view.x = drag.vx + dx; view.y = drag.vy + dy; applyView(); }
   };
   svg.onpointerup = () => {
     if (!drag) return;
-    if (drag.node) { drag.node.fx = drag.node.fy = null; mapState.sim?.alphaTarget(0); if (!drag.moved) select(drag.node.id); }
+    if (drag.node) { if (!drag.moved) select(drag.node.id); }
     else if (!drag.moved) select(null);
     drag = null;
   };
