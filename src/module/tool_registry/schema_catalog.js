@@ -195,28 +195,27 @@ export const DEFAULT_PUBLIC_TOOL_SCHEMAS = Object.freeze([
   },
   {
     name: CORE_TOOL_NAMES.GENERATE_STUDY_ROADMAP,
-    description:
-      'Builds a ranked prerequisite knowledge roadmap DAG for a subject and emits a study_roadmap widget.',
+    description: 'Only when the student asks for a roadmap: save lessons taken in order from a syllabus / lesson list in the files, each with a 5–25 word exact quote as evidence. Never invent lessons.',
     parameters: {
       type: 'object',
       properties: {
         course_tag: { type: 'string' },
         topic: { type: 'string' },
-        nodes: {
+        lessons: {
           type: 'array',
           items: {
             type: 'object',
             properties: {
-              id: { type: 'string' },
               title: { type: 'string' },
-              priority_rank: { type: 'integer' },
-              prerequisite_ids: { type: 'array', items: { type: 'string' } },
+              description: { type: 'string' },
+              evidence: { type: 'string' },
+              prerequisite_titles: { type: 'array', items: { type: 'string' } },
             },
-            required: ['id', 'title', 'priority_rank'],
+            required: ['title', 'evidence'],
           },
         },
       },
-      required: ['course_tag', 'topic', 'nodes'],
+      required: ['course_tag', 'lessons'],
       additionalProperties: false,
     },
   },

@@ -14,7 +14,7 @@
 
 import { getDueFlashcards } from '../study_and_gamification/flashcard_srs.js';
 import { rankRoadmapPriorities } from '../knowledge_graph/roadmap_ranker.js';
-import { NODE_TYPES } from '../knowledge_graph/node_edge_manager.js';
+import { NODE_TYPES, conceptNodeId } from '../knowledge_graph/node_edge_manager.js';
 
 export const WEAK_MASTERY_THRESHOLD = 0.6;
 export const THRIVING_MASTERY_THRESHOLD = 0.85;
@@ -396,7 +396,7 @@ export async function applyAdaptiveMasteryUpdate({
     const score = Number(Math.max(0.05, Math.min(1, rawScore)).toFixed(2));
     const title = String(outcome.title || outcome.concept || outcome.id || 'Concept').trim();
     const nodeId = String(
-      outcome.id || `concept_${title.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`
+      outcome.id || conceptNodeId(resolvedCourseName, title)
     );
     const statusTag =
       score >= THRIVING_MASTERY_THRESHOLD

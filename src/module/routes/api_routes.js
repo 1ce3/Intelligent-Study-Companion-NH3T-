@@ -9,7 +9,8 @@
  */
 
 import { ingestDocument, parseMultipartFormData } from '../rag/document_ingestor.js';
-import { generateNotebookRoadmap } from '../roadmap/roadmap_generator.js';
+import { generateNotebookRoadmap, loadRoadmapMaterial, RoadmapDeclined } from '../roadmap/roadmap_generator.js';
+import { findMaterial } from '../external_hub/material_finder.js';
 import {
   buildWeeklyDraft,
   validateDraftItem,
@@ -66,10 +67,14 @@ function readRawBody(req, maxBytes = MAX_UPLOAD_BYTES + 256 * 1024) {
   });
 }
 
+const MATERIAL_TTL_MS = 24 * 60 * 60 * 1000;
+const materialJobs = new Set();   // `${userId}:${courseId}` đang tìm – không chạy trùng
+
 export function createApiRouter({
   storage,
   featureStore,
   aiClient = null,
+  getAiClient = null,   // async (role) => client LLM theo cấu hình admin (route "planning"…); null -> dùng aiClient cố định
   knowledgeGraphEngine = null,
   sessionSecret,
   readJsonBody,
@@ -77,6 +82,22 @@ export function createApiRouter({
   fail,
   sessionUserId,
 }) {
+  // Tìm + kiểm chứng tài liệu gợi ý ở nền cho một notebook; chủ đề = các bài sắp học trên roadmap (không có thì mục tiêu / tên)
+  function startMaterialRefresh(uid, course) {
+    const key = `${uid}:${course.id}`;
+    if (materialJobs.has(key)) return true;
+    materialJobs.add(key);
+    (async () => {
+      const rm = await featureStore.getNotebookRoadmap(uid, course.id).catch(() => null);
+      const topics = (rm?.lessons || []).filter((l) => l.status !== 'done').slice(0, 3).map((l) => l.title);
+      if (!topics.length) topics.push(course.goal || course.name);
+      const llm = getAiClient ? await getAiClient('default').catch(() => null) : aiClient;
+      const result = await findMaterial({ course: course.name, topics, aiClient: llm });
+      await featureStore.saveMaterials(uid, course.name, result);
+    })().catch((err) => console.warn('[materials] refresh failed:', err.message)).finally(() => materialJobs.delete(key));
+    return true;
+  }
+
   function requireAuth(req, res) {
     const uid = sessionUserId(req);
     if (!uid) {
@@ -105,13 +126,14 @@ export function createApiRouter({
       const uid = requireAuth(req, res); if (!uid) return true;
       const q = urlObj.searchParams.get('q') || null;
       const list = await featureStore.listCourses(uid, { q });
-      // Attach roadmap progress summary to each notebook card
-      const enriched = await Promise.all(list.map(async (c) => {
-        const rm = await featureStore.getNotebookRoadmap(uid, c.id);
+      // Attach roadmap progress summary to each notebook card (đọc tất cả roadmap một lần – trước: 1 lần tra notebook mỗi thẻ)
+      const maps = new Map((await featureStore.listAllUserRoadmaps(uid)).map((r) => [String(r.course_id), r]));
+      const enriched = list.map((c) => {
+        const rm = maps.get(String(c.id));
         const total = rm?.lessons?.length || 0;
         const done = rm?.lessons?.filter((l) => l.status === 'done').length || 0;
         return { ...c, roadmap_progress: { done, total } };
-      }));
+      });
       sendJson(res, 200, enriched);
       return true;
     }
@@ -141,32 +163,9 @@ export function createApiRouter({
         throw err;
       }
 
-      // If student provided a goal (e.g. "Learn OpenGL in 3 months"), auto-generate the Week/Day Roadmap!
-      let roadmap = null;
-      if (goal || body.auto_generate_roadmap) {
-        const sources = await featureStore.listSources(uid, course.name);
-        roadmap = await generateNotebookRoadmap({
-          courseId: course.id,
-          courseName: course.name,
-          goal: goal || course.name,
-          durationWeeks,
-          sources,
-          daysPerWeek: Number(body.days_per_week || 3),
-          aiClient: body.use_llm === false ? null : aiClient,
-          useLLM: body.use_llm !== false,
-        });
-        roadmap = await featureStore.saveNotebookRoadmap(uid, course.id, roadmap);
-        if (knowledgeGraphEngine) {
-          await knowledgeGraphEngine.buildStudyRoadmap({
-            userId: uid,
-            courseTag: course.name,
-            topic: roadmap.title,
-            nodes: roadmap.lessons,
-          }).catch(() => {});
-        }
-      }
-
-      sendJson(res, 201, { ...course, roadmap });
+      // Không tự dựng roadmap khi tạo notebook: chưa có tài liệu thì mọi bài học đều là bịa.
+      // Roadmap chỉ dựng khi người dùng yêu cầu: POST /api/courses/:id/roadmap/generate (nút Build roadmap / trợ lý).
+      sendJson(res, 201, { ...course, roadmap: null });
       return true;
     }
 
@@ -178,20 +177,31 @@ export function createApiRouter({
       if (!course) { fail(res, 404, 'NOT_FOUND', 'Notebook not found'); return true; }
 
       const body = await readJsonBody(req);
-      const goal = sanitizePlainText(body.goal || course.goal || course.name, { maxLength: 500 });
-      const durationWeeks = body.duration_weeks ? Number(body.duration_weeks) : course.duration_weeks;
-      const sources = await featureStore.listSources(uid, course.name);
-
-      const roadmap = await generateNotebookRoadmap({
-        courseId: course.id,
-        courseName: course.name,
-        goal,
-        durationWeeks,
-        sources,
-        daysPerWeek: Number(body.days_per_week || 3),
-        aiClient: body.use_llm === false ? null : aiClient,
-        useLLM: body.use_llm !== false,
+      const goal = sanitizePlainText(body.goal || course.goal || '', { maxLength: 500 });
+      const durationWeeks = body.duration_weeks ? Number(body.duration_weeks) : null;   // không ghi -> đọc từ mục tiêu ("in 3 months")
+      // tài liệu = chữ trong tệp của notebook (syllabus trước) + danh sách bài người dùng dán (lesson_list)
+      const material = await loadRoadmapMaterial({
+        storage, userId: uid, courseName: course.name,
+        sourceIds: Array.isArray(body.source_ids) ? body.source_ids : null,
+        lessonListText: sanitizePlainText(body.lesson_list || '', { maxLength: 8000 }),
       });
+      const llm = body.use_llm === false ? null : (getAiClient ? await getAiClient('planning').catch(() => null) : aiClient);
+
+      let roadmap;
+      try {
+        roadmap = await generateNotebookRoadmap({
+          courseId: course.id,
+          courseName: course.name,
+          goal,
+          durationWeeks,
+          material,
+          daysPerWeek: Number(body.days_per_week || 3),
+          aiClient: llm,
+        });
+      } catch (err) {
+        if (err instanceof RoadmapDeclined) { fail(res, 422, err.code, err.message); return true; }
+        throw err;
+      }
       const saved = await featureStore.saveNotebookRoadmap(uid, course.id, roadmap);
       if (knowledgeGraphEngine) {
         await knowledgeGraphEngine.buildStudyRoadmap({
@@ -710,14 +720,17 @@ export function createApiRouter({
     if (path === '/api/plan/drafts' && method === 'POST') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
-      const [courses, roadmaps, sources, events, prefs, allSubgraph] = await Promise.all([
+      const [courses, roadmaps, sources, events, prefs, allSubgraph, cards] = await Promise.all([
         featureStore.listCourses(uid),
         featureStore.listAllUserRoadmaps(uid),
         featureStore.listSources(uid),
         featureStore.listEvents(uid),
         featureStore.getPreferences(uid),
         featureStore.getKnowledgeSubgraph(uid, null),
+        featureStore.listFlashcards(uid).catch(() => []),
       ]);
+      const now = Date.now();
+      const dueFlashcards = (cards || []).filter((c) => !c.next_review_at || Date.parse(c.next_review_at) <= now).length;   // khối Review hôm nay
       const weakTopicIds = (allSubgraph?.nodes || [])
         .filter((n) => n && ((n.mastery_score !== undefined && Number(n.mastery_score) > 0 && Number(n.mastery_score) < 0.6) || n.status_tag === 'needs_focus'))
         .flatMap((n) => [n.id, n.title].filter(Boolean));
@@ -739,6 +752,7 @@ export function createApiRouter({
         note: sanitizePlainText(body.note || '', { maxLength: 300 }),
         rescheduleEventIds: Array.isArray(body.reschedule_event_ids) ? body.reschedule_event_ids : [],
         weakTopicIds,
+        dueFlashcards,
         todayStr: body.today || formatLocalDate(),
       });
       await featureStore.savePlanDraft(uid, draft);
@@ -1268,27 +1282,25 @@ export function createApiRouter({
       sendJson(res, 200, { ok: true });
       return true;
     }
+    /* Recommended material: trả ngay các mục ĐÃ kiểm chứng (lưu theo notebook); thiếu / cũ hơn 24h -> tìm + kiểm ở nền
+       (external_hub/material_finder.js). Trước đây trả link Wikipedia tự ghép kèm nhãn "Verified" không hề kiểm. */
     if (path === '/api/recommendations' && method === 'GET') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const courseFilter = urlObj.searchParams.get('course');
       const courses = await featureStore.listCourses(uid);
-      const targets = courseFilter ? [courseFilter] : courses.map((c) => c.name);
-      const recs = (targets.length ? targets : ['Computer Science']).slice(0, 5).map((course, i) => {
-        const url = course.toLowerCase().includes('opengl')
-          ? 'https://learnopengl.com/'
-          : `https://en.wikipedia.org/wiki/${encodeURIComponent(course.replace(/\s+/g, '_'))}`;
-        return {
-          id: i + 1,
-          title: `${course}: Guided Reference & Concept Overview`,
-          type: 'article',
-          source: new URL(url).hostname,
-          url,
-          course,
-          reason: `Verified academic reference aligned with your ${course} notebook.`,
-          minutes: 10,
-        };
-      }).filter((r) => isAllowedExternalUrl(r.url));
-      sendJson(res, 200, recs);
+      const targets = (courseFilter ? courses.filter((c) => c.name.toLowerCase() === courseFilter.toLowerCase()) : courses).slice(0, 5);
+      const items = [];
+      let refreshing = false, checkedAt = null;
+      for (const c of targets) {
+        const rec = await featureStore.getMaterials(uid, c.name);
+        if (rec) {
+          items.push(...rec.items.slice(0, courseFilter ? 6 : 2));
+          if (!checkedAt || rec.checked_at > checkedAt) checkedAt = rec.checked_at;
+        }
+        const stale = !rec || Date.now() - Date.parse(rec.checked_at) > MATERIAL_TTL_MS || (courseFilter && urlObj.searchParams.get('refresh') === '1');
+        if (stale) refreshing = startMaterialRefresh(uid, c) || refreshing;
+      }
+      sendJson(res, 200, { items, refreshing, checked_at: checkedAt });
       return true;
     }
 

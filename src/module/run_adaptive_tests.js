@@ -72,6 +72,15 @@ async function api(appUrl, method, path, body = null, cookie = '') {
   return { res, json, text, cookie: (res.headers.get('set-cookie') || '').split(';')[0] };
 }
 
+// Notebook + roadmap: roadmap không còn tự dựng khi tạo notebook -> dựng từ danh sách bài dán vào (đề mục có thật)
+async function createNotebookWithRoadmap(appUrl, body, cookie, lessons = 12) {
+  const nb = await api(appUrl, 'POST', '/api/courses', body, cookie);
+  const lesson_list = Array.from({ length: lessons }, (_, i) => `Week ${Math.floor(i / 3) + 1}: ${body.name} topic ${i + 1}`).join('\n');
+  const rm = await api(appUrl, 'POST', `/api/courses/${nb.json.id}/roadmap/generate`, { lesson_list, use_llm: false }, cookie);
+  assert.equal(rm.res.status, 201, rm.text);
+  return { res: nb.res, json: { ...nb.json, roadmap: rm.json } };
+}
+
 async function signUp(appUrl, name, email) {
   const r = await api(appUrl, 'POST', '/api/auth/signup', {
     display_name: name,
@@ -132,8 +141,8 @@ test('Adaptive 2 (Closed-Loop E2E): Weak review -> mastery drop -> roadmap re-ra
   await withStack(async ({ appUrl, fake, featureStore }) => {
     const { cookie, user } = await signUp(appUrl, 'Linh', 'linh@adaptive.test');
 
-    // 1. Create OpenGL notebook (auto-generates roadmap)
-    const nb = await api(appUrl, 'POST', '/api/courses', {
+    // 1. Create OpenGL notebook, then build its roadmap from a pasted lesson list
+    const nb = await createNotebookWithRoadmap(appUrl, {
       name: 'OpenGL',
       goal: 'Learn OpenGL in 4 weeks',
       use_llm: false,

@@ -26,6 +26,7 @@ import { createToolAuditLogger } from './tool_audit_logger.js';
 import { isAllowedExternalUrl } from '../security/guardrails.js';
 import { verifyPracticeQuizPayload } from '../security/hallucination_checker.js';
 import { buildAdaptiveLearnerProfile } from '../adaptive/learner_profile.js';
+import { groundLessons, layoutRoadmap, loadRoadmapMaterial, MIN_LESSONS } from '../roadmap/roadmap_generator.js';
 import { randomUUID } from 'node:crypto';
 
 /**
@@ -54,7 +55,7 @@ export function createCoreToolHandlers({
      * Action: Searches uploaded chunks (filtered by `context.sourceIds` when set) via featureStore and/or storagePort.
      */
     async [CORE_TOOL_NAMES.SEARCH_STUDY_MATERIALS](args, context) {
-      const courseTag = args.course_tag || context.courseTag || 'GENERAL';
+      const courseTag = context.courseTag || args.course_tag || 'GENERAL'   // notebook của chat thắng: mô hình hay viết sai tên (bỏ "[...]");
       const topK = Math.min(10, Math.max(1, Number(args.top_k ?? 4)));
       const sourceIds = Array.isArray(context.sourceIds) && context.sourceIds.length ? context.sourceIds : null;
 
@@ -90,9 +91,11 @@ export function createCoreToolHandlers({
 
       const normalizedChunks = (Array.isArray(rawChunks) ? rawChunks : []).map((c) => ({
         chunk_id: c.chunk_id || c.id || null,
+        source_id: c.source_id || null,   // để trích dẫn mở đúng tệp (cite_sources / khung xem)
         file: c.file || c.file_name || 'LectureNotes.pdf',
         page: Number(c.page ?? c.page_number ?? 1),
-        excerpt: c.excerpt ?? c.content_text ?? '',
+        // mỗi "chunk" hiện là cả một trang PDF: cắt bớt để mỗi lần tìm không gửi hàng nghìn token cho mô hình
+        excerpt: String(c.excerpt ?? c.content_text ?? '').slice(0, 1500),
       }));
 
       return {
@@ -108,7 +111,7 @@ export function createCoreToolHandlers({
      * Action: Schedules initial review timestamps (via Module 7 if attached) and inserts into `flashcards` table.
      */
     async [CORE_TOOL_NAMES.CREATE_FLASHCARDS](args, context) {
-      const courseTag = args.course_tag || context.courseTag || 'GENERAL';
+      const courseTag = context.courseTag || args.course_tag || 'GENERAL'   // notebook của chat thắng: mô hình hay viết sai tên (bỏ "[...]");
       const rawCards = Array.isArray(args.cards) ? args.cards : [];
 
       let preparedCards = rawCards.map((card, idx) => ({
@@ -296,7 +299,7 @@ export function createCoreToolHandlers({
      * Extended Tool 5: `export_dot_map` (Obsidian JSON Canvas Knowledge Graph)
      */
     async [CORE_TOOL_NAMES.EXPORT_DOT_MAP](args, context) {
-      const courseTag = args.course_tag || context.courseTag || 'GENERAL';
+      const courseTag = context.courseTag || args.course_tag || 'GENERAL'   // notebook của chat thắng: mô hình hay viết sai tên (bỏ "[...]");
 
       if (knowledgeGraphEngine && typeof knowledgeGraphEngine.exportDotMap === 'function') {
         return await knowledgeGraphEngine.exportDotMap({
@@ -327,43 +330,32 @@ export function createCoreToolHandlers({
     /**
      * Extended Tool 6: `generate_study_roadmap` (Priority-Ranked Knowledge DAG)
      */
+    // Chống bịa: mỗi bài phải có trích dẫn nguyên văn tìm thấy trong tệp của notebook; còn < MIN_LESSONS bài -> từ chối.
+    // Lưu thành roadmap của notebook (giống nút "Build roadmap"), không phải sơ đồ tạm trong chat.
     async [CORE_TOOL_NAMES.GENERATE_STUDY_ROADMAP](args, context) {
-      if (knowledgeGraphEngine && typeof knowledgeGraphEngine.buildStudyRoadmap === 'function') {
-        return await knowledgeGraphEngine.buildStudyRoadmap({
-          userId: context.userId,
-          courseTag: args.course_tag,
-          topic: args.topic,
-          nodes: args.nodes,
-        });
+      const course = featureStore && (await featureStore.getCourse(context.userId, context.courseTag || args.course_tag));
+      if (!course) return { status: 'declined', message: 'Roadmaps belong to a notebook. Ask the student to open the notebook for this course first.' };
+      const material = await loadRoadmapMaterial({ storage: storagePort, userId: context.userId, courseName: course.name });
+      const { kept, dropped } = groundLessons(args.lessons || [], material);
+      if (kept.length < MIN_LESSONS) {
+        return {
+          status: 'declined',
+          message: `Only ${kept.length} lesson(s) could be traced to the notebook's files. Do not list lessons yourself. Tell the student to upload a syllabus, table of contents or lesson list, or to paste one in Overview › Roadmap › Build roadmap.`,
+          dropped,
+        };
       }
-
-      const sortedNodes = [...(args.nodes || [])].sort(
-        (a, b) => Number(a.priority_rank ?? 99) - Number(b.priority_rank ?? 99)
-      );
-      const edges = [];
-      for (const node of sortedNodes) {
-        for (const prereqId of node.prerequisite_ids || []) {
-          edges.push({
-            id: `edge_${prereqId}_${node.id}`,
-            fromNode: prereqId,
-            toNode: node.id,
-            relation: 'prerequisite',
-          });
-        }
+      const roadmap = layoutRoadmap({ courseId: course.id, courseName: course.name, goal: args.topic || course.goal || '', lessons: kept, origin: 'assistant_from_files' });
+      const saved = await featureStore.saveNotebookRoadmap(context.userId, course.id, roadmap);
+      if (knowledgeGraphEngine?.buildStudyRoadmap) {
+        await knowledgeGraphEngine.buildStudyRoadmap({ userId: context.userId, courseTag: course.name, topic: saved.title, nodes: saved.lessons }).catch(() => {});
       }
-
+      const nodes = saved.lessons.map((l) => ({ id: l.id, title: l.title, prerequisite_ids: l.prerequisite_ids, evidence: l.evidence }));
       return {
-        course_tag: args.course_tag,
-        topic: args.topic,
-        nodes: sortedNodes,
-        edges,
-        ui_widget: {
-          widget_type: 'study_roadmap',
-          course_tag: args.course_tag,
-          topic: args.topic,
-          nodes: sortedNodes,
-          edges,
-        },
+        status: 'saved',
+        course_tag: course.name,
+        lessons_saved: nodes.length,
+        dropped,
+        ui_widget: { widget_type: 'study_roadmap', course_tag: course.name, topic: saved.title, nodes, edges: saved.edges },
       };
     },
 
@@ -375,7 +367,7 @@ export function createCoreToolHandlers({
       if (!featureStore || typeof featureStore.upsertSessionPlan !== 'function') {
         throw new Error('Feature store unavailable for session checklists.');
       }
-      const courseTag = args.course_tag || context.courseTag || 'GENERAL';
+      const courseTag = context.courseTag || args.course_tag || 'GENERAL'   // notebook của chat thắng: mô hình hay viết sai tên (bỏ "[...]");
       const sessionId = context.sessionId || `sess_${Date.now()}`;
       const rawSteps = Array.isArray(args.steps) ? args.steps : [];
       if (rawSteps.length === 0) {
@@ -491,7 +483,7 @@ export function createCoreToolHandlers({
      * (main_theory, formulas, ref_links, subject tags) + updates Knowledge Graph.
      */
     async [CORE_TOOL_NAMES.COMPLETE_ROADMAP_LESSON](args, context) {
-      const courseTag = args.course_tag || context.courseTag || 'GENERAL';
+      const courseTag = context.courseTag || args.course_tag || 'GENERAL'   // notebook của chat thắng: mô hình hay viết sai tên (bỏ "[...]");
       const lessonId = String(args.lesson_id || '').trim();
       const title = String(args.lesson_title || 'Lesson Summary').trim();
       const mainTheory = String(args.main_theory || '').trim();

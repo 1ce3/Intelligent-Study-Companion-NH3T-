@@ -157,9 +157,14 @@ export function createRuntimeConfig({ storage, env = process.env, ttlMs = TTL_MS
   return {
     /** → {providers:{name:{base_url, api_key,...}}, routes:{role:{provider, model, fallback}}, quotaDefaults, source} */
     async get() {
-      if (cached && now() - loadedAt < ttlMs) return cached;
-      inflight ||= load().then((c) => { cached = c; loadedAt = now(); return c; }).finally(() => { inflight = null; });
-      return inflight;
+      const reload = () => (inflight ||= load().then((c) => { cached = c; loadedAt = now(); return c; }).finally(() => { inflight = null; }));
+      const age = now() - loadedAt;
+      if (cached && age < ttlMs) {
+        // làm mới trước khi hết hạn, chạy nền: request không phải chờ 2 câu đọc DB (app_settings + Vault) mỗi phút
+        if (age > ttlMs * 0.8) reload().catch(() => {});
+        return cached;
+      }
+      return reload();
     },
     /** Drop the cache (after an admin write) so the next get() reloads. */
     invalidate() { cached = null; loadedAt = 0; },

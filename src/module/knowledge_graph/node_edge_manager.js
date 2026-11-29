@@ -47,6 +47,13 @@ export const NODE_TYPE_COLORS = Object.freeze({
  * @param {string} [defaultCourseTag='GENERAL']
  * @returns {Object} Normalized GraphNode
  */
+// id ổn định cho một khái niệm trong một notebook: giữ chữ có dấu (tiếng Việt), khóa chính của graph_nodes là (node_id, user_id)
+// nên phải có tên notebook để cùng khái niệm ở 2 notebook không đè nhau. Dùng chung cho remember_concepts và cập nhật mastery.
+export const conceptNodeId = (courseTag, title) => {
+  const slug = (s) => String(s || '').toLowerCase().normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '');
+  return `concept_${slug(courseTag)}__${slug(title)}`;
+};
+
 export function createGraphNode(rawNode = {}, userId, defaultCourseTag = 'GENERAL') {
   if (!userId) {
     throw new Error('createGraphNode requires a verified userId.');
@@ -177,8 +184,14 @@ export function createNodeEdgeManager(storagePort = null) {
       const normalizedNodes = nodes.map((n) => createGraphNode(n, userId, courseTag));
       const normalizedEdges = edges.map((e) => createGraphEdge(e, userId, courseTag));
 
-      for (const node of normalizedNodes) {
-        bucket.nodes.set(node.id, node);
+      for (const [i, node] of normalizedNodes.entries()) {
+        // gộp với nút cũ: cập nhật mastery không được xóa tóm tắt / chat_ids do remember_concepts ghi (và ngược lại)
+        const prev = bucket.nodes.get(node.id);
+        if (prev) {
+          normalizedNodes[i] = { ...prev, ...node, metadata: { ...prev.metadata, ...node.metadata },
+            mastery_score: node.mastery_score ?? prev.mastery_score, content: node.content || prev.content, tags: [...new Set([...(prev.tags || []), ...node.tags])] };
+        }
+        bucket.nodes.set(node.id, normalizedNodes[i]);
       }
       for (const edge of normalizedEdges) {
         bucket.edges.set(edge.id, edge);

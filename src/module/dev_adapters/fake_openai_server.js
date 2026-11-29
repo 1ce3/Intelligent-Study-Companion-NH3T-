@@ -42,12 +42,27 @@ const QUIZ_ARGS = JSON.stringify({
 
 // [keyword in user text, tool name, arguments] – one per remaining Module 5 tool
 const FAKE_TOOLS = [
-  ['roadmap', 'generate_study_roadmap', { course_tag: 'CSC10014', topic: 'Programming basics', nodes: [
-    { id: 'loops', title: 'Loops', priority_rank: 2, prerequisite_ids: ['vars'] },
-    { id: 'vars', title: 'Variables', priority_rank: 1 },
-    { id: 'funcs', title: 'Functions', priority_rank: 3, prerequisite_ids: ['vars', 'loops'] },
+  // bài nào không có trích dẫn trong tệp của notebook bị server loại (thiếu tài liệu -> từ chối)
+  ['roadmap', 'generate_study_roadmap', { course_tag: 'CSC10014', topic: 'Programming basics', lessons: [
+    { title: 'Variables', evidence: 'Week 1: Variables and data types' },
+    { title: 'Loops', evidence: 'Week 2: Loops and iteration', prerequisite_titles: ['Variables'] },
+    { title: 'Functions', evidence: 'Week 3: Functions and scope', prerequisite_titles: ['Variables', 'Loops'] },
   ] }],
   ['map', 'export_dot_map', { course_tag: 'CSC10014' }],
+  ['remember', 'remember_concepts', { concepts: [
+    { title: 'Recursion', summary: 'A function solves a problem by calling itself on a smaller input.', related: ['Base case', 'Call stack'] },
+    { title: 'Base case', summary: 'The input small enough to answer directly, which stops the recursion.', related: ['Recursion'] },
+    { title: 'Call stack', summary: 'Each recursive call waits on the stack until the calls below it return.', related: ['Recursion', 'Stack'] },
+  ] }],
+  ['chart', 'create_visual', { kind: 'bar', title: 'Comparisons to sort 1,000 items', caption: 'Quadratic sorts grow much faster.', labels: ['Bubble', 'Insertion', 'Merge', 'Quick'], series: [{ name: 'Worst case', values: [499500, 499500, 9976, 499500] }, { name: 'Average', values: [499500, 249750, 8700, 11000] }] }],
+  ['diagram', 'create_visual', { kind: 'flow', title: 'fact(3) call stack', nodes: [{ id: 'a', label: 'fact(3)' }, { id: 'b', label: 'fact(2)' }, { id: 'c', label: 'fact(1)' }, { id: 'd', label: 'return 1' }], edges: [{ from: 'a', to: 'b', label: '3 * …' }, { from: 'b', to: 'c', label: '2 * …' }, { from: 'c', to: 'd' }] }],
+  ['drawing', 'create_visual', { kind: 'svg', title: 'Stack of plates', svg: '<svg viewBox="0 0 120 80" onload="alert(1)"><script>alert(2)</script><rect x="20" y="50" width="80" height="12" rx="6" fill="#9cc7f0"/><rect x="24" y="36" width="72" height="12" rx="6" fill="#b5e3c4"/><rect x="28" y="22" width="64" height="12" rx="6" fill="#ffe08a"/><text x="60" y="76" text-anchor="middle" font-size="8">push / pop at the top</text><image href="https://evil.example/x.png"/></svg>' }],
+  ['steps', 'create_visual', { kind: 'timeline', title: 'Merge sort', items: [{ label: 'Split', detail: 'Halve the array until single items remain' }, { label: 'Sort halves', detail: 'Recursively sort each half' }, { label: 'Merge', detail: 'Merge two sorted halves in O(n)' }] }],
+  // trích dẫn theo tên tệp; server dò lại trong chữ của tệp (sai -> chỉ đánh dấu trang, không tô)
+  ['cite', 'cite_sources', { citations: [
+    { claim: "Newton's second law", file: 'newton.txt', page: 1, quote: 'Second law: F = m a.' },
+    { claim: 'Invented claim', file: 'newton.txt', page: 1, quote: 'Fourth law: everything is relative to the observer.' },
+  ] }],
   ['game', 'start_study_minigame', { course_tag: 'CSC10014', topic: 'Decomposition', game_type: 'boss_quiz' }],
   ['focus', 'manage_focus_session', { action: 'start', duration_mins: 1, task_label: 'Read chapter 2' }],
 ];
@@ -66,6 +81,12 @@ export function createFakeOpenAIServer() {
 
       if (last.role === 'tool') {
         packets.push(textChunk('Here you go – '), textChunk('open it below.'));
+      } else if (userText.includes('suggest up to 6 items')) {
+        // Recommended material: 1 link thật + 1 link bịa -> server phải giữ cái thật, loại cái bịa (cần mạng)
+        packets.push(textChunk(JSON.stringify([
+          { type: 'article', title: 'Recursion (computer science)', url: 'https://en.wikipedia.org/wiki/Recursion_(computer_science)', source: 'Wikipedia', why: 'Definitions and classic examples' },
+          { type: 'article', title: 'The Ultimate Recursion Guide', url: 'https://en.wikipedia.org/wiki/The_Ultimate_Recursion_Guide_That_Does_Not_Exist', source: 'Wikipedia', why: 'Made up' },
+        ])));
       } else if (FAKE_TOOLS.some(([kw]) => userText.includes(kw))) {
         const [kw, name, args] = FAKE_TOOLS.find(([k]) => userText.includes(k));
         packets.push(toolChunk(`call_${kw}_1`, name, JSON.stringify(args)));

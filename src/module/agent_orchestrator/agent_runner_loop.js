@@ -12,6 +12,7 @@
  * 7. Atomic post-flight token increment via `storagePort.incrementUserTokens(userId, totalTokens)`.
  */
 
+import { publicProviderMessage } from '../config/llm_router.js';
 import {
   checkRemainingTokens,
   hydrateSessionContext,
@@ -23,6 +24,7 @@ import { createSSEWriter } from './sse_stream_emitter.js';
 import { verifyAssistantReply } from '../security/hallucination_checker.js';
 
 export const MAX_ITERATIONS = 5;
+export const MAX_SEARCHES_PER_TURN = 2;
 export const FALLBACK_CIRCUIT_BREAKER_MESSAGE =
   "I've gathered several study resources and updates for you, but reached the maximum number of tool steps for a single turn. Let me know which part you'd like to dive into next!";
 
@@ -104,7 +106,7 @@ function dispatchFrontendSideEffects(toolName, toolOutput, sseWriter) {
       nodes: toolOutput.nodes || [],
       edges: toolOutput.edges || [],
     });
-  } else if (toolName === 'generate_study_roadmap' || toolOutput.widget_type === 'study_roadmap') {
+  } else if ((toolName === 'generate_study_roadmap' && Array.isArray(toolOutput.nodes)) || toolOutput.widget_type === 'study_roadmap') {   // từ chối (không có nodes) -> không hiện widget
     sseWriter.emitUIWidget('study_roadmap', {
       topic: toolOutput.topic || 'Study Roadmap',
       nodes: toolOutput.nodes || [],
@@ -246,12 +248,21 @@ export async function runAgentChatTurn({
   });
   messages.push(userMsgRecord);
 
+  // Chat ngoài notebook (General) không dùng tệp / roadmap / bản đồ: bớt các công cụ đó để mỗi bước nhẹ hơn
+  // (định nghĩa công cụ đi kèm MỌI bước; nhà cung cấp gói miễn phí giới hạn ~8k token / phút).
+  const NOTEBOOK_ONLY_TOOLS = new Set(['search_study_materials', 'cite_sources', 'generate_study_roadmap', 'complete_roadmap_lesson',
+    'set_session_checklist', 'update_session_checklist', 'remember_concepts', 'record_learning_note', 'export_dot_map']);
+  const LESSON_ONLY_TOOLS = new Set(['set_session_checklist', 'update_session_checklist', 'complete_roadmap_lesson']);
+  const inNotebook = courseTag && String(courseTag).toUpperCase() !== 'GENERAL';
   const publicTools =
-    toolRegistry && typeof toolRegistry.getPublicToolSchemas === 'function'
+    (toolRegistry && typeof toolRegistry.getPublicToolSchemas === 'function'
       ? toolRegistry.getPublicToolSchemas()
-      : [];
+      : []).filter((t) => (inNotebook || !NOTEBOOK_ONLY_TOOLS.has(t.name))
+        // checklist buổi học / tick bài chỉ dùng khi đang học một bài (Tutor hoặc có lesson_id): chế độ Answer không cần
+        && (mode === 'tutor' || lessonId || !LESSON_ONLY_TOOLS.has(t.name)));
 
   let iterations = 0;
+  let searchesThisTurn = 0;
   let finishReason = 'stop';
   let finalAnswerProduced = false;
   let ragCalled = false;
@@ -285,7 +296,8 @@ export async function runAgentChatTurn({
       // Stream step from AI Department Port
       const streamIterator = ports.aiClient.streamChatStep({
         messages,
-        tools: publicTools,
+        // bước cuối: không cho gọi công cụ nữa -> mô hình phải trả lời từ những gì đã tìm (không vòng lặp tới giới hạn)
+        tools: iterations >= MAX_ITERATIONS ? [] : publicTools,
         remainingTokens: Math.max(1, initialQuota.remainingTokens - cumulativeUsage.total_tokens),
         model,
         signal,
@@ -458,6 +470,10 @@ export async function runAgentChatTurn({
             }
 
             // Execute via Module 5 Sandbox (which injects verified userId/sourceIds/lessonId and enforces 5s timeout)
+            // tối đa MAX_SEARCHES_PER_TURN lần tìm tệp mỗi lượt: mô hình hay tìm lặp lại, mỗi bước gửi lại cả hội thoại (tốn token)
+            if (toolName === 'search_study_materials' && ++searchesThisTurn > MAX_SEARCHES_PER_TURN) {
+              throw Object.assign(new Error('search limit'), { searchLimit: true });
+            }
             const execResponse = await toolRegistry.executeToolSafely(toolName, sanitizedArgs, {
               userId,
               sessionId,
@@ -473,10 +489,9 @@ export async function runAgentChatTurn({
             toolResultPayload = execResponse?.result ?? execResponse ?? { status: 'ok' };
           } catch (toolErr) {
             toolStatus = 'failed';
-            toolResultPayload = {
-              status: 'error',
-              message: toolErr?.message || 'Tool execution failed',
-            };
+            toolResultPayload = toolErr?.searchLimit
+              ? { status: 'limit', message: 'Search limit for this turn reached. Do not search again – answer now using the excerpts you already have.' }
+              : { status: 'error', message: toolErr?.message || 'Tool execution failed' };
           }
         }
 
@@ -545,7 +560,7 @@ export async function runAgentChatTurn({
       throw err;
     } else {
       finishReason = 'error';
-      sseWriter.emitStatus('error', err?.message || 'Unexpected orchestrator error');
+      sseWriter.emitStatus('error', err?.providerStatus ? publicProviderMessage(err) : (err?.message || 'Unexpected orchestrator error'));
       throw err;
     }
   } finally {

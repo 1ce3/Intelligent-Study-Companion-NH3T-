@@ -25,11 +25,11 @@ import { dirname } from 'node:path';
 export const DEFAULT_USER_PREFERENCES = Object.freeze({
   profile: { display_name: 'Student', program: '', year: '' },
   study: {
-    availability: [
-      ['evening'], ['evening'], ['evening'], ['evening'], ['afternoon', 'evening'],
-      ['morning', 'afternoon'], ['morning'],
+    availability: [   // khoảng giờ rảnh mỗi thứ (Thứ Hai..Chủ nhật) – planner/study_prefs.js
+      ['19:00-22:00'], ['19:00-22:00'], ['19:00-22:00'], ['19:00-22:00'], ['14:00-17:00', '19:00-22:00'],
+      ['08:00-11:00', '14:00-17:00'], ['08:00-11:00'],
     ],
-    max_minutes_per_day: 120,
+    max_minutes_per_day: 135,
     session_minutes: 45,
     horizon_days: 7,
     reminder_days: 2,
@@ -64,6 +64,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     chatMetas: {},         // userId -> ChatMeta[] ({ id, title, folder, updated })
     feedback: {},          // userId -> Feedback[]
     recFeedback: {},       // userId -> RecFeedback[]
+    materials: {},         // userId -> { [notebook name, chữ thường]: {items[], rejected, checked_at} } – Recommended material đã kiểm chứng
   };
 
   if (persistFilePath) {
@@ -713,7 +714,10 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     async upsertGraphNodesAndEdges(userId, nodesArr = [], edgesArr = []) {
       if (!state.graphNodes[userId]) state.graphNodes[userId] = {};
       if (!state.graphEdges[userId]) state.graphEdges[userId] = {};
-      for (const n of nodesArr) state.graphNodes[userId][n.id] = { ...n };
+      for (const n of nodesArr) {   // gộp: mastery và tóm tắt cùng sống
+        const prev = state.graphNodes[userId][n.id];
+        state.graphNodes[userId][n.id] = prev ? { ...prev, ...n, metadata: { ...prev.metadata, ...n.metadata }, mastery_score: n.mastery_score ?? prev.mastery_score } : { ...n };
+      }
       for (const e of edgesArr) state.graphEdges[userId][e.id] = { ...e };
       await flush();
     },
@@ -937,6 +941,17 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     async listFeedback(userId) {
       return arrOf(state.feedback, userId).map((f) => ({ ...f }));
     },
+    // ── Recommended material (external_hub/material_finder.js): kết quả đã kiểm chứng, lưu theo notebook ──
+    async getMaterials(userId, course) {
+      const rec = state.materials[userId]?.[String(course).toLowerCase()];
+      return rec ? structuredClone(rec) : null;
+    },
+    async saveMaterials(userId, course, record) {
+      (state.materials[userId] ||= {})[String(course).toLowerCase()] = record;
+      await flush();
+      return structuredClone(record);
+    },
+
     async recordRecommendationFeedback(userId, recId, useful) {
       const rec = {
         id: String(recId),

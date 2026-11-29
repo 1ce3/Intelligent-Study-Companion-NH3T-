@@ -43,10 +43,13 @@ import {
 } from './security/guardrails.js';
 import { createMemoryStorage } from './dev_adapters/memory_storage.js';
 import { createRuntimeConfig } from './config/runtime_config.js';
-import { pickRole, createRoutedClient, modelsList } from './config/llm_router.js';
+import { pickRole, createRoutedClient, modelsList, publicProviderMessage } from './config/llm_router.js';
 import { createApiRoutes } from './api_routes.js';
 import { checkSignupEmail } from './email_policy.js';
 import { LEARNING_NOTE_TOOL_SCHEMA, createLearningNoteHandler } from './tool_registry/learning_note_tool.js';
+import { CITE_SOURCES_TOOL_SCHEMA, createCiteSourcesHandler } from './tool_registry/evidence_tool.js';
+import { CREATE_VISUAL_TOOL_SCHEMA, createVisualHandler } from './tool_registry/visual_tool.js';
+import { REMEMBER_CONCEPTS_TOOL_SCHEMA, createRememberConceptsHandler } from './tool_registry/concept_tool.js';
 import { randomBytes } from 'node:crypto';
 import {
   SESSION_COOKIE,
@@ -80,7 +83,7 @@ const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
-  '.ico': 'image/x-icon', '.woff2': 'font/woff2',
+  '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.mjs': 'text/javascript; charset=utf-8',   // pdf.js (vendor/pdfjs)
 };
 
 /** Serves one file under `root`; false when missing or outside root (path traversal) → caller answers 404. */
@@ -193,6 +196,9 @@ export function createAppServer({
     allowArchivedExecution: false,
   });
   toolRegistry.registerTool(LEARNING_NOTE_TOOL_SCHEMA, createLearningNoteHandler(storage));
+  toolRegistry.registerTool(CITE_SOURCES_TOOL_SCHEMA, createCiteSourcesHandler(storage));   // bằng chứng: tệp + trang + trích dẫn đã dò lại
+  toolRegistry.registerTool(CREATE_VISUAL_TOOL_SCHEMA, createVisualHandler());               // biểu đồ / sơ đồ / hình SVG đã lọc
+  toolRegistry.registerTool(REMEMBER_CONCEPTS_TOOL_SCHEMA, createRememberConceptsHandler({ featureStore, knowledgeGraphEngine }));   // nút bản đồ kiến thức
   const runtime = config || createRuntimeConfig({ storage, env: {}, warn: () => {} });
   const apiRoutes = createApiRoutes({ storage, config: runtime, lessonRoadmap: (uid, cid) => featureStore.getNotebookRoadmap(uid, cid) });
   const secret = sessionSecret || randomBytes(32).toString('hex');
@@ -204,6 +210,11 @@ export function createAppServer({
     storage,
     featureStore,
     aiClient,
+    // client LLM cho việc nền (vd. dựng roadmap): theo route admin cấu hình; không có route -> aiClient cố định (test) hoặc null
+    getAiClient: async (role) => {
+      const cfg = await runtime.get();
+      return cfg.routes?.default ? createRoutedClient({ config: cfg, role }) : aiClient;
+    },
     knowledgeGraphEngine,
     sessionSecret: secret,
     readJsonBody,
@@ -428,7 +439,8 @@ export function createAppServer({
       console.error('[chat]', err);
       const quota = err instanceof QuotaExceededError;
       // Provider errors are already reduced to the provider's own message; anything else stays in the server log only.
-      const publicMessage = err.providerStatus ? err.message : 'Unexpected server error';
+      // thông báo thô của nhà cung cấp (mã tổ chức, gói cước…) chỉ ghi log; học sinh thấy câu dễ hiểu
+      const publicMessage = err.providerStatus ? publicProviderMessage(err) : 'Unexpected server error';
       if (!res.headersSent) {
         return quota
           ? sendJson(res, 429, { error: 'You have used up your AI token quota.', error_code: err.errorCode, message: err.message, details: err.details })
@@ -582,7 +594,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     console.warn('[server] SESSION_SECRET missing or short – using a random key: everyone is signed out on every restart.');
   }
-  server.listen(port, '127.0.0.1', () => {
-    console.log(`[server] Study assistant API on http://127.0.0.1:${port}`);
+  // máy chủ thật / container: HOST=0.0.0.0 để nền tảng (Render, Railway, Fly…) gọi vào được; máy cá nhân giữ 127.0.0.1
+  const host = process.env.HOST || '127.0.0.1';
+  server.listen(port, host, () => {
+    console.log(`[server] Study assistant API on http://${host}:${port}`);
   });
 }

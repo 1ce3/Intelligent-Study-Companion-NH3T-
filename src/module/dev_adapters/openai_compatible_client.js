@@ -27,7 +27,9 @@ export function toWireMessages(messages, { echoExtraContent = true } = {}) {
             },
             // Gemini thinking models reject the next step unless the call's thought_signature is echoed back.
             // Other providers may reject the unknown field, so the routed client turns this off for them.
-            ...(c.extra_content && echoExtraContent ? { extra_content: c.extra_content } : {}),
+            // Lệnh gọi không có chữ ký (chạy trên Groq rồi chuyển sang Gemini, hoặc chat cũ nạp lại từ DB): dùng chữ ký giả
+            // mà Gemini cho phép cho đúng trường hợp này, nếu không Gemini trả 400 "missing thought_signature".
+            ...(echoExtraContent ? { extra_content: c.extra_content || { google: { thought_signature: 'skip_thought_signature_validator' } } } : {}),
           };
         }),
       });
@@ -124,7 +126,8 @@ export function createOpenAICompatibleClient({
         // Providers wrap errors as {error:{message}} or [{error:{message}}]; show only the message to the user.
         let detail = raw.slice(0, 200);
         try { const j = JSON.parse(raw); detail = (Array.isArray(j) ? j[0] : j)?.error?.message || detail; } catch {}
-        throw Object.assign(new Error(`AI provider error ${res.status}: ${detail.slice(0, 200)}`), { providerStatus: res.status });
+        const wait = Number(res.headers.get('retry-after')) || Number(detail.match(/try again in ([\d.]+)s/i)?.[1]) || null;   // giây
+        throw Object.assign(new Error(`AI provider error ${res.status}: ${detail.slice(0, 200)}`), { providerStatus: res.status, retryAfterSec: wait });
       }
       yield* parseCompletionStream(res.body);
     },

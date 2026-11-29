@@ -4,73 +4,66 @@
 
 Đồ án CSC10014, Track A: biến deadline, tiến độ, tài liệu và giờ rảnh thành kế hoạch học thích ứng.
 Tệp này chỉ ghi **quyết định + lý do** (mỗi dòng một ý). Luồng sử dụng: `WORKFLOW.md`. Cách chạy, cấu trúc: `README.md`.
+Đợt 2 (2026-11-28): làm lại toàn bộ giao diện theo bản phác thảo trên giấy của nhóm; logic nối backend giữ nguyên.
 
 ## Nguyên tắc sản phẩm
-- AI đề xuất – người dùng quyết định: lịch chỉ đổi khi bấm Approve → tránh AI tự ý ghi đè (R7).
-- Mỗi môn một notebook (nguồn, chat, Studio, trí nhớ) → mọi thứ của môn nằm một chỗ, AI có ngữ cảnh đúng.
-- Minh bạch: câu trả lời có nhãn route, model, trích dẫn bấm được → người dùng kiểm chứng được (R3, R5).
-- Chủ động: Home nhắc việc gấp và gợi ý tài liệu, luôn kèm "Why" → trợ lý làm việc song song, không chỉ là ô chat.
-- Phần tất định (nhắc việc, kiểm tra bản nháp, chấm quest, tiến độ) tách khỏi phần AI → kiểm thử được (R2).
+- Đơn giản, dễ theo: mỗi màn chỉ hiện thứ cần; phần còn lại người dùng tự thêm (Home "Add widget").
+- AI đề xuất – người dùng quyết định: lịch chỉ đổi khi bấm Approve; bài học chỉ đánh dấu xong khi người dùng xác nhận (R7).
+- Mỗi môn một notebook (tài liệu, chat, ghi chú, ôn tập, lộ trình) → mọi thứ của môn nằm một chỗ, AI có ngữ cảnh đúng.
+- Vòng học: Tài liệu → Notes → Roadmap → lại tài liệu; ba thứ này luôn nhìn thấy cùng lúc trong notebook.
+- Minh bạch: trích dẫn bấm được (mở đúng trang tệp), nhãn "Checked against your files" từ bộ kiểm tra ảo giác (R3, R5).
+- Phần tất định (kiểm tra bản nháp, deadline sắp tới, khung giờ lịch) tách khỏi phần AI → kiểm thử được (R2).
+- Không còn dữ liệu giả: mọi màn đọc server thật; server tắt thì báo lỗi rõ ràng thay vì hiện số giả.
 
-## Hệ thống hình ảnh: kính mờ trên nền cực quang
-- Màu chỉ khai báo ở `:root` và `:root[data-theme="dark"]` → đổi chủ đề không chạm quy tắc nào khác.
-- Tím `--primary` cho HÀNH ĐỘNG, xanh ngọc `--accent` cho DỮ LIỆU, đỏ/hổ phách chỉ cho cảnh báo → màu mang nghĩa.
-- Nền: 1 lớp cố định 3 vùng màu trôi 56s, chỉ `transform` → có chiều sâu cho kính mà không tốn vẽ lại.
-- 3 bậc bề mặt: kính thật (blur) / kính mờ không blur / đặc → tối đa ~3 lớp blur cùng lúc, giữ khung hình mượt.
-- Blur chỉ ở sidebar, composer, menu, hộp thoại, toast, popover → nơi nội dung trượt bên dưới, nơi kính có ý nghĩa.
-- Thứ dính/chồng lên nội dung cuộn dùng màu đặc (`--solid-*`) → chữ không lẫn vào nội dung phía sau.
-- Giảm trong suốt: công tắc ở Profile + `prefers-reduced-transparency` + trình duyệt không có `backdrop-filter` → bề mặt đặc.
-- `prefers-contrast: more` → bề mặt đặc, viền rõ. Chữ đạt ≥ 4.5:1 ở vùng nền đậm nhất của cả hai chủ đề.
-- Bo góc theo cấp: kính lớn 24, thẻ 20, hàng 14, nút tròn → cấp bậc nhìn ra ngay.
-- Phông: Instrument Sans (giao diện) + Instrument Serif (chỉ lời chào Home); bộ đổi phông ở Appearance giữ nguyên.
+## Hệ thống hình ảnh: sổ tay
+- Chỉ chế độ sáng. Màu: trắng (giấy), xanh dương nhạt (chọn, điều hướng, nút chính), xanh lá nhạt (xong, streak, tiến độ).
+- Màu chỉ khai báo ở `:root` trong `style.css`; xanh dương = HÀNH ĐỘNG, xanh lá = ĐÃ XONG, đỏ chỉ cho xóa/lỗi → màu mang nghĩa.
+- Chữ xanh đậm `--ink` thay đen thuần → dịu mắt mà vẫn ≥ 4.5:1 trên mọi nền đã dùng (đã đo từng cặp).
+- Sidebar là "bìa còng": mép phải có hàng lỗ bấm (CSS thuần) → gợi đúng tờ giấy bấm lỗ trong bản phác thảo.
+- Giấy kẻ dòng + lề đỏ chỉ ở Notes, xem tệp, thẻ trống → điểm nhấn, không phủ cả app cho khỏi rối.
+- Thẻ notebook có gáy màu bên trái; mỗi notebook một sắc độ trong dải xanh dương–xanh lá (`COURSE_HUES`, js/core.js).
+- Phông tự lưu trong `fonts/` (không phụ thuộc Google Fonts lúc chạy): Nunito cho chữ, Caveat (viết tay) chỉ cho tiêu đề.
+- Nunito có bộ ký tự tiếng Việt; Caveat không có nên chỉ dùng cho tiêu đề (ký tự thiếu tự rơi về phông dự phòng).
+- Icon: một bộ SVG nét tròn trong `index.html`, không emoji.
 
 ## Chuyển động
-- Chỉ để phản hồi hành động, < 300ms, chỉ `transform`/`opacity`; không có màn "trình diễn" khi mở trang.
-- Lò xo không nảy (`--ease-spring`, `linear()`) cho hộp thoại, menu, vệt kính → mềm nhưng không "nhún" khó chịu.
-- Không bao giờ animate blur → tránh giật trên máy yếu.
-- Vệt kính trượt cho mọi nhóm nút chọn-một (`GLIDE_GROUPS`, js/motion.js), bị ngắt giữa chừng vẫn liền mạch.
-- Giảm chuyển động: theo hệ điều hành hoặc công tắc ở Profile → tắt hết, kể cả nền trôi.
-
-## Nhân vật mèo
-- Vẽ lại theo bản phác thảo (đầu chuông, tai đào, thân mảnh), phong cách vinyl mềm: không viền, gradient, viền sáng.
-- Đầu + tai là MỘT đường liền → hết cảm giác "ghép khối". Mặt giữ nét mực sắc → đọc được ở 36px.
-- Id vật phẩm không đổi → avatar đã lưu và `REWARD_CATALOG` của backend vẫn khớp.
-- Mỗi lần vẽ có hậu tố id gradient riêng → nhiều avatar trên một trang (kể cả view đang ẩn) vẫn đúng màu.
-- Bảng tra cứu: [avatar-reference.html](avatar-reference.html) vẽ trực tiếp từ `avatar.js` → không bao giờ lệch hình thật.
+- Chỉ CSS, chỉ `transform`/`opacity`, 150–260ms, ease-out → không thêm thư viện, không giật.
+- Chỉ animate thứ giải thích một thay đổi: cột phải thu/mở, khung xem tệp trượt vào, chấm roadmap "nảy" khi tick, toast, hộp thoại.
+- Không animate chuyển trang, chữ chat, nút bấm thường xuyên → thao tác lặp lại phải tức thì.
+- `prefers-reduced-motion` → tắt hết (trừ vòng quay đang tải).
 
 ## Quyết định theo màn hình
-- **Home**: panel nào cũng tự co giãn, đặt cột nào cũng được ("+ Panel" hỏi Left/Right) → không còn "biến thể dài/ngắn".
-- **Home › Study rhythm**: server gửi 28 ngày, panel hiện số ngày vừa khung → cột rộng thêm lịch sử thay vì kéo giãn ô.
-- **Home › Up next**: quest hằng ngày đứng đầu; Up next bị ẩn thì lời nhắc chuyển lên dòng chào.
-- **Plan**: lịch ở cột rộng, trình lập kế hoạch thu gọn ở cột hẹp → thứ xem nhiều nhất có nhiều chỗ nhất.
-- **Plan › lịch**: khung giờ = mục sớm nhất − 1h … muộn nhất + 1h của cả tuần, không cuộn, mục chồng nằm cạnh nhau.
-- **Plan › lập kế hoạch**: luôn 7 ngày tới; bước hiện bằng một dòng "Step n of 4"; nút Approve dính đáy khi duyệt.
-- **Plan › bộ lọc môn** đặt ở đầu trang → rõ là lọc cả lịch, deadline lẫn nguồn khi lập kế hoạch.
-- **Notebook**: trang tổng quan kiểu Claude Project (chat mới, tiến độ, Studio, chat cũ | chỉ dẫn, nguồn, trí nhớ) rồi mới vào chat.
-- **Notebook › Progress**: tính tất định từ kết quả Active recall + quest (đúng ≥ 2 lần = learned).
-- **Notebook › Memory**: chỉ xem / xóa / tắt, không sửa → đủ kiểm soát riêng tư mà không cần trình soạn.
-- **Notebook › General**: vào thẳng chat, không nguồn/tiến độ/trí nhớ → là chatbot chỉ đường sang môn hoặc Plan.
-- **Studio**: lưới công cụ, mỗi công cụ mở hộp thoại riêng, lịch sử chỉ hiện trong công cụ đó → không trộn log.
-- **Active recall**: 3 dạng (trắc nghiệm 1/nhiều đáp án + đúng/sai, tự luận AI chấm có nút "mark as correct", nối ý) hoặc trộn.
-- **Profile**: 4 tab – Profile (thông tin + avatar + hộp), Personalize (chỉ dẫn chung + đầu vào xếp lịch), Appearance, Data & privacy.
-- **Chỉ dẫn**: chung ở Personalize, riêng ở từng notebook; mâu thuẫn thì notebook thắng (như Claude Projects).
+- **Shell**: Home · Plan · Community · Notebooks + 4 notebook gần đây; phím `[` thu sidebar thành dải icon. Điện thoại: thanh icon trên cùng.
+- **Home**: mặc định chỉ Today, Streak, Continue; "Add widget" thêm Due reviews, Deadlines, Study rhythm, Progress, Recommended material, Group streak.
+- **Home**: bỏ / kéo đổi chỗ (bàn phím: ↑/↓ trên tay nắm), lưu `PUT /api/me/layout` → theo tài khoản, đổi máy vẫn giữ.
+- **Notebooks**: lưới ô + tìm + sắp xếp; ô ＋ mở form ngay trong ô (tên + mục tiêu tùy chọn → server tự dựng roadmap).
+- **Notebook**: giữa = Chat | Notes | Review; phải = Resources + Roadmap; phím `]` thu cột phải thành dải 2 icon.
+- **Notebook › Resources**: ô tick = dùng tệp để trả lời; bấm tên = xem tệp ngay cạnh chat (PDF gốc, hoặc chữ từng trang).
+- **Notebook › Roadmap**: ● xong (xanh lá) · ◉ bài hiện tại (xanh dương) · ○ chưa học; bấm tên = học bài đó ở chế độ Tutor.
+- **Notebook › Chat**: checklist buổi học, quick check, khái niệm mới (chip → Save / Learn more) hiện ngay trong câu trả lời.
+- **Notebook › Chat**: hết checklist → thanh xác nhận trên ô chat; chỉ khi bấm "Yes" server mới tick roadmap + lịch + streak.
+- **Notebook › Chat**: bôi đen chữ trong câu trả lời → "Save to note" / "Explain more" (Quick Save trong brief).
+- **Notebook › Notes**: danh sách giấy kẻ dòng hoặc đồ thị; "Share notes" chia sẻ lên Community.
+- **Notebook › Review**: thẻ đến hạn (SM-2, Again/Hard/Good/Easy) + quiz nhanh do server tạo và chấm → điểm cập nhật roadmap.
+- **Plan**: lịch tuần giữ nguyên bố cục cũ (không cuộn, mục chồng nằm cạnh nhau); cột phải = Plan my week, Deadlines & sync, Included notebooks.
+- **Plan › Included notebooks** thay bộ lọc môn: notebook bỏ tick thì ẩn khỏi lịch VÀ không vào bản nháp.
+- **Plan › bản nháp**: duyệt ngay dưới lịch (thanh nét đứt trên lịch), sửa từng dòng, Approve mới ghi.
+- **Community › Resources**: mỗi loại một kệ – Notes, Rules (bộ chỉ dẫn cho trợ lý), Dashboards (bố cục Home); "Use" chép về tài khoản, luôn hỏi trước khi ghi đè.
+- **Community › Study together**: nhóm của tôi (tạo / vào bằng mã mời, chia sẻ trong nhóm) + bảng xếp hạng chuỗi ngày của nhóm.
+- **Settings**: Account (màu avatar), Assistant rules (chung + từng notebook, chia sẻ), Study preferences, Data, Admin (chỉ admin).
 
 ## Tài khoản & khách
-- Lần đầu mở → `#/welcome` (Sign up / Log in / Continue as guest) → người mới hiểu ngay app làm gì và cần gì.
-- Khách chỉ dùng chat General; mục khác vẫn hiện kèm ổ khóa, bấm vào mở hộp thoại mời đăng ký → thấy được giá trị của tài khoản.
-- Khóa ở giao diện chỉ để dễ dùng; server phải tự chặn khách (401) → không tin trình duyệt (R7).
-- Không bao giờ lưu mật khẩu ở trình duyệt; server băm bcrypt/argon2, phiên bằng cookie HTTP-only.
-- Xóa notebook nằm trong menu "…" thay vì cạnh "New chat" → tránh bấm nhầm hành động không hoàn tác được.
-- Icon riêng cho Studio (lấp lánh) và Active recall (bia ngắm) thay dấu "?" → không bị hiểu nhầm là Help.
+- Lần đầu mở → `#/welcome` (Sign up / Log in / Continue as guest).
+- Khách chỉ dùng chat General; mục khác hiện kèm ổ khóa, bấm vào mở hộp thoại mời đăng ký.
+- Khóa ở giao diện chỉ để dễ dùng; server tự chặn khách (401) → không tin trình duyệt (R7).
+- Xóa luôn hỏi lại bằng hộp thoại trong trang (không dùng `confirm()` của trình duyệt).
 
-## Phần thưởng
-- Chỉ quest ôn tập do AI tạo mỗi ngày mới cho hộp; việc người dùng tự tạo không bao giờ được thưởng → điều kiện chuẩn hóa.
-- Quest = 4 trắc nghiệm + 1 bộ nối ý 4 cặp (tính 2) → chấm tất định; lỗi chấm của AI không ảnh hưởng phần thưởng.
-- Đạt ≥ 80% → 1 hộp; 2 lượt/ngày, lượt sau câu mới; lượt tính từ lúc bắt đầu → không xem trước rồi bỏ.
-- Môn của quest: môn đã học hôm nay, nếu không có thì môn tự tin thấp nhất → luôn ôn đúng chỗ cần.
-- Mọi quy tắc chạy ở server; mock trong `api.js` chỉ để demo (sửa được bằng DevTools).
+## Phần thưởng (rút gọn)
+- Bỏ mèo, hộp quà, kho đồ, XP: backend không có các endpoint này và brief đã hoãn chúng.
+- Giữ những gì server tính: streak cá nhân (tăng khi xong mọi việc trong ngày) và streak nhóm (mọi thành viên cùng xong).
+- Avatar = chữ cái đầu trên 1 trong 6 màu nhạt, lưu ở trường `face` của `PUT /api/me/avatar` → không cần endpoint mới.
 
 ## Dùng công cụ AI khi làm giao diện
-- Hướng thiết kế lấy từ các skill frontend-design, apple-design, emil-design-eng, impeccable, animate; brief của nhóm thắng
-  khi mâu thuẫn (vd skill cấm kính và màu tím, nhưng nhóm chọn đúng hai thứ đó).
-- Mỗi thay đổi lớn được kiểm tra bằng ảnh chụp sáng/tối ở 1440px và 375px trước khi giữ lại.
+- Skill dùng: ui-ux-pro-max (bảng màu, phông, checklist a11y), emil-design-eng + animate + motion-design (chuyển động),
+  web-design-guidelines + review-animations (rà soát). Brief và bản phác thảo của nhóm thắng khi mâu thuẫn.
+- Mỗi thay đổi lớn được kiểm tra bằng ảnh chụp ở 1440px và 400px, chạy app thật (server + LLM giả) trước khi giữ lại.

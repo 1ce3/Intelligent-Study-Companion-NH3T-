@@ -7,6 +7,7 @@
 
 import { readRawBody, parseMultipart, detectType, mimeTypeOf, extractPages } from './source_upload.js';
 import { validateSettingsPatch, SECRET_NAME_RE } from './config/runtime_config.js';
+import { normalizeStudy, studyError } from './planner/study_prefs.js';
 
 const MAX_JSON_BYTES = 64 * 1024;
 const MAX_SNAPSHOT_BYTES = 60 * 1024;
@@ -15,11 +16,10 @@ const MAX_ROADMAP_EDGES = 300;
 const MAX_SECRET_CHARS = 500;
 const BOOKMARK_KINDS = ['quiz', 'answer', 'article', 'source', 'flashcard'];
 const NODE_STATUSES = ['not_started', 'in_progress', 'done'];
-const PREF_BLOCKS = ['morning', 'afternoon', 'evening'];
 const AVATAR_ITEM_RE = /^[a-z0-9_-]{1,40}$/;
 const DEFAULT_STUDY = {
-  availability: [['evening'], ['evening'], ['evening'], ['evening'], ['evening'], ['morning', 'afternoon'], ['afternoon']],
-  max_minutes_per_day: 120, session_minutes: 45, horizon_days: 7, reminder_days: 3, spaced_review: true, default_mode: 'answer',
+  availability: [['19:00-22:00'], ['19:00-22:00'], ['19:00-22:00'], ['19:00-22:00'], ['19:00-22:00'], ['08:00-11:00', '14:00-17:00'], ['14:00-17:00']],
+  max_minutes_per_day: 135, session_minutes: 45, horizon_days: 7, reminder_days: 3, spaced_review: true, default_mode: 'answer',
 };
 
 const ERROR_CODES = { 404: 'NOT_FOUND', 409: 'CONFLICT', 413: 'PAYLOAD_TOO_LARGE', 415: 'UNSUPPORTED_FILE_TYPE' };
@@ -52,11 +52,12 @@ export function validatePreferences(p) {
   if (name.length > 40) throw bad('Name must be 40 characters or fewer');
   if (p.profile.program != null && !isStr(p.profile.program, 80)) throw bad('Program must be 80 characters or fewer');
   if (p.profile.year != null && !isStr(p.profile.year, 30)) throw bad('Year must be 30 characters or fewer');
-  const s = { ...p.study, horizon_days: p.study.horizon_days ?? DEFAULT_STUDY.horizon_days };   // omitted → default plan length
-  if (!Array.isArray(s.availability) || s.availability.length !== 7
-      || s.availability.some((d) => !Array.isArray(d) || d.length > 3 || d.some((b) => !PREF_BLOCKS.includes(b)))) throw bad('Availability is not valid');
-  if (!(Number.isInteger(s.max_minutes_per_day) && s.max_minutes_per_day >= 30 && s.max_minutes_per_day <= 480)) throw bad('Daily limit must be between 30 minutes and 8 hours');
-  if (![25, 45, 60, 90].includes(s.session_minutes)) throw bad('Session length must be 25, 45, 60 or 90 minutes');
+  if (p.profile.theme != null && !['system', 'light', 'dark'].includes(p.profile.theme)) throw bad('Theme must be system, light or dark');
+  // giờ rảnh = khoảng giờ, phiên 45/90, giới hạn ngày bước 45 (planner/study_prefs.js); dữ liệu cũ được đổi trước khi kiểm
+  const s = normalizeStudy({ ...p.study, horizon_days: p.study.horizon_days ?? DEFAULT_STUDY.horizon_days });   // omitted → default plan length
+  if (!Array.isArray(s.availability)) throw bad('Availability is not valid');
+  const studyErr = studyError(s);
+  if (studyErr) throw bad(studyErr);
   if (![7, 14].includes(s.horizon_days)) throw bad('Plan length must be 7 or 14 days');
   if (!(Number.isInteger(s.reminder_days) && s.reminder_days >= 1 && s.reminder_days <= 7)) throw bad('Reminder window must be 1–7 days');
   if (typeof s.spaced_review !== 'boolean') throw bad('Spaced review must be on or off');
@@ -66,7 +67,7 @@ export function validatePreferences(p) {
   for (const [k, v] of Object.entries(conf)) if (k.length > 60 || !(Number.isInteger(v) && v >= 1 && v <= 5)) throw bad('Confidence must be 1–5');
   if (p.instructions != null && !isStr(p.instructions, 2000)) throw bad('Instructions must be 2000 characters or fewer');
   return {
-    profile: { display_name: name, program: p.profile.program ?? '', year: p.profile.year ?? '' },
+    profile: { display_name: name, program: p.profile.program ?? '', year: p.profile.year ?? '', theme: p.profile.theme ?? 'system' },   // theme trong profile (jsonb): không cần cột mới
     study: {
       availability: s.availability, max_minutes_per_day: s.max_minutes_per_day, session_minutes: s.session_minutes,
       horizon_days: s.horizon_days, reminder_days: s.reminder_days, spaced_review: s.spaced_review, default_mode: s.default_mode,
@@ -141,7 +142,7 @@ export function createApiRoutes({ storage, config, lessonRoadmap = null }) {
     const p = await storage.getPreferences(userId);
     return {
       profile: { display_name: '', program: '', year: '', ...p?.profile },
-      study: { ...DEFAULT_STUDY, ...p?.study },
+      study: normalizeStudy({ ...DEFAULT_STUDY, ...p?.study }),   // dữ liệu cũ (khối giờ, phiên 25/60) đọc ra dạng mới
       confidence: p?.confidence || {},
       instructions: p?.instructions || '',
     };
@@ -214,8 +215,10 @@ export function createApiRoutes({ storage, config, lessonRoadmap = null }) {
       if (!(await storage.updateCourse(ctx.userId, m[1], { memory_enabled: enabled }))) throw bad('Notebook not found', 404);
       return { ok: true };
     }],
-    ['DELETE', /^\/api\/notes\/([^/]+)$/, async (m, ctx) => {
-      if (!(await storage.deleteCourseNote(ctx.userId, m[1]))) throw bad('Note not found', 404);
+    // Scoped under the course: plain DELETE /api/notes/:id belongs to the structured-notes router (routes/api_routes.js)
+    ['DELETE', /^\/api\/courses\/([^/]+)\/notes\/([^/]+)$/, async (m, ctx) => {
+      await ownCourse(ctx.userId, m[1]);
+      if (!(await storage.deleteCourseNote(ctx.userId, m[2]))) throw bad('Note not found', 404);
       return { ok: true };
     }],
 
@@ -295,7 +298,9 @@ export function createApiRoutes({ storage, config, lessonRoadmap = null }) {
         'Content-Length': s.file.length,
         'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(s.name)}`,
         'X-Content-Type-Options': 'nosniff',
-        'Content-Security-Policy': "default-src 'none'; sandbox",
+        // CSP `sandbox` makes Chromium refuse to run its PDF viewer (blank iframe). PDFs are signature-checked on
+        // upload (source_upload.js) and the viewer is sandboxed by the browser, so they only get frame-ancestors.
+        'Content-Security-Policy': s.mime_type === 'application/pdf' ? "frame-ancestors 'self'" : "default-src 'none'; sandbox",
         'Cache-Control': 'private, no-store',
       });
       ctx.res.end(s.file);
