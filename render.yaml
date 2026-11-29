@@ -1,0 +1,19 @@
+# Render Blueprint for Intelligent Study Companion (single container: Frontend + API)
+# Deploy via Render Dashboard -> New + -> Blueprint (or Web Service using Dockerfile directly).
+services:
+  - type: web
+    name: intelligent-study-companion
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
