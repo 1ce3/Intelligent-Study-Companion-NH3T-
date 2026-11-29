@@ -127,9 +127,8 @@ const renderMap = safe(async () => {
     nodes.forEach((n, k) => nodeEls[k].setAttribute("transform", `translate(${n.x.toFixed(1)},${n.y.toFixed(1)})`));
   };
 
-  // Bố cục CỐ ĐỊNH kiểu sơ đồ (không phải sợi dây lắc lư): duyệt theo liên kết (BFS) rồi xếp vào lưới chạy rắn
-  // (hàng 1 trái->phải, hàng 2 phải->trái…) -> ý liền nhau đứng cạnh nhau, đường nối ngắn. d3-force chỉ chạy một lần
-  // để gỡ chồng lấn theo bề rộng nhãn, rồi đứng yên. Kéo một nút chỉ dời nút đó.
+  // Vị trí khởi đầu: duyệt theo liên kết (BFS) rồi rải vào lưới chạy rắn -> ý liền nhau bắt đầu gần nhau,
+  // mạng không bị rối khi mô phỏng chạy.
   const byKey = new Map(nodes.map((n) => [n.id, n]));
   const adj = new Map(nodes.map((n) => [n.id, []]));
   links.forEach((l) => { adj.get(l.source)?.push(l.target); adj.get(l.target)?.push(l.source); });
@@ -151,14 +150,19 @@ const renderMap = safe(async () => {
   });
   let d3lib = null;
   try { d3lib = await loadForce(); } catch (err) { console.warn("[map]", err.message); }
+  // vẫn "trôi" như Obsidian: mô phỏng chạy liên tục, kéo nút thì cả mạng co giãn theo.
+  // Khoảng cách: bắt đầu từ lưới ở trên (ý liền nhau đứng gần nhau), đẩy nhau theo bề rộng nhãn, liên kết dài đủ để đọc nhãn.
   if (d3lib) {
-    d3lib.forceSimulation(nodes)
-      .force("link", d3lib.forceLink(links).id((n) => n.id).distance(CW * 0.75).strength(0.15))
-      .force("x", d3lib.forceX((n) => n.tx).strength(0.5)).force("y", d3lib.forceY((n) => n.ty).strength(0.7))
-      .force("collide", d3lib.forceCollide((n) => labelW(n) / 2 + 8).strength(1))
-      .stop().tick(240);
-  } else links.forEach((l) => { l.source = byKey.get(l.source); l.target = byKey.get(l.target); });
-  draw(); fit();
+    const sim = mapState.sim = d3lib.forceSimulation(nodes)
+      .force("link", d3lib.forceLink(links).id((n) => n.id)
+        .distance((l) => (labelW(l.source) + labelW(l.target)) / 2 + (l.kind === "note" ? 10 : l.kind === "same" ? 80 : 40))
+        .strength((l) => (l.kind === "same" ? 0.1 : 0.5)))
+      .force("charge", d3lib.forceManyBody().strength(-420).distanceMax(600))
+      .force("collide", d3lib.forceCollide((n) => labelW(n) / 2 + 10).strength(0.9))
+      .force("x", d3lib.forceX((n) => n.tx).strength(0.04)).force("y", d3lib.forceY((n) => n.ty).strength(0.06));
+    if (reduceMotion()) { sim.stop(); sim.tick(300); draw(); fit(); }
+    else { let fitted = false; sim.on("tick", () => { draw(); if (!fitted && sim.alpha() < 0.25) { fitted = true; fit(); } }); }
+  } else { links.forEach((l) => { l.source = byKey.get(l.source); l.target = byKey.get(l.target); }); draw(); fit(); }
 
   // chọn nút: làm mờ phần còn lại, mở khung chi tiết
   const select = (id) => {
@@ -192,17 +196,18 @@ const renderMap = safe(async () => {
     const g = e.target.closest(".map-node"), node = g && nodes.find((n) => n.id === g.dataset.id);
     drag = { node, x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false };
     try { svg.setPointerCapture(e.pointerId); } catch {}   // id lạ (sự kiện tổng hợp) -> bỏ qua
+    if (node && mapState.sim) { node.fx = node.x; node.fy = node.y; mapState.sim.alphaTarget(0.25).restart(); }
   };
   svg.onpointermove = (e) => {
     if (!drag) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
-    if (drag.node) { drag.node.x = (e.clientX - svg.getBoundingClientRect().left - view.x) / view.k; drag.node.y = (e.clientY - svg.getBoundingClientRect().top - view.y) / view.k; draw(); }   // chỉ dời nút này
+    if (drag.node) { drag.node.fx = drag.node.x = (e.clientX - svg.getBoundingClientRect().left - view.x) / view.k; drag.node.fy = drag.node.y = (e.clientY - svg.getBoundingClientRect().top - view.y) / view.k; if (!mapState.sim) draw(); }
     else { view.x = drag.vx + dx; view.y = drag.vy + dy; applyView(); }
   };
   svg.onpointerup = () => {
     if (!drag) return;
-    if (drag.node) { if (!drag.moved) select(drag.node.id); }
+    if (drag.node) { drag.node.fx = drag.node.fy = null; mapState.sim?.alphaTarget(0); if (!drag.moved) select(drag.node.id); }
     else if (!drag.moved) select(null);
     drag = null;
   };
