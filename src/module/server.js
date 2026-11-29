@@ -43,7 +43,7 @@ import {
 } from './security/guardrails.js';
 import { createMemoryStorage } from './dev_adapters/memory_storage.js';
 import { createRuntimeConfig } from './config/runtime_config.js';
-import { pickRole, createRoutedClient, modelsList } from './config/llm_router.js';
+import { pickRole, createRoutedClient, modelsList, publicProviderMessage } from './config/llm_router.js';
 import { createApiRoutes } from './api_routes.js';
 import { checkSignupEmail } from './email_policy.js';
 import { LEARNING_NOTE_TOOL_SCHEMA, createLearningNoteHandler } from './tool_registry/learning_note_tool.js';
@@ -439,7 +439,8 @@ export function createAppServer({
       console.error('[chat]', err);
       const quota = err instanceof QuotaExceededError;
       // Provider errors are already reduced to the provider's own message; anything else stays in the server log only.
-      const publicMessage = err.providerStatus ? err.message : 'Unexpected server error';
+      // thông báo thô của nhà cung cấp (mã tổ chức, gói cước…) chỉ ghi log; học sinh thấy câu dễ hiểu
+      const publicMessage = err.providerStatus ? publicProviderMessage(err) : 'Unexpected server error';
       if (!res.headersSent) {
         return quota
           ? sendJson(res, 429, { error: 'You have used up your AI token quota.', error_code: err.errorCode, message: err.message, details: err.details })

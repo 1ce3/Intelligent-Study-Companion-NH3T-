@@ -12,6 +12,7 @@
  * 7. Atomic post-flight token increment via `storagePort.incrementUserTokens(userId, totalTokens)`.
  */
 
+import { publicProviderMessage } from '../config/llm_router.js';
 import {
   checkRemainingTokens,
   hydrateSessionContext,
@@ -246,10 +247,15 @@ export async function runAgentChatTurn({
   });
   messages.push(userMsgRecord);
 
+  // Chat ngoài notebook (General) không dùng tệp / roadmap / bản đồ: bớt các công cụ đó để mỗi bước nhẹ hơn
+  // (định nghĩa công cụ đi kèm MỌI bước; nhà cung cấp gói miễn phí giới hạn ~8k token / phút).
+  const NOTEBOOK_ONLY_TOOLS = new Set(['search_study_materials', 'cite_sources', 'generate_study_roadmap', 'complete_roadmap_lesson',
+    'set_session_checklist', 'update_session_checklist', 'remember_concepts', 'record_learning_note', 'export_dot_map']);
+  const inNotebook = courseTag && String(courseTag).toUpperCase() !== 'GENERAL';
   const publicTools =
-    toolRegistry && typeof toolRegistry.getPublicToolSchemas === 'function'
+    (toolRegistry && typeof toolRegistry.getPublicToolSchemas === 'function'
       ? toolRegistry.getPublicToolSchemas()
-      : [];
+      : []).filter((t) => inNotebook || !NOTEBOOK_ONLY_TOOLS.has(t.name));
 
   let iterations = 0;
   let finishReason = 'stop';
@@ -545,7 +551,7 @@ export async function runAgentChatTurn({
       throw err;
     } else {
       finishReason = 'error';
-      sseWriter.emitStatus('error', err?.message || 'Unexpected orchestrator error');
+      sseWriter.emitStatus('error', err?.providerStatus ? publicProviderMessage(err) : (err?.message || 'Unexpected orchestrator error'));
       throw err;
     }
   } finally {

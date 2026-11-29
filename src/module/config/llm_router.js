@@ -101,6 +101,11 @@ export function modelsList(config) {
  * @param {string} [p.systemContext] - appended to the system message of every step
  * @param {(info:Object)=>void} [p.onRoute] - called when the answering route is known / changes (fallback)
  */
+/** Câu báo lỗi nhà cung cấp cho học sinh: không lộ thông báo thô (mã tổ chức, gói cước…) – bản đầy đủ chỉ ở log server. */
+export const publicProviderMessage = (err) => (err?.providerStatus === 429
+  ? 'The AI is busy right now (too many requests this minute). Wait a few seconds and try again.'
+  : `The AI service had a problem (error ${err?.providerStatus}). Please try again.`);
+
 export function createRoutedClient({ config, role, systemContext = '', onRoute = () => {} }) {
   const primary = clientFor(config, role) || clientFor(config, 'default');
   if (!primary) return null;
@@ -135,7 +140,16 @@ export function createRoutedClient({ config, role, systemContext = '', onRoute =
       let produced = false;
       try {
         for await (const ch of step(active, a)) { produced = true; yield ch; }
-      } catch (err) {
+      } catch (first) {
+        let err = first;
+        // giới hạn token / phút (429): chờ đúng khoảng nhà cung cấp yêu cầu rồi thử lại một lần, trước khi đổi route
+        if (!produced && err.providerStatus === 429) {
+          await new Promise((r) => setTimeout(r, Math.min(20, err.retryAfterSec ?? 6) * 1000 + 250));
+          try {
+            for await (const ch of step(active, a)) { produced = true; yield ch; }
+            return;
+          } catch (again) { err = again; }
+        }
         if (produced || fallbackUsed) throw err;
         const fbRole = active.fallback || (active.role !== 'default' ? 'default' : null);
         const fb = fbRole ? clientFor(config, fbRole) : null;

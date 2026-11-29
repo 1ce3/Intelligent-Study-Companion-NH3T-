@@ -143,6 +143,31 @@ test('provider error before any output -> one retry on the fallback route; meta 
   });
 });
 
+test('rate limit (429) -> waits the time the provider asks for and retries the same route once; no raw provider text for the student', async () => {
+  let calls = 0;
+  await withLLM(() => (++calls === 1 ? { status: 429, error: 'Rate limit reached for model on tokens per minute (TPM): Limit 8000. Please try again in 0.1s. org_secret123' } : {}), async ({ llm, llmUrl }) => {
+    const app = await bootApp({ settings: settingsFor(llmUrl, { default: { provider: 'fast', model: 'steady' } }), secrets: SECRETS });
+    try {
+      const u = await signUp(app.appUrl, 'rl@example.test');
+      const r = await chat(app.appUrl, 's_rl', { message: 'hello there' }, u.cookie);
+      assert.deepEqual(llm.requests.map((q) => q.body.model), ['steady', 'steady']);
+      assert.match(r.packets.filter((p) => p.type === 'text_delta').map((p) => p.data.delta).join(''), /Echo from steady/);
+      assert.equal(r.packets.find((p) => p.type === 'route').data.fallback_used, false);
+    } finally { app.close(); }
+  });
+  // still limited after the retry -> a plain message, never the provider's org / plan details
+  await withLLM(() => ({ status: 429, error: 'Rate limit reached. Please try again in 0.1s. org_secret123' }), async ({ llmUrl }) => {
+    const app = await bootApp({ settings: settingsFor(llmUrl, { default: { provider: 'fast', model: 'steady' } }), secrets: SECRETS });
+    try {
+      const u = await signUp(app.appUrl, 'rl2@example.test');
+      const r = await chat(app.appUrl, 's_rl2', { message: 'hello there' }, u.cookie);
+      const all = JSON.stringify(r.packets) + (r.text || '');
+      assert.ok(!all.includes('org_secret123'), 'provider details leaked');
+      assert.match(all, /busy right now/);
+    } finally { app.close(); }
+  });
+});
+
 test('system prompt carries global + notebook instructions and course notes; record_learning_note writes notes only when memory is on', async () => {
   let script = () => ({});
   await withLLM((req) => script(req), async ({ llm, llmUrl }) => {

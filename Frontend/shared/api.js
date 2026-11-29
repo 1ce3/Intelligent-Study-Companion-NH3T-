@@ -174,12 +174,12 @@ async function liveChat(p, onEvent = () => {}) {
       try { handle(JSON.parse(line.slice(5))); } catch (e) { console.warn("[api] bad SSE packet", e); }
     }
   }
-  if (error && !reply) throw new Error(error);
+  if (error && !reply && !widgets.length) throw new Error(error);   // có widget rồi thì giữ lại, chỉ báo phần chữ bị cắt
 
   const route = tools.has("search_study_materials") ? "retrieval"
               : tools.has("generate_practice_quiz") || tools.has("create_flashcards") ? "quiz" : "chat";
   return { chat_id: chatId, reply: reply || (widgets.length ? "Here it is:" : "(No answer)"), route, citations: evidence?.length ? evidence : citations, widgets,
-           quota: done.quota || null, warning: done.warning || null, verification: done.verification || null,
+           quota: done.quota || null, warning: done.warning || (error ? `The rest of the answer was cut off: ${error}` : null), verification: done.verification || null,
            model: done.model || routeInfo?.model, mode: done.mode };
 }
 

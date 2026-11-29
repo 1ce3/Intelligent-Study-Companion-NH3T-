@@ -124,7 +124,8 @@ export function createOpenAICompatibleClient({
         // Providers wrap errors as {error:{message}} or [{error:{message}}]; show only the message to the user.
         let detail = raw.slice(0, 200);
         try { const j = JSON.parse(raw); detail = (Array.isArray(j) ? j[0] : j)?.error?.message || detail; } catch {}
-        throw Object.assign(new Error(`AI provider error ${res.status}: ${detail.slice(0, 200)}`), { providerStatus: res.status });
+        const wait = Number(res.headers.get('retry-after')) || Number(detail.match(/try again in ([\d.]+)s/i)?.[1]) || null;   // giây
+        throw Object.assign(new Error(`AI provider error ${res.status}: ${detail.slice(0, 200)}`), { providerStatus: res.status, retryAfterSec: wait });
       }
       yield* parseCompletionStream(res.body);
     },
