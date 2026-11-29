@@ -594,7 +594,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     console.warn('[server] SESSION_SECRET missing or short – using a random key: everyone is signed out on every restart.');
   }
-  server.listen(port, '127.0.0.1', () => {
-    console.log(`[server] Study assistant API on http://127.0.0.1:${port}`);
+  // máy chủ thật / container: HOST=0.0.0.0 để nền tảng (Render, Railway, Fly…) gọi vào được; máy cá nhân giữ 127.0.0.1
+  const host = process.env.HOST || '127.0.0.1';
+  server.listen(port, host, () => {
+    console.log(`[server] Study assistant API on http://${host}:${port}`);
   });
 }
