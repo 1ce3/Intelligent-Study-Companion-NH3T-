@@ -55,7 +55,7 @@ export function createCoreToolHandlers({
      * Action: Searches uploaded chunks (filtered by `context.sourceIds` when set) via featureStore and/or storagePort.
      */
     async [CORE_TOOL_NAMES.SEARCH_STUDY_MATERIALS](args, context) {
-      const courseTag = args.course_tag || context.courseTag || 'GENERAL';
+      const courseTag = context.courseTag || args.course_tag || 'GENERAL'   // notebook của chat thắng: mô hình hay viết sai tên (bỏ "[...]");
       const topK = Math.min(10, Math.max(1, Number(args.top_k ?? 4)));
       const sourceIds = Array.isArray(context.sourceIds) && context.sourceIds.length ? context.sourceIds : null;
 
@@ -94,7 +94,8 @@ export function createCoreToolHandlers({
         source_id: c.source_id || null,   // để trích dẫn mở đúng tệp (cite_sources / khung xem)
         file: c.file || c.file_name || 'LectureNotes.pdf',
         page: Number(c.page ?? c.page_number ?? 1),
-        excerpt: c.excerpt ?? c.content_text ?? '',
+        // mỗi "chunk" hiện là cả một trang PDF: cắt bớt để mỗi lần tìm không gửi hàng nghìn token cho mô hình
+        excerpt: String(c.excerpt ?? c.content_text ?? '').slice(0, 1500),
       }));
 
       return {
@@ -110,7 +111,7 @@ export function createCoreToolHandlers({
      * Action: Schedules initial review timestamps (via Module 7 if attached) and inserts into `flashcards` table.
      */
     async [CORE_TOOL_NAMES.CREATE_FLASHCARDS](args, context) {
-      const courseTag = args.course_tag || context.courseTag || 'GENERAL';
+      const courseTag = context.courseTag || args.course_tag || 'GENERAL'   // notebook của chat thắng: mô hình hay viết sai tên (bỏ "[...]");
       const rawCards = Array.isArray(args.cards) ? args.cards : [];
 
       let preparedCards = rawCards.map((card, idx) => ({
@@ -298,7 +299,7 @@ export function createCoreToolHandlers({
      * Extended Tool 5: `export_dot_map` (Obsidian JSON Canvas Knowledge Graph)
      */
     async [CORE_TOOL_NAMES.EXPORT_DOT_MAP](args, context) {
-      const courseTag = args.course_tag || context.courseTag || 'GENERAL';
+      const courseTag = context.courseTag || args.course_tag || 'GENERAL'   // notebook của chat thắng: mô hình hay viết sai tên (bỏ "[...]");
 
       if (knowledgeGraphEngine && typeof knowledgeGraphEngine.exportDotMap === 'function') {
         return await knowledgeGraphEngine.exportDotMap({
@@ -332,7 +333,7 @@ export function createCoreToolHandlers({
     // Chống bịa: mỗi bài phải có trích dẫn nguyên văn tìm thấy trong tệp của notebook; còn < MIN_LESSONS bài -> từ chối.
     // Lưu thành roadmap của notebook (giống nút "Build roadmap"), không phải sơ đồ tạm trong chat.
     async [CORE_TOOL_NAMES.GENERATE_STUDY_ROADMAP](args, context) {
-      const course = featureStore && (await featureStore.getCourse(context.userId, args.course_tag || context.courseTag));
+      const course = featureStore && (await featureStore.getCourse(context.userId, context.courseTag || args.course_tag));
       if (!course) return { status: 'declined', message: 'Roadmaps belong to a notebook. Ask the student to open the notebook for this course first.' };
       const material = await loadRoadmapMaterial({ storage: storagePort, userId: context.userId, courseName: course.name });
       const { kept, dropped } = groundLessons(args.lessons || [], material);
@@ -366,7 +367,7 @@ export function createCoreToolHandlers({
       if (!featureStore || typeof featureStore.upsertSessionPlan !== 'function') {
         throw new Error('Feature store unavailable for session checklists.');
       }
-      const courseTag = args.course_tag || context.courseTag || 'GENERAL';
+      const courseTag = context.courseTag || args.course_tag || 'GENERAL'   // notebook của chat thắng: mô hình hay viết sai tên (bỏ "[...]");
       const sessionId = context.sessionId || `sess_${Date.now()}`;
       const rawSteps = Array.isArray(args.steps) ? args.steps : [];
       if (rawSteps.length === 0) {
@@ -482,7 +483,7 @@ export function createCoreToolHandlers({
      * (main_theory, formulas, ref_links, subject tags) + updates Knowledge Graph.
      */
     async [CORE_TOOL_NAMES.COMPLETE_ROADMAP_LESSON](args, context) {
-      const courseTag = args.course_tag || context.courseTag || 'GENERAL';
+      const courseTag = context.courseTag || args.course_tag || 'GENERAL'   // notebook của chat thắng: mô hình hay viết sai tên (bỏ "[...]");
       const lessonId = String(args.lesson_id || '').trim();
       const title = String(args.lesson_title || 'Lesson Summary').trim();
       const mainTheory = String(args.main_theory || '').trim();

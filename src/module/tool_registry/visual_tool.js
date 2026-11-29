@@ -15,23 +15,19 @@ const MAX_POINTS = 24, MAX_SERIES = 4, MAX_NODES = 30, MAX_SVG = 20_000;
 
 export const CREATE_VISUAL_TOOL_SCHEMA = Object.freeze({
   name: 'create_visual',
-  description:
-    'Draws a visual in the chat when a picture explains better than text: a chart (bar, line, pie) for numbers, ' +
-    'a timeline for ordered steps or events, a flow diagram for processes, call graphs or structures, or a small SVG illustration. ' +
-    'Prefer bar/line/pie/timeline/flow (drawn in the app\'s style); use svg only for drawings those cannot express. ' +
-    'Keep labels short. Only plot numbers that come from the student\'s files or that you are certain of.',
+  description: 'Draw a chart (bar/line/pie), timeline, flow diagram or small SVG when a picture explains better than text. Prefer the non-svg kinds. Only plot numbers you are certain of.',
   parameters: {
     type: 'object',
     properties: {
       kind: { type: 'string', enum: KINDS },
       title: { type: 'string' },
-      caption: { type: 'string', description: 'One sentence explaining what to notice' },
-      labels: { type: 'array', items: { type: 'string' }, description: 'bar/line/pie: category or x-axis labels' },
+      caption: { type: 'string' },
+      labels: { type: 'array', items: { type: 'string' } },
       series: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, values: { type: 'array', items: { type: 'number' } } }, required: ['values'] } },
-      items: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, detail: { type: 'string' } }, required: ['label'] }, description: 'timeline steps in order' },
+      items: { type: 'array', items: { type: 'object', properties: { label: { type: 'string' }, detail: { type: 'string' } }, required: ['label'] } },
       nodes: { type: 'array', items: { type: 'object', properties: { id: { type: 'string' }, label: { type: 'string' } }, required: ['id', 'label'] } },
       edges: { type: 'array', items: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' }, label: { type: 'string' } }, required: ['from', 'to'] } },
-      svg: { type: 'string', description: 'svg only: a complete <svg> element with a viewBox, no scripts or external links' },
+      svg: { type: 'string', description: 'one <svg> with viewBox, no scripts/links' },
     },
     required: ['kind', 'title'],
     additionalProperties: false,

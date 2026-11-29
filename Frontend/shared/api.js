@@ -151,7 +151,10 @@ async function liveChat(p, onEvent = () => {}) {
     else if (pkt.type === "status" && d.state === "error") error = d.message || "Something went wrong";
     else if (pkt.type === "tool_start") tools.add(d.tool_name);
     else if (pkt.type === "tool_end" && d.tool_name === "search_study_materials" && d.status === "success")
-      for (const c of d.result?.chunks || []) citations.push({ source: c.file, page: c.page, snippet: c.excerpt, source_id: c.source_id || undefined });
+      for (const c of d.result?.chunks || []) {
+        if (citations.some(x => x.source === c.file && x.page === c.page)) continue;   // cùng trang tìm thấy nhiều lần -> một chip
+        citations.push({ source: c.file, page: c.page, snippet: c.excerpt, source_id: c.source_id || undefined });
+      }
     else if (pkt.type === "tool_end" && d.tool_name === "cite_sources" && d.status === "success")
       evidence = (d.result?.citations || []).map(c => ({ source: c.source, page: c.page, source_id: c.source_id, quote: c.quote, match: c.match, claim: c.claim, snippet: c.quote || c.claim }));
     else if (pkt.type === "ui_widget") { const w = toWidget(d); if (w) widgets.push(w); else console.info("[api] widget has no UI yet:", d.widget_type); }

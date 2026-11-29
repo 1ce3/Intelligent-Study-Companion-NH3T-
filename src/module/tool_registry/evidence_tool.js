@@ -10,11 +10,7 @@
 
 export const CITE_SOURCES_TOOL_SCHEMA = Object.freeze({
   name: 'cite_sources',
-  description:
-    'Records the evidence behind your answer so the student can open each file at the right page with the passage highlighted. ' +
-    'Call it once, right before your final answer, whenever the answer uses the student\'s files (after search_study_materials). ' +
-    'For each claim give the source_id (or file name) and page from the search results and a quote of 5–30 words copied exactly from that passage. ' +
-    'Never quote text you did not see in the search results.',
+  description: 'Once, before your final answer when it used the student\'s files: for each key claim give source_id (or file), page and a 5–30 word quote copied exactly from the search results. Shown highlighted.',
   parameters: {
     type: 'object',
     properties: {
@@ -24,11 +20,11 @@ export const CITE_SOURCES_TOOL_SCHEMA = Object.freeze({
         items: {
           type: 'object',
           properties: {
-            claim: { type: 'string', description: 'The statement in your answer this quote supports (short)' },
+            claim: { type: 'string' },
             source_id: { type: 'string' },
-            file: { type: 'string', description: 'File name, when the source_id is not known' },
+            file: { type: 'string' },
             page: { type: 'integer' },
-            quote: { type: 'string', description: 'Exact words from the file' },
+            quote: { type: 'string' },
           },
           required: ['claim', 'quote'],
         },

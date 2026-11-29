@@ -195,16 +195,12 @@ export const DEFAULT_PUBLIC_TOOL_SCHEMAS = Object.freeze([
   },
   {
     name: CORE_TOOL_NAMES.GENERATE_STUDY_ROADMAP,
-    description:
-      'Saves the lesson roadmap of the active notebook. Call ONLY when the student explicitly asks for a roadmap. ' +
-      'First read the notebook files (search_study_materials) and take the lessons from the syllabus, table of contents or lesson list they contain, in their order. ' +
-      'Each lesson needs "evidence": 5–25 words copied word for word from the file text. Lessons whose evidence is not in the files are dropped; ' +
-      'with fewer than 3 the request is declined. Never invent lessons or topics.',
+    description: 'Only when the student asks for a roadmap: save lessons taken in order from a syllabus / lesson list in the files, each with a 5–25 word exact quote as evidence. Never invent lessons.',
     parameters: {
       type: 'object',
       properties: {
         course_tag: { type: 'string' },
-        topic: { type: 'string', description: 'The goal or title of the roadmap' },
+        topic: { type: 'string' },
         lessons: {
           type: 'array',
           items: {
@@ -212,7 +208,7 @@ export const DEFAULT_PUBLIC_TOOL_SCHEMAS = Object.freeze([
             properties: {
               title: { type: 'string' },
               description: { type: 'string' },
-              evidence: { type: 'string', description: 'Exact quote from the notebook files naming this lesson' },
+              evidence: { type: 'string' },
               prerequisite_titles: { type: 'array', items: { type: 'string' } },
             },
             required: ['title', 'evidence'],

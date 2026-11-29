@@ -27,7 +27,9 @@ export function toWireMessages(messages, { echoExtraContent = true } = {}) {
             },
             // Gemini thinking models reject the next step unless the call's thought_signature is echoed back.
             // Other providers may reject the unknown field, so the routed client turns this off for them.
-            ...(c.extra_content && echoExtraContent ? { extra_content: c.extra_content } : {}),
+            // Lệnh gọi không có chữ ký (chạy trên Groq rồi chuyển sang Gemini, hoặc chat cũ nạp lại từ DB): dùng chữ ký giả
+            // mà Gemini cho phép cho đúng trường hợp này, nếu không Gemini trả 400 "missing thought_signature".
+            ...(echoExtraContent ? { extra_content: c.extra_content || { google: { thought_signature: 'skip_thought_signature_validator' } } } : {}),
           };
         }),
       });

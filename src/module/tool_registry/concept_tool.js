@@ -15,10 +15,7 @@ export const MAX_CONCEPTS_PER_CALL = 5;
 
 export const REMEMBER_CONCEPTS_TOOL_SCHEMA = Object.freeze({
   name: 'remember_concepts',
-  description:
-    'Adds the key concepts you just taught to the notebook\'s knowledge map so the student can review them later without rereading chats. ' +
-    `Call it at the end of an explanation that taught something worth remembering (1–${MAX_CONCEPTS_PER_CALL} concepts). ` +
-    'Give each a short title (2–6 words), a one-sentence summary in your own words, and related concepts by title. Skip trivia and greetings.',
+  description: `After teaching something worth remembering, add 1–${MAX_CONCEPTS_PER_CALL} key concepts to the knowledge map: short title, one-sentence summary, related concept titles.`,
   parameters: {
     type: 'object',
     properties: {
@@ -30,7 +27,7 @@ export const REMEMBER_CONCEPTS_TOOL_SCHEMA = Object.freeze({
           properties: {
             title: { type: 'string' },
             summary: { type: 'string' },
-            related: { type: 'array', items: { type: 'string' }, description: 'Titles of related concepts (new or existing)' },
+            related: { type: 'array', items: { type: 'string' } },
           },
           required: ['title', 'summary'],
         },
