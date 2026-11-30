@@ -24,6 +24,9 @@ async function withStack(fn, { storage = createMemoryStorage(), withLLM = true }
     storage,
     aiClient: withLLM ? createOpenAICompatibleClient({ baseUrl: `${llmUrl}/v1`, apiKey: 'test-key', model: 'fake' }) : null,
     userId: 'u_test',
+    // Tests sign up with @example.test addresses: keep the old format-only rule here. The real policy
+    // (reserved / disposable domains, MX lookup) is tested in email_policy.test.js.
+    signupEmailCheck: async (e) => (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) ? null : 'Enter a valid email'),
   });
   const appUrl = await listen(app);
   try { await fn({ appUrl, fake }); }
@@ -96,9 +99,9 @@ test('Server: roadmap & dot-map widgets reach the stream; pruned Pomodoro/Miniga
   await withStack(async ({ appUrl }) => {
     const pick = async (msg, type) => (await chat(appUrl, `s_${type}_${msg.split(' ')[1]}`, { message: msg })).packets.filter((p) => p.type === type);
 
-    const [roadmap] = await pick('make roadmap', 'ui_widget');
-    assert.equal(roadmap.data.widget_type, 'study_roadmap');
-    assert.deepEqual(roadmap.data.nodes.map((n) => n.id), ['vars', 'loops', 'funcs']); // sorted by priority_rank
+    // không có notebook / tệp: trợ lý không được tự bịa roadmap -> công cụ từ chối, không có widget roadmap
+    const roadmapWidgets = await pick('make roadmap', 'ui_widget');
+    assert.equal(roadmapWidgets.filter((w) => w.data.widget_type === 'study_roadmap').length, 0);
 
     const [map] = await pick('show map', 'ui_widget');
     assert.equal(map.data.widget_type, 'dot_map_canvas');

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 3-Trigger Review & Testing Engine (Pre-Lesson Check-in, Planned Test, User-Choice / Defined-Ratio Mix)
  * Path: src/module/review/review_generator.js
  *
@@ -9,9 +9,19 @@
  * - Uses Module 7 `checkSubjectAnswerEquivalence` for deterministic STEM grading & `calculateNextFlashcardReview` (SM-2).
  */
 
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { checkSubjectAnswerEquivalence } from '../study_and_gamification/quiz_and_diagnostic.js';
 import { prepareFlashcardDeck } from '../study_and_gamification/flashcard_srs.js';
+
+function deterministicShuffle(arr, seedStr) {
+  const out = [...arr];
+  const hash = createHash('sha256').update(String(seedStr)).digest();
+  for (let i = out.length - 1; i > 0; i -= 1) {
+    const j = hash[i % hash.length] % (i + 1);
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
 
 export const DEFAULT_MIX_RATIO = Object.freeze({
   mcq: 0.5,
@@ -60,26 +70,38 @@ function buildItemsFromFacts(facts, form, count, ratio) {
     while (distractors.length < 3) {
       distractors.push(`Unrelated concept definition #${distractors.length + 1}`);
     }
-    const options = [f.theory.slice(0, 120), ...distractors];
+    const tagged = [
+      { text: f.theory.slice(0, 120), isCorrect: true },
+      ...distractors.map((d) => ({ text: d, isCorrect: false })),
+    ];
+    const shuffled = deterministicShuffle(tagged, `mcq:${f.title}:${idx}`);
+    const answerIndex = shuffled.findIndex((o) => o.isCorrect);
     return {
       id: `q_mcq_${idx + 1}`,
       type: 'mcq',
       concept: f.title,
       question: `Which statement best describes "${f.title}"?`,
-      options,
-      answer_index: 0,
+      options: shuffled.map((o) => o.text),
+      answer_index: answerIndex,
       explanation: f.theory,
     };
   };
 
-  const makeTrueFalse = (f, idx) => ({
-    id: `q_tf_${idx + 1}`,
-    type: 'truefalse',
-    concept: f.title,
-    question: `True or False: ${f.title} — ${f.theory.slice(0, 140)}`,
-    answer: true,
-    explanation: f.theory,
-  });
+  const makeTrueFalse = (f, idx) => {
+    const alt = pool.find((x) => x.title !== f.title && x.theory !== f.theory);
+    const makeFalse = Boolean(alt) && idx % 2 === 1;
+    const shownTheory = makeFalse ? alt.theory.slice(0, 140) : f.theory.slice(0, 140);
+    return {
+      id: `q_tf_${idx + 1}`,
+      type: 'truefalse',
+      concept: f.title,
+      question: `True or False: ${f.title} — ${shownTheory}`,
+      answer: !makeFalse,
+      explanation: makeFalse
+        ? `False — that statement describes "${alt.title}". "${f.title}" actually means: ${f.theory}`
+        : f.theory,
+    };
+  };
 
   const makeShort = (f, idx) => ({
     id: `q_short_${idx + 1}`,
@@ -95,7 +117,17 @@ function buildItemsFromFacts(facts, form, count, ratio) {
   const makeConnect = (idx) => {
     const slice = pool.slice(0, Math.min(4, Math.max(2, pool.length)));
     const terms = slice.map((f) => f.title);
-    const meanings = slice.map((f) => f.theory.slice(0, 100));
+    const taggedMeanings = slice.map((f, origIdx) => ({
+      origIdx,
+      text: f.theory.slice(0, 100),
+    }));
+    let shuffled = deterministicShuffle(taggedMeanings, `conn:${terms.join('|')}:${idx}`);
+    // Avoid identity permutation when there are >= 2 pairs
+    if (shuffled.length >= 2 && shuffled.every((m, pos) => m.origIdx === pos)) {
+      shuffled = [...shuffled.slice(1), shuffled[0]];
+    }
+    const meanings = shuffled.map((m) => m.text);
+    const answer = terms.map((_, termIdx) => shuffled.findIndex((m) => m.origIdx === termIdx));
     return {
       id: `q_conn_${idx + 1}`,
       type: 'connect',
@@ -103,7 +135,7 @@ function buildItemsFromFacts(facts, form, count, ratio) {
       question: 'Match each concept to its correct definition.',
       terms,
       meanings,
-      answer: terms.map((_, i) => i),
+      answer,
     };
   };
 

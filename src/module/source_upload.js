@@ -1,0 +1,110 @@
+/**
+ * POST /api/sources helpers: a minimal multipart/form-data reader (one file + text fields, size-capped)
+ * and per-page text extraction for the source preview (GET /api/sources/:id/content).
+ *
+ *   pdf       -> pdfjs-dist (text layer only; scanned PDFs give empty pages)
+ *   txt / md  -> UTF-8, one page
+ *   docx      -> stored for download, no text preview
+ * Anything else -> 415.
+ */
+
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+
+export const MAX_SOURCE_BYTES = 10 * 1024 * 1024;
+// pdf.js needs its bundled standard fonts to read text from PDFs that use the 14 base fonts
+const STANDARD_FONTS = join(dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json')), 'standard_fonts') + '/';
+const MAX_MULTIPART_BYTES = MAX_SOURCE_BYTES + 64 * 1024;   // file + form overhead
+const MAX_PDF_PAGES = 2000;
+const TYPES = {
+  pdf: 'application/pdf',
+  txt: 'text/plain; charset=utf-8',
+  md: 'text/markdown; charset=utf-8',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+};
+
+const httpError = (statusCode, message) => Object.assign(new Error(message), { statusCode });
+
+/** Reads the raw body with a hard cap (413 past it). */
+export function readRawBody(req, limit = MAX_MULTIPART_BYTES) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    let chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit * 2) { req.destroy(); reject(httpError(413, 'File is larger than 10 MB')); return; }
+      if (size > limit) { chunks = null; return; }   // keep draining (up to 2× the cap) so the client receives the 413
+      if (chunks) chunks.push(c);
+    });
+    req.on('end', () => (chunks ? resolve(Buffer.concat(chunks)) : reject(httpError(413, 'File is larger than 10 MB'))));
+    req.on('error', reject);
+  });
+}
+
+/** → {fields:{name:value}, file:{field, filename, contentType, data:Buffer}|null} */
+export function parseMultipart(body, contentType) {
+  const m = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentType || '');
+  if (!/^multipart\/form-data/i.test(contentType || '') || !m) throw httpError(400, 'Expected multipart/form-data');
+  const boundary = Buffer.from(`--${(m[1] || m[2]).trim()}`);
+  const fields = {};
+  let file = null;
+  let pos = body.indexOf(boundary);
+  if (pos < 0) throw httpError(400, 'Malformed multipart body');
+  for (let parts = 0; parts < 20; parts += 1) {
+    pos += boundary.length;
+    if (body.slice(pos, pos + 2).toString() === '--') break;           // closing boundary
+    pos += 2;                                                         // CRLF
+    const headerEnd = body.indexOf('\r\n\r\n', pos);
+    if (headerEnd < 0) throw httpError(400, 'Malformed multipart body');
+    const headers = body.slice(pos, headerEnd).toString('utf8');
+    const next = body.indexOf(boundary, headerEnd + 4);
+    if (next < 0) throw httpError(400, 'Malformed multipart body');
+    const data = body.slice(headerEnd + 4, next - 2);                 // strip CRLF before boundary
+    const name = /name="([^"]*)"/i.exec(headers)?.[1];
+    const filename = /filename="([^"]*)"/i.exec(headers)?.[1];
+    if (name && filename !== undefined) {
+      if (!file) file = { field: name, filename, contentType: /content-type:\s*([^\r\n]+)/i.exec(headers)?.[1] || '', data };
+    } else if (name) {
+      fields[name] = data.toString('utf8').slice(0, 1000);
+    }
+    pos = next;
+  }
+  return { fields, file };
+}
+
+/** Decides the type from the extension AND the file's bytes. → 'pdf'|'txt'|'md'|'docx' or throws 415. */
+export function detectType(filename, data) {
+  const ext = String(filename).toLowerCase().split('.').pop();
+  if (ext === 'pdf' && data.slice(0, 5).toString('latin1') === '%PDF-') return 'pdf';
+  if (ext === 'docx' && data[0] === 0x50 && data[1] === 0x4b && data[2] === 0x03 && data[3] === 0x04) return 'docx';
+  if ((ext === 'txt' || ext === 'md') && !data.includes(0)) {
+    const text = data.toString('utf8');
+    if (!text.includes('�')) return ext;
+  }
+  throw httpError(415, 'Only PDF, DOCX, TXT and MD files can be uploaded');
+}
+
+export const mimeTypeOf = (type) => TYPES[type];
+
+/** → string[] (one entry per page). Never throws for a damaged PDF – it is stored without preview text. */
+export async function extractPages(type, data) {
+  if (type === 'txt' || type === 'md') return [data.toString('utf8')];
+  if (type !== 'pdf') return [];
+  try {
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
+    const task = pdfjs.getDocument({ data: new Uint8Array(data), isEvalSupported: false, disableFontFace: true, useSystemFonts: false, standardFontDataUrl: STANDARD_FONTS });
+    const doc = await task.promise;
+    const pages = [];
+    for (let i = 1; i <= Math.min(doc.numPages, MAX_PDF_PAGES); i += 1) {
+      const content = await (await doc.getPage(i)).getTextContent();
+      let line = '';
+      for (const item of content.items) line += item.str + (item.hasEOL ? '\n' : ' ');
+      pages.push(line.replace(/[ \t]+\n/g, '\n').trim());
+    }
+    await task.destroy();
+    return pages;
+  } catch (err) {
+    console.warn(`[sources] PDF text extraction failed: ${err.message.slice(0, 120)}`);
+    return [];
+  }
+}

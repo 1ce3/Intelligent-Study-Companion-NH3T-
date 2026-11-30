@@ -3,49 +3,47 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#eef0fb" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0d0c1f" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f4f9ff">
   <title>Study Companion</title>
-  <!-- [FRONTEND] Phông chữ: Instrument Sans (toàn bộ giao diện) + Instrument Serif (chỉ cho lời chào ở Home).
-       Không có mạng thì trình duyệt tự dùng phông hệ thống – giao diện vẫn chạy. -->
-  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Instrument+Serif&display=swap" rel="stylesheet">
+  <!-- [FRONTEND] Phông tự lưu trong fonts/ (không phụ thuộc mạng): Nunito cho toàn bộ chữ, Caveat (viết tay) chỉ cho tiêu đề. -->
+  <link rel="preload" href="fonts/nunito-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <!-- áp theme (System / Light / Dark) trước khi vẽ trang để không nháy nền sáng; js/core.js › applyTheme giữ đồng bộ -->
+  <script>(function () { try { var t = localStorage.getItem("sc.theme") || "system";
+    document.documentElement.dataset.theme = t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light"; } catch (e) {} })();</script>
   <link rel="stylesheet" href="style.css">
-  <!-- Áp dụng chủ đề / phông / cỡ chữ TRƯỚC khi vẽ trang (không bị nháy) – xem js/appearance.js -->
-  <script src="js/appearance.js"></script>
 </head>
 <body>
 <!--
-  [FRONTEND] Bố cục: sidebar (trái, nền "giấy") + tờ nội dung trắng (phải) với 3 "chế độ" (<main class="view">):
-    #/home               Home: lời chào + ô hỏi nhanh + widget nhắc nhở           (js/home.js)
-    #/nb/<id>/<tab>      Notebook của một môn: Sources | Chat | Studio            (js/notebook.js)
-    #/plan               Plan: tạo kế hoạch có xác nhận + lịch + deadline         (js/plan.js)
-  - Điều hướng bằng URL hash (js/core.js -> router). Phần tử nào có data-href="#/..." bấm vào sẽ chuyển trang;
-    nút Back/Forward của trình duyệt cũng hoạt động.
-  - Thêm chế độ mới: thêm <main id="view-xxx" class="view" hidden>, đăng ký trong ROUTES ở js/core.js.
-  - Chữ hiển thị cho người dùng để tiếng Anh; comment cho nhóm bằng tiếng Việt.
-  - Icon: KHÔNG dùng emoji. Mọi icon là SVG trong bộ <symbol> ngay dưới đây; dùng trong HTML bằng
-    <svg class="ico"><use href="#i-ten"/></svg>, trong JS bằng hàm ico("ten") (js/core.js).
+  [FRONTEND] Bố cục kiểu sổ tay: sidebar (bìa còng, có lỗ bấm) + trang giấy trắng bên phải. Mỗi màn hình là một <main class="view">:
+    #/welcome            đăng ký / đăng nhập / dùng thử              (js/auth.js)
+    #/home               Home: 3 widget mặc định + "Add widget"      (js/home.js)
+    #/notebooks          lưới notebook + tìm + tạo mới                (js/notebooks.js)
+    #/nb/<id>[/<tab>]    một notebook: Chat | Notes | Review + cột Resources/Roadmap  (js/notebook.js)
+    #/plan               lịch tuần + Plan my week + deadline + notebook được tính      (js/plan.js)
+    #/community[/<tab>]  Resources (chia sẻ) | Study together (nhóm, bảng xếp hạng)   (js/community.js)
+    #/settings[/<tab>]   Account | Assistant rules | Study preferences | Data | Admin (js/settings.js)
+  - Thêm màn mới: thêm <main id="view-xxx" class="view" hidden>, đăng ký trong ROUTES ở js/core.js.
+  - Icon: KHÔNG dùng emoji. Mọi icon là <symbol> ngay dưới đây; trong JS dùng ico("ten").
 -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
-    <!-- nét 1.75, góc tròn – một bộ duy nhất cho cả giao diện -->
-    <symbol id="i-mark" viewBox="0 0 24 24"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H11v16H5.5c-.8 0-1.5-.7-1.5-1.5z"/><path d="M13 4h5.5c.8 0 1.5.7 1.5 1.5v13c0 .8-.7 1.5-1.5 1.5H13z"/><path d="M7 8h1.5M7 11h1.5M16 8h1.5"/></symbol>
+    <symbol id="i-mark" viewBox="0 0 24 24"><path d="M6 3.5h11a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5H6z"/><path d="M6 3.5v17M3.5 7.5h5M3.5 12h5M3.5 16.5h5M10.5 8h5M10.5 11.5h4"/></symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z"/></symbol>
     <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></symbol>
+    <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.2"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0M15.5 6.3a3 3 0 0 1 0 5.6M17 14.2a5 5 0 0 1 3.5 4.8"/></symbol>
+    <symbol id="i-notebooks" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></symbol>
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M5 5h14a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H10l-4 3v-3H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
     <symbol id="i-grip" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></symbol>
     <symbol id="i-panel" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M9.5 5v14"/></symbol>
+    <symbol id="i-panel-right" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M14.5 5v14"/></symbol>
     <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95M19 5v3.5h-3.5"/></symbol>
     <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
     <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
     <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
     <symbol id="i-chev-left" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
     <symbol id="i-chev-right" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
-    <symbol id="i-chev-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
-    <symbol id="i-clip" viewBox="0 0 24 24"><path d="M19 11.5 12.2 18.3a4.2 4.2 0 0 1-6-6L13 5.5a2.8 2.8 0 0 1 4 4l-6.8 6.8a1.4 1.4 0 0 1-2-2l6.3-6.3"/></symbol>
     <symbol id="i-book" viewBox="0 0 24 24"><path d="M5 4.5h11.5a1 1 0 0 1 1 1V20H6.5A1.5 1.5 0 0 1 5 18.5z"/><path d="M5 18.5A1.5 1.5 0 0 1 6.5 17h11M9 8h5"/></symbol>
     <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></symbol>
     <symbol id="i-thumb-up" viewBox="0 0 24 24"><path d="M7 10.5V20H4.5a.5.5 0 0 1-.5-.5v-8.5a.5.5 0 0 1 .5-.5zM7 10.5 10.5 4c1.4 0 2.3 1.2 2 2.5l-.7 3h5.6a2 2 0 0 1 2 2.4l-1.3 6.4a2 2 0 0 1-2 1.7H7"/></symbol>
@@ -53,86 +51,73 @@
     <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12.5h8L17 7M10.5 11v5M13.5 11v5"/></symbol>
     <symbol id="i-file" viewBox="0 0 24 24"><path d="M7 3.5h6.5L18 8v12.5H7z"/><path d="M13.5 3.5V8H18M9.5 12.5h5M9.5 16h5"/></symbol>
-    <symbol id="i-play" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><path d="M10.5 9.5v5l4-2.5z"/></symbol>
     <symbol id="i-article" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="1.5"/><path d="M8 8.5h8M8 12h8M8 15.5h5"/></symbol>
-    <symbol id="i-method" viewBox="0 0 24 24"><path d="M4 7l2 2 3.5-3.5M4 15l2 2 3.5-3.5M12.5 8h7.5M12.5 16h7.5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/></symbol>
     <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c2.2 2.3 3.2 5 3.2 8s-1 5.7-3.2 8c-2.2-2.3-3.2-5-3.2-8s1-5.7 3.2-8z"/></symbol>
     <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
     <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-8.5 8.5M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
-    <symbol id="i-focus" viewBox="0 0 24 24"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4.5 20.5 19h-17zM12 10v4M12 16.8v.2"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l3 2"/></symbol>
     <symbol id="i-moved" viewBox="0 0 24 24"><path d="M6 5v6a3 3 0 0 0 3 3h10M15 10l4 4-4 4"/></symbol>
-    <!-- Studio = lấp lánh (công cụ tạo nội dung); Active recall = bia ngắm (tự kiểm tra trúng đích). Không dùng dấu "?" vì dễ hiểu nhầm là Help -->
-    <symbol id="i-studio" viewBox="0 0 24 24"><path d="M10 4.5 11.4 9a2 2 0 0 0 1.3 1.3l4.5 1.4-4.5 1.4a2 2 0 0 0-1.3 1.3L10 18.9l-1.4-4.5a2 2 0 0 0-1.3-1.3L2.8 11.7l4.5-1.4A2 2 0 0 0 8.6 9z"/><path d="M18 3v4M16 5h4M18.5 15.5v3M17 17h3"/></symbol>
     <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7"/></symbol>
     <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="18" cy="12" r="1"/></symbol>
     <symbol id="i-recall" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1"/></symbol>
     <symbol id="i-cards" viewBox="0 0 24 24"><rect x="4" y="7" width="13" height="13" rx="2"/><path d="M8 4h10a2 2 0 0 1 2 2v10"/></symbol>
-    <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.2"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0M15.5 6.3a3 3 0 0 1 0 5.6M17 14.2a5 5 0 0 1 3.5 4.8"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></symbol>
-    <symbol id="i-gift" viewBox="0 0 24 24"><rect x="4" y="9" width="16" height="11" rx="1.5"/><path d="M3.5 9h17M12 9v11M12 9c-1.5-3.5-5-4-5-1.5S10 9 12 9c2 0 5-.5 5-1.5S13.5 5.5 12 9"/></symbol>
+    <symbol id="i-sort" viewBox="0 0 24 24"><path d="M4 7h16M7 12h10M10 17h4"/></symbol>
+    <symbol id="i-roadmap" viewBox="0 0 24 24"><circle cx="6" cy="5.5" r="2"/><circle cx="18" cy="12" r="2"/><circle cx="6" cy="18.5" r="2"/><path d="M8 5.5h6a4 4 0 0 1 0 8H10a3 3 0 0 0 0 5h-2"/></symbol>
+    <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 3.5c.5 3-2.5 4.5-2.5 7.5a2.5 2.5 0 0 0 5 0c0-1-.5-1.8-.5-1.8 2.3 1.2 3.5 3.3 3.5 5.6A5.5 5.5 0 0 1 12 20.5a5.5 5.5 0 0 1-5.5-5.7C6.5 9.8 11 8 12 3.5z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3.5 19 6v5.5c0 4.3-3 7.6-7 9-4-1.4-7-4.7-7-9V6z"/><path d="M9 12l2 2 4-4"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M10 4.5 11.4 9a2 2 0 0 0 1.3 1.3l4.5 1.4-4.5 1.4a2 2 0 0 0-1.3 1.3L10 18.9l-1.4-4.5a2 2 0 0 0-1.3-1.3L2.8 11.7l4.5-1.4A2 2 0 0 0 8.6 9z"/><path d="M18 3v4M16 5h4"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M6 18l1.6-1.6M16.4 7.6 18 6"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/></symbol>
+    <symbol id="i-graph" viewBox="0 0 24 24"><circle cx="6" cy="7" r="2"/><circle cx="18" cy="6" r="2"/><circle cx="12" cy="17" r="2"/><path d="M7.8 7.9 10.5 15.3M16.4 7.5l-3.2 7.8M8 6.8h8"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 7h11M9 12h11M9 17h11M4.5 7h.01M4.5 12h.01M4.5 17h.01"/></symbol>
   </defs>
 </svg>
 
 <div class="app">
-
-  <!-- ================= SIDEBAR =================
-       [FRONTEND] Nút thu gọn (hoặc phím "[") thu sidebar thành dải icon để nhường chỗ cho vùng làm việc.
-       Trạng thái lưu trong localStorage (js/core.js -> setSidebar). Chữ của mỗi mục nằm trong .nav-label để ẩn khi thu gọn. -->
+  <!-- ================= SIDEBAR (bìa còng sổ) =================
+       Mép phải có hàng lỗ bấm (CSS). Nút thu gọn hoặc phím "[" thu sidebar thành dải icon (js/core.js -> setSidebar). -->
   <aside class="sidebar" id="sidebar">
     <div class="side-top">
       <a class="brand" href="#/home" aria-label="Study Companion – Home">
-        <svg class="brand-mark" aria-hidden="true"><use href="#i-mark"/></svg><span class="nav-label">Study Companion</span>
+        <svg class="ico brand-mark" aria-hidden="true"><use href="#i-mark"/></svg><span class="nav-label">Study Companion</span>
       </a>
-      <button class="icon-btn side-toggle" id="sidebarToggle" aria-label="Collapse sidebar" title="Collapse sidebar ( [ )"><svg class="ico"><use href="#i-panel"/></svg></button>
+      <button class="icon-btn side-toggle" id="sidebarToggle" type="button" aria-label="Collapse sidebar"><svg class="ico"><use href="#i-panel"/></svg></button>
     </div>
-    <nav aria-label="Main">
-      <a class="nav-item" href="#/home" data-nav="home" title="Home"><svg class="ico nav-ico"><use href="#i-home"/></svg><span class="nav-label">Home</span></a>
-      <a class="nav-item" href="#/plan" data-nav="plan" title="Plan"><svg class="ico nav-ico"><use href="#i-calendar"/></svg><span class="nav-label">Plan</span></a>
-      <a class="nav-item" href="#/community" data-nav="community" title="Community"><svg class="ico nav-ico"><use href="#i-people"/></svg><span class="nav-label">Community</span></a>
+    <nav class="main-nav" aria-label="Main">
+      <a class="nav-item" href="#/home" data-nav="home"><svg class="ico"><use href="#i-home"/></svg><span class="nav-label">Home</span></a>
+      <a class="nav-item" href="#/plan" data-nav="plan"><svg class="ico"><use href="#i-calendar"/></svg><span class="nav-label">Plan</span></a>
+      <a class="nav-item" href="#/community" data-nav="community"><svg class="ico"><use href="#i-people"/></svg><span class="nav-label">Community</span></a>
+      <a class="nav-item" href="#/notebooks" data-nav="notebooks"><svg class="ico"><use href="#i-notebooks"/></svg><span class="nav-label">Notebooks</span></a>
     </nav>
-    <!-- [FRONTEND] Danh sách notebook do js/core.js -> renderNotebookNav() vẽ: mỗi môn (API.courses()) + "General".
-         Nút ＋ mở hộp thoại tạo notebook (POST /api/courses). Tạo notebook là việc của NGƯỜI DÙNG; AI chỉ gợi ý. -->
-    <div class="side-group side-group-row"><span class="nav-label">My notebooks</span>
-      <button class="hide-btn" id="newNotebookBtn" aria-label="New notebook" title="New notebook"><svg class="ico"><use href="#i-plus"/></svg></button></div>
-    <nav id="notebookNav" aria-label="My notebooks"></nav>
-    <!-- Notebook cộng đồng đã lưu (GET /api/community/library) – tách riêng với notebook của mình (js/core.js, js/community.js) -->
-    <div class="side-group"><span class="nav-label">Community notebooks</span></div>
-    <nav id="communityNav" aria-label="Community notebooks"></nav>
-    <!-- Hàng người dùng ở đáy sidebar -> trang Profile & settings (js/profile.js). Trên điện thoại chỉ còn vòng tròn chữ cái, góc trên phải. -->
+    <p class="side-group nav-label">Recent</p>
+    <nav id="recentNav" class="recent-nav" aria-label="Recent notebooks"></nav>
     <div class="side-bottom">
-      <a class="nav-item user-row" href="#/profile" data-nav="profile" title="Profile & settings">
+      <a class="nav-item user-row" href="#/settings" data-nav="settings">
         <span class="avatar" id="userAvatar" aria-hidden="true">S</span>
-        <span class="nav-label user-text"><b id="userName">Profile</b><small id="userSub">Profile &amp; settings</small></span>
+        <span class="nav-label user-text"><b id="userName">You</b><small id="userSub">Settings</small></span>
       </a>
     </div>
   </aside>
 
-  <!-- ================= KHU VỰC NỘI DUNG CHÍNH (tờ trắng) ================= -->
+  <!-- ================= TRANG GIẤY ================= -->
   <div class="content">
-    <!-- Ở Home thanh này thành lời chào (class .is-home, js/core.js): lời chào là tiêu đề (h1) của trang -->
     <header class="pagebar">
-      <h1 id="pageTitle">Home</h1>
-      <!-- Đồng hồ tập trung do trợ lý bật (js/focus.js) – nằm trong thanh trên để không che nút của trang -->
-      <div id="focusTimer" class="focus-timer" role="timer" hidden>
-        <svg class="ico" aria-hidden="true"><use href="#i-focus"/></svg>
-        <b class="focus-time num" aria-label="Time left">25:00</b><span class="focus-label"></span>
-        <button type="button" class="pill-btn" data-focus-stop>Stop</button>
-      </div>
+      <h1 id="pageTitle" class="hand">Home</h1>
       <div id="pageActions" class="page-actions"></div>
     </header>
 
-    <!-- ---------- HOME = lời chào + ô hỏi nhanh + widget (js/home.js) ---------- -->
-    <!-- ---------- WELCOME: đăng ký / đăng nhập / dùng thử với tư cách khách (js/auth.js) ---------- -->
+    <!-- ---------- WELCOME (js/auth.js) ---------- -->
     <main id="view-welcome" class="view welcome" hidden>
-      <section class="card welcome-card" aria-labelledby="welcomeTitle">
-        <h1 id="welcomeTitle" class="welcome-title">Your study companion</h1>
+      <section class="card welcome-card ruled" aria-labelledby="welcomeTitle">
+        <h1 id="welcomeTitle" class="hand welcome-title">Your study notebook</h1>
         <p class="muted">Plans your week around deadlines, answers from your own course files, and quizzes you on what matters.</p>
-        <div class="seg welcome-tabs" role="tablist" aria-label="Account">
-          <button type="button" role="tab" id="tabSignup" aria-controls="signupForm" data-auth-tab="signup">Sign up</button>
-          <button type="button" role="tab" id="tabLogin" aria-controls="loginForm" data-auth-tab="login">Log in</button>
+        <div class="pills welcome-tabs" role="tablist" aria-label="Account">
+          <button type="button" class="pill" role="tab" id="tabSignup" aria-controls="signupForm" data-auth-tab="signup">Sign up</button>
+          <button type="button" class="pill" role="tab" id="tabLogin" aria-controls="loginForm" data-auth-tab="login">Log in</button>
         </div>
         <form id="signupForm" class="auth-form" role="tabpanel" aria-labelledby="tabSignup" novalidate>
           <label class="field"><span>Name</span><input name="display_name" autocomplete="name" maxlength="40" required aria-describedby="err-su-name"><small class="field-error" id="err-su-name"></small></label>
@@ -140,348 +125,239 @@
           <label class="field"><span>Password</span><input name="password" type="password" autocomplete="new-password" minlength="8" required aria-describedby="rule-su-pw err-su-pw">
             <small class="muted" id="rule-su-pw">At least 8 characters.</small><small class="field-error" id="err-su-pw"></small></label>
           <p class="form-error" role="alert"></p>
-          <button class="send cta" type="submit">Create account</button>
+          <button class="btn primary wide" type="submit">Create account</button>
         </form>
         <form id="loginForm" class="auth-form" role="tabpanel" aria-labelledby="tabLogin" novalidate hidden>
           <label class="field"><span>Email</span><input name="email" type="email" autocomplete="email" required aria-describedby="err-li-email"><small class="field-error" id="err-li-email"></small></label>
           <label class="field"><span>Password</span><input name="password" type="password" autocomplete="current-password" required aria-describedby="err-li-pw"><small class="field-error" id="err-li-pw"></small></label>
           <p class="form-error" role="alert"></p>
-          <button class="send cta" type="submit">Log in</button>
+          <button class="btn primary wide" type="submit">Log in</button>
         </form>
         <p class="guest-line"><button type="button" class="text-link" id="continueGuest">Continue as guest</button>
           <span class="muted small">Guests can use the General chat only.</span></p>
       </section>
     </main>
 
+    <!-- ---------- HOME (js/home.js): widget do JS vẽ vào #board; thêm/bớt bằng "Add widget" ---------- -->
     <main id="view-home" class="view home" hidden>
-      <!-- [FRONTEND] Ô prompt do js/composer.js dựng vào #homeComposer, có thêm ô "Ask in" (chọn notebook).
-           Auto = gửi vào notebook General; nếu backend nhận ra môn, giao diện đề nghị chuyển sang notebook môn đó.
-           Lời chào nằm ở #pageTitle (thanh tiêu đề ngay phía trên); #landingLine = ngày + việc gấp nhất hôm nay
-           (tính từ lịch, js/home.js -> landingLine()). -->
-      <section class="landing">
-        <p class="landing-line" id="landingLine"></p>
-        <div id="homeComposer" class="composer-host composer-hero"></div>
-        <div class="suggests" id="homeSuggests">
-          <button type="button" class="suggest">Plan my week</button>
-          <button type="button" class="suggest">What are my deadlines?</button>
-          <button type="button" class="suggest">Explain decomposition</button>
-          <button type="button" class="suggest">Newton's second law</button>
-        </div>
-      </section>
-
-      <div class="board-bar">
-        <h2>Your overview</h2>
-        <small class="muted board-hint">Drag a panel by its handle to rearrange</small>
-        <div class="menu-wrap">
-          <button class="pill-btn" id="addWidgetBtn" type="button" aria-haspopup="true" aria-expanded="false"><svg class="ico"><use href="#i-plus"/></svg>Panel</button>
-          <div class="menu" id="addWidgetMenu" hidden></div>
-        </div>
-        <button class="pill-btn" id="resetLayout" type="button">Reset layout</button>
-      </div>
-
-      <!-- [FRONTEND] LƯỚI WIDGET KÉO-THẢ
-           - 2 vùng (data-zone="main" | "side"). Mỗi widget là <section class="widget" data-widget="id" data-title="...">.
-           - Kéo bằng nút tay nắm (chuột/cảm ứng) hoặc focus nút đó rồi dùng phím mũi tên. Nút X (data-hide-widget) để ẩn,
-             "+ Panel" để hiện lại. Layout lưu qua API.saveLayout() (mock: localStorage).
-           - Thêm widget mới: copy một <section class="widget">, đặt data-widget + data-title, thêm id vào
-             DEFAULT_LAYOUT (js/home.js), viết hàm render trong loadHome(). Thứ tự HTML không quan trọng. -->
-      <div class="board" id="board">
-        <div class="widget-zone" data-zone="main">
-          <!-- Up next: nhắc nhở tính theo quy tắc tất định từ lịch (quá hạn, sắp tới hạn, buổi bị lỡ, bản nháp chờ duyệt) -->
-          <section class="widget card" data-widget="upnext" data-title="Up next">
-            <div class="card-head"><button class="drag-handle" data-drag-handle aria-label="Move Up next panel" title="Drag to move"><svg class="ico"><use href="#i-grip"/></svg></button>
-              <h3>Up next</h3><span class="count" id="upnextCount"></span>
-              <button class="hide-btn" data-hide-widget aria-label="Hide Up next panel" title="Hide"><svg class="ico"><use href="#i-x"/></svg></button></div>
-            <ul id="upnextList" class="remind-list"></ul>
-          </section>
-
-          <section class="widget card" data-widget="notebooks" data-title="Notebooks">
-            <div class="card-head"><button class="drag-handle" data-drag-handle aria-label="Move Notebooks panel" title="Drag to move"><svg class="ico"><use href="#i-grip"/></svg></button>
-              <h3>Notebooks</h3>
-              <button class="hide-btn" data-hide-widget aria-label="Hide Notebooks panel" title="Hide"><svg class="ico"><use href="#i-x"/></svg></button></div>
-            <div id="notebookTiles" class="nb-tiles"></div>
-          </section>
-
-          <!-- Suggested for you: agent CHỦ ĐỘNG gợi ý video / bài báo / phương pháp học theo môn và deadline (js/home.js) -->
-          <section class="widget card" data-widget="resources" data-title="Suggested for you">
-            <div class="card-head"><button class="drag-handle" data-drag-handle aria-label="Move Suggested panel" title="Drag to move"><svg class="ico"><use href="#i-grip"/></svg></button>
-              <h3>Suggested for you <small class="muted">picked by your assistant</small></h3>
-              <button class="hide-btn" id="refreshRecs" aria-label="Refresh suggestions" title="Refresh"><svg class="ico"><use href="#i-refresh"/></svg></button>
-              <button class="hide-btn" data-hide-widget aria-label="Hide Suggested panel" title="Hide"><svg class="ico"><use href="#i-x"/></svg></button></div>
-            <div id="recFilter" class="filter-chips"></div>
-            <div id="recList" class="rec-list"></div>
-          </section>
-
-          <section class="widget card" data-widget="stats" data-title="This week">
-            <div class="card-head"><button class="drag-handle" data-drag-handle aria-label="Move This week panel" title="Drag to move"><svg class="ico"><use href="#i-grip"/></svg></button>
-              <h3>This week <small class="muted">vs last week</small></h3>
-              <button class="hide-btn" data-hide-widget aria-label="Hide This week panel" title="Hide"><svg class="ico"><use href="#i-x"/></svg></button></div>
-            <div id="stats" class="stats"></div>
-          </section>
-        </div>
-
-        <div class="widget-zone" data-zone="side">
-          <section class="widget card" data-widget="today" data-title="Today">
-            <div class="card-head"><button class="drag-handle" data-drag-handle aria-label="Move Today panel" title="Drag to move"><svg class="ico"><use href="#i-grip"/></svg></button>
-              <h3>Today</h3>
-              <a class="text-link" href="#/plan">Open plan</a>
-              <button class="hide-btn" data-hide-widget aria-label="Hide Today panel" title="Hide"><svg class="ico"><use href="#i-x"/></svg></button></div>
-            <ul id="todayList" class="today-list"></ul>
-          </section>
-
-          <!-- Weekly Engagement: LUÔN hiện tất cả môn. Một màu (teal) đậm dần theo mức học. -->
-          <section class="widget card" data-widget="engagement" data-title="Study rhythm">
-            <div class="card-head"><button class="drag-handle" data-drag-handle aria-label="Move Study rhythm panel" title="Drag to move"><svg class="ico"><use href="#i-grip"/></svg></button>
-              <h3>Study rhythm <small class="muted" id="heatmapSpan">last 12 days</small></h3>
-              <button class="hide-btn" data-hide-widget aria-label="Hide Study rhythm panel" title="Hide"><svg class="ico"><use href="#i-x"/></svg></button></div>
-            <div id="heatmap" class="heatmap"></div>
-            <div class="legend-dots" aria-hidden="true"><span>Less</span><i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><span>More</span></div>
-          </section>
-
-          <section class="widget card" data-widget="progress" data-title="Progress">
-            <div class="card-head"><button class="drag-handle" data-drag-handle aria-label="Move Progress panel" title="Drag to move"><svg class="ico"><use href="#i-grip"/></svg></button>
-              <h3>Progress</h3><small class="muted" id="streakNum"></small>
-              <button class="hide-btn" data-hide-widget aria-label="Hide Progress panel" title="Hide"><svg class="ico"><use href="#i-x"/></svg></button></div>
-            <!-- Thanh tiến độ = tỉ lệ thật: xong / đang làm / chưa làm (js/home.js -> renderProgress) -->
-            <div class="progress-body">
-              <p class="progress-figure"><span id="ringText">–</span> <small class="muted">tasks done</small></p>
-              <div class="pbar" id="ring" role="img" aria-label="Progress"><i class="pb-done"></i><i class="pb-doing"></i><i class="pb-todo"></i></div>
-              <ul class="legend">
-                <li><i class="pb-done"></i>Completed <b id="pDone">–</b></li>
-                <li><i class="pb-doing"></i>In progress <b id="pDoing">–</b></li>
-                <li><i class="pb-todo"></i>To-do <b id="pTodo">–</b></li>
-              </ul>
-            </div>
-          </section>
-        </div>
-      </div>
+      <div class="board" id="board"></div>
     </main>
 
-    <!-- ---------- NOTEBOOK của một môn: Sources | Chat | Studio (js/notebook.js) ---------- -->
-    <main id="view-notebook" class="view notebook" data-screen="overview" data-pane="chat" hidden>
-      <!-- [FRONTEND] Hai màn hình (thuộc tính data-screen, js/notebook.js):
-             overview = trang tổng quan kiểu Claude Project: bắt đầu chat, tiến độ, Studio, chat cũ | chỉ dẫn, nguồn, trí nhớ
-             chat     = một cuộc chat: cột nguồn + chat cũ (ẩn được) | hội thoại
-           General luôn ở màn chat (không có nguồn, tiến độ, trí nhớ). -->
+    <!-- ---------- NOTEBOOKS (js/notebooks.js) ---------- -->
+    <main id="view-notebooks" class="view notebooks" hidden>
+      <div class="toolbar">
+        <label class="search"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg><span class="sr">Search notebooks</span>
+          <input id="nbSearch" type="search" placeholder="Search notebooks…" autocomplete="off"></label>
+        <label class="select-pill" title="Sort"><svg class="ico" aria-hidden="true"><use href="#i-sort"/></svg><span class="sr">Sort by</span>
+          <select id="nbSort"><option value="recent">Recent</option><option value="name">Name</option><option value="progress">Progress</option></select></label>
+      </div>
+      <div class="nb-grid" id="nbGrid"></div>
+    </main>
+
+    <!-- ---------- NOTEBOOK (js/notebook.js) ----------
+         Overview (kiểu Claude Project): bắt đầu chat, Studio, chat cũ | Roadmap, Sources, Memory, Instructions.
+         Chat | Notes | Review: giữa = nội dung; phải = Resources + Roadmap (hoặc xem tệp). -->
+    <main id="view-notebook" class="view notebook" data-tab="overview" hidden>
+      <div class="pills nb-tabs" id="nbTabs" role="tablist" aria-label="Notebook sections">
+        <a class="pill" role="tab" data-nb-tab="overview">Overview</a>
+        <a class="pill" role="tab" data-nb-tab="chat">Chat</a>
+        <a class="pill" role="tab" data-nb-tab="notes">Notes</a>
+        <a class="pill" role="tab" data-nb-tab="map">Map</a>
+        <a class="pill" role="tab" data-nb-tab="review">Review</a>
+        <span class="grow"></span>
+        <button type="button" class="btn small" id="newChatBtn"><svg class="ico"><use href="#i-plus"/></svg>New chat</button>
+        <button type="button" class="icon-btn" id="chatsBtn" title="Past chats" aria-label="Past chats" aria-haspopup="true" aria-expanded="false"><svg class="ico"><use href="#i-list"/></svg></button>
+        <div class="menu chats-menu" id="chatsMenu" hidden></div>
+      </div>
+
       <section class="nb-overview" aria-label="Notebook overview">
-        <div class="nb-main">
-          <div class="card nb-start">
-            <h2 class="sr">Start a new chat</h2>
-            <div id="nbStartComposer" class="composer-host composer-hero"></div>
-          </div>
-          <div class="card" data-course-only><div class="card-head"><h3>Progress</h3><small class="muted">from your practice and memory</small></div>
-            <div id="nbProgress"></div></div>
-          <div class="card"><div class="card-head"><h3 class="h-ico"><svg class="ico" aria-hidden="true"><use href="#i-studio"/></svg>Studio</h3></div>
-            <!-- Mỗi công cụ là một thẻ; bấm mở hộp thoại #studioDialog (lịch sử của công cụ chỉ hiện trong đó) -->
-            <div id="studioGrid" class="studio-grid"></div></div>
-          <div class="card"><div class="card-head"><h3>Chats</h3></div>
-            <ul id="nbChats" class="chat-list"></ul></div>
+        <div class="ov-main">
+          <div class="card"><h2 class="hand ov-title">Start a chat</h2><div id="nbStartComposer" class="composer-host"></div></div>
+          <div class="card"><div class="card-head"><h2 class="hand">Studio</h2></div><div id="studioGrid" class="studio-grid"></div></div>
+          <div class="card"><div class="card-head"><h2 class="hand">Chats</h2></div><ul id="nbChats" class="plain-list chat-list"></ul></div>
         </div>
-        <div class="nb-side">
-          <div class="card" data-course-only><div class="card-head"><h3>Instructions</h3><span class="save-stamp" id="nbInstrStamp" aria-live="polite"></span></div>
-            <label class="field"><span class="sr">Instructions for this notebook</span>
-              <textarea id="nbInstructions" rows="4" maxlength="2000" placeholder="e.g. Use the lecture's notation. Quiz me on proofs, not definitions."></textarea></label>
-            <p class="muted small">The assistant follows this in every chat here. It wins over your general instructions in Profile.</p></div>
-          <div class="card"><div class="card-head"><h3>Sources</h3><small class="muted">used for answers and practice</small></div>
+        <div class="ov-side">
+          <div class="card"><div class="card-head"><h2 class="hand">Sources</h2>
+              <button type="button" class="icon-btn" data-add-source aria-label="Add a file" title="Add a file"><svg class="ico"><use href="#i-plus"/></svg></button></div>
             <div class="src-pick"></div></div>
-          <div class="card" data-course-only><div class="card-head"><h3>Memory</h3>
-              <button type="button" class="switch" role="switch" id="nbMemorySwitch" aria-label="Remember things from this notebook"><i></i></button></div>
+          <div class="card"><div class="card-head"><h2 class="hand">Roadmap</h2><small class="muted num" id="ovRoadmapCount"></small></div>
+            <div class="bar" id="ovRoadmapBar" aria-hidden="true"><i></i></div>
+            <div id="ovProgress" class="ov-progress"></div>
+            <ol class="timeline roadmap-list roadmap-scroll" style="margin-top:12px"></ol></div>
+          <div class="card"><div class="card-head"><h2 class="hand">Memory</h2>
+              <button type="button" class="switch" role="switch" id="nbMemorySwitch" aria-label="Let the assistant remember things from this notebook"><i></i></button></div>
+            <p class="muted small" style="margin:-4px 0 8px">How you learn – used to adapt the teaching. Your notes keep what <i>you</i> chose; the Map holds the ideas the assistant tracks.</p>
             <div id="nbMemory"></div></div>
+          <div class="card"><div class="card-head"><h2 class="hand">Instructions</h2><span class="save-stamp" id="nbInstrStamp" aria-live="polite"></span></div>
+            <label class="field" style="margin:0"><span class="sr">Instructions for this notebook</span>
+              <textarea id="nbInstructions" rows="3" maxlength="2000" placeholder="e.g. Use the lecture's notation. Quiz me on proofs, not definitions."></textarea></label>
+            <p class="muted small" style="margin-top:6px">Followed in every chat here; wins over your general rules in Settings.</p></div>
         </div>
       </section>
 
-      <section class="nb-chatscreen" aria-label="Chat">
-        <!-- Trên màn hẹp chỉ hiện 1 cột; các nút này đổi cột (thuộc tính data-pane của <main>). -->
-        <div class="nb-panes-switch" role="tablist">
-          <button data-pane-btn="chat">Chat</button><button data-pane-btn="sources">Sources &amp; chats</button>
-        </div>
-        <aside class="card nb-pane nb-left" data-pane-id="sources">
-          <!-- .src-pick được js/core.js -> renderSourcePickers() điền. General không có phần này. -->
-          <div class="nb-sources">
-            <h3>Sources <small class="muted">used for answers</small></h3>
-            <div class="src-pick"></div>
-          </div>
-          <div class="nb-chats-head"><h3>Chats</h3><button class="pill-btn" id="newChatBtn"><svg class="ico"><use href="#i-plus"/></svg>New</button></div>
-          <ul id="chatList" class="chat-list"></ul>
-          <!-- Khung xem trích dẫn: mở khi bấm một chip nguồn dưới câu trả lời -->
-          <div id="citeViewer" class="cite-viewer" hidden></div>
-        </aside>
-        <section class="card nb-pane nb-chat" data-pane-id="chat">
-          <div id="moveBanner" class="move-banner" hidden></div>
+      <div class="nb-work">
+      <section class="nb-main card">
+        <div class="nb-pane" data-pane="chat">
           <div id="messages" class="messages" aria-live="polite"></div>
+          <div id="goalBar" class="goal-bar" hidden></div>
           <div id="chatComposer" class="composer-host"></div>
           <p id="quotaNote" class="quota-note muted small" hidden></p>
-        </section>
+        </div>
+        <div class="nb-pane" data-pane="notes" id="notesPane"></div>
+        <div class="nb-pane" data-pane="map" id="mapPane"></div>
+        <div class="nb-pane" data-pane="review" id="reviewPane"></div>
       </section>
 
-      <!-- Studio: một hộp thoại cho mọi công cụ. js/notebook.js -> openModule(id) vẽ nội dung. -->
-      <dialog id="studioDialog" class="studio-dialog" aria-labelledby="studioTitle">
-        <div class="studio-dialog-head"><button type="button" class="icon-btn" id="studioBack" aria-label="All tools" hidden><svg class="ico"><use href="#i-chev-left"/></svg></button>
-          <h3 id="studioTitle" tabindex="-1" autofocus>Studio</h3><button type="button" class="icon-btn" id="studioClose" aria-label="Close"><svg class="ico"><use href="#i-x"/></svg></button></div>
-        <div id="studioBody" class="studio-body"></div>
-      </dialog>
+      <aside class="nb-side card" id="nbSide" aria-label="Resources and roadmap">
+        <div class="side-rail">
+          <button type="button" class="icon-btn" id="sideCollapse" aria-label="Hide side panel" title="Hide panel ( ] )"><svg class="ico"><use href="#i-panel-right"/></svg></button>
+          <button type="button" class="icon-btn rail-only" data-rail="resources" aria-label="Resources" title="Resources"><svg class="ico"><use href="#i-file"/></svg></button>
+          <button type="button" class="icon-btn rail-only" data-rail="roadmap" aria-label="Roadmap" title="Roadmap"><svg class="ico"><use href="#i-roadmap"/></svg></button>
+        </div>
+        <div class="side-body">
+          <section class="side-sec" id="secResources">
+            <div class="sec-head"><h2 class="hand">Resources</h2>
+              <button type="button" class="icon-btn" data-add-source aria-label="Add a file" title="Add a file"><svg class="ico"><use href="#i-plus"/></svg></button></div>
+            <div class="src-pick"></div>
+          </section>
+          <section class="side-sec" id="secRoadmap">
+            <div class="sec-head"><h2 class="hand">Roadmap</h2></div>
+            <ol class="timeline roadmap-list"></ol>
+          </section>
+        </div>
+        <!-- xem tệp nguồn: thay cho Resources/Roadmap khi bấm một tệp hoặc trích dẫn -->
+        <div class="preview" id="preview" hidden>
+          <div class="sec-head"><button type="button" class="icon-btn" data-close-preview aria-label="Back to resources"><svg class="ico"><use href="#i-arrow-left"/></svg></button>
+            <b id="previewName" class="grow ellipsis"></b>
+            <a class="icon-btn" id="previewOpen" target="_blank" rel="noopener" aria-label="Open in new tab" title="Open in new tab"><svg class="ico"><use href="#i-external"/></svg></a></div>
+          <div id="previewBody" class="preview-body"></div>
+        </div>
+      </aside>
+      </div>
     </main>
 
-    <!-- ---------- PLAN: tạo kế hoạch có xác nhận + lịch + deadline (js/plan.js) ---------- -->
+    <!-- ---------- PLAN (js/plan.js): trái = lịch tuần (giữ như cũ) + danh sách ngày; phải = Plan my week, Deadlines & sync, Included notebooks ---------- -->
     <main id="view-plan" class="view plan" hidden>
-      <!-- [FRONTEND] Bố cục: bộ lọc môn (áp dụng cho CẢ trang) • cột chính = lịch tuần • cột phụ = lập kế hoạch + deadline.
-           Lịch là thứ người dùng xem nhiều nhất nên chiếm cột rộng; trình lập kế hoạch thu gọn khi không dùng. -->
-      <div class="plan-filter" role="group" aria-label="Show courses"><span class="muted small">Show</span><div id="planFilter" class="filter-chips"></div></div>
-
-      <div class="card calendar">
-        <div class="cal-head">
-          <button id="calPrev" class="cal-arrow" aria-label="Previous week"><svg class="ico"><use href="#i-chev-left"/></svg></button>
-          <b id="calTitle"></b>
-          <button id="calNext" class="cal-arrow" aria-label="Next week"><svg class="ico"><use href="#i-chev-right"/></svg></button>
-          <button id="calToday" class="pill-btn" type="button">Today</button>
-          <span class="grow"></span>
-          <button id="createActivity" class="pill-btn" type="button"><svg class="ico"><use href="#i-plus"/></svg>Activity</button>
-          <!-- Phóng to: chuyển cả thẻ lịch vào #calDialog (js/plan.js -> setCalExpanded). Nút đổi thành "Close". -->
-          <button id="calExpand" class="pill-btn cal-expand" aria-label="Expand calendar"><svg class="ico"><use href="#i-focus"/></svg><span>Expand</span></button>
+      <div class="plan-main">
+        <div class="card calendar">
+          <div class="cal-head">
+            <button id="calPrev" class="icon-btn" type="button" aria-label="Previous week"><svg class="ico"><use href="#i-chev-left"/></svg></button>
+            <b id="calTitle" class="hand cal-title"></b>
+            <button id="calNext" class="icon-btn" type="button" aria-label="Next week"><svg class="ico"><use href="#i-chev-right"/></svg></button>
+            <button id="calToday" class="btn small" type="button">Today</button>
+            <span class="grow"></span>
+            <button id="createActivity" class="btn small" type="button"><svg class="ico"><use href="#i-plus"/></svg>Add</button>
+          </div>
+          <div id="calDays" class="cal-days"></div>
+          <div class="kind-legend"><i class="k-deadline"></i>Deadline <i class="k-study"></i>Study <i class="k-activity"></i>Activity <i class="k-draft"></i>Draft <i class="k-free"></i>Free time</div>
+          <div id="calPop" class="cal-pop card" popover role="dialog" aria-label="Calendar item"></div>
         </div>
-        <!-- Mỗi ngày là một cột thời gian; khung giờ co theo mục sớm nhất / muộn nhất của tuần nên KHÔNG BAO GIỜ phải cuộn (js/plan.js -> renderCalendar).
-             Khi đang duyệt bản nháp, các buổi trong bản nháp hiện thành thanh viền đứt. -->
-        <div id="calDays" class="cal-days"></div>
-        <div class="kind-legend"><i class="k-deadline"></i>Deadline <i class="k-study"></i>Study session <i class="k-activity"></i>Activity <i class="k-draft"></i>Draft (not saved)</div>
-        <h3 class="day-title" id="dayTitle"></h3>
-        <div id="eventList" class="events"></div>
-        <!-- Ô chi tiết khi bấm một thanh (popover gốc: Esc / bấm ra ngoài là đóng). Nằm trong thẻ lịch để vẫn bấm được
-             khi lịch đang ở #calDialog (phần ngoài hộp thoại modal bị khóa). -->
-        <div id="calPop" class="cal-pop" popover role="dialog" aria-label="Calendar item"></div>
+        <div class="card day-card">
+          <h2 class="hand" id="dayTitle"></h2>
+          <div id="plannerReview"></div>
+          <div id="eventList" class="events"></div>
+        </div>
       </div>
-
-      <div class="plan-col">
-        <!-- Lập kế hoạch: ① chọn nguồn → ② AI tạo bản nháp → ③ người dùng duyệt/sửa → ④ ghi vào lịch.
-             Lúc chưa dùng chỉ là một thẻ nhỏ có nút "Plan my week" (js/plan.js -> renderPlanner). -->
-        <div class="card planner">
-          <div class="card-head"><h3>Plan my week</h3><span class="step-note muted small" id="stepNote"></span></div>
-          <div id="plannerBody"></div>
+      <div class="plan-side">
+        <div class="card planner" id="plannerCard"></div>
+        <div class="card">
+          <div class="card-head"><h2 class="hand">Deadlines &amp; sync</h2></div>
+          <div id="deadlineBox"></div>
+          <button type="button" class="btn small wide" id="googleSync"><svg class="ico"><use href="#i-refresh"/></svg>Sync to Google Calendar</button>
         </div>
-        <div class="card"><div class="card-head"><h3>Deadlines</h3></div>
-          <div id="deadlineBox"></div></div>
+        <div class="card">
+          <div class="card-head"><h2 class="hand">Included notebooks</h2></div>
+          <div id="planNotebooks" class="check-list"></div>
+          <p class="muted small">Only ticked notebooks show on the calendar and go into “Plan my week”.</p>
+        </div>
       </div>
     </main>
 
-    <!-- ---------- PROFILE & SETTINGS (js/profile.js) ----------
-         Tab: Profile | Personalize | Appearance | Data & privacy. Mỗi tab có URL riêng: #/profile/<tab>. -->
-    <main id="view-profile" class="view profile" hidden>
-      <div class="tabs profile-tabs" id="profileTabs" role="tablist">
-        <a class="tab" role="tab" data-profile-tab="profile" href="#/profile/profile">Profile</a>
-        <a class="tab" role="tab" data-profile-tab="personalize" href="#/profile/personalize">Personalize</a>
-        <a class="tab" role="tab" data-profile-tab="appearance" href="#/profile/appearance">Appearance</a>
-        <a class="tab" role="tab" data-profile-tab="data" href="#/profile/data">Data &amp; privacy</a>
-      </div>
-      <div id="profileBody" class="settings"></div>
-    </main>
-
-    <!-- ---------- COMMUNITY (js/community.js) ----------
-         Thanh lọc (tìm, môn, loại, sắp xếp) + lưới thẻ notebook người khác chia sẻ. Nút "Share a notebook" ở thanh tiêu đề. -->
+    <!-- ---------- COMMUNITY (js/community.js) ---------- -->
     <main id="view-community" class="view community" hidden>
-      <div class="community-bar" id="communityBar"></div>
-      <div class="c-grid" id="communityList"></div>
+      <div class="pills" role="tablist" aria-label="Community">
+        <a class="pill" role="tab" href="#/community/resources" data-c-tab="resources">Resources</a>
+        <a class="pill" role="tab" href="#/community/together" data-c-tab="together">Study together</a>
+      </div>
+      <div id="communityBody"></div>
+    </main>
+
+    <!-- ---------- SETTINGS (js/settings.js) ---------- -->
+    <main id="view-settings" class="view settings" hidden>
+      <div class="pills" id="settingsTabs" role="tablist" aria-label="Settings"></div>
+      <div id="settingsBody" class="settings-body"></div>
     </main>
   </div>
 </div>
 
-<!-- input chọn tệp cho "Add file" ở bộ chọn nguồn (lưu vào thư viện của môn, khác với đính kèm chat) -->
-<input type="file" id="sourceFileInput" hidden>
-
-<!-- Lịch phóng to (js/plan.js -> setCalExpanded): thẻ .calendar được chuyển vào đây và trả về khi thu nhỏ -->
-<dialog id="calDialog" class="cal-dialog" aria-label="Calendar"></dialog>
+<input type="file" id="sourceFileInput" accept=".pdf,.txt,.md,.docx" hidden>
 
 <!-- Khách bấm vào tính năng cần tài khoản (js/auth.js -> showLock) -->
-<dialog id="lockDialog" class="card" aria-labelledby="lockTitle">
-  <h3 id="lockTitle" class="h-ico"><svg class="ico" aria-hidden="true"><use href="#i-lock"/></svg><span id="lockText">Create a free account</span></h3>
+<dialog id="lockDialog" class="card dialog" aria-labelledby="lockTitle">
+  <h2 id="lockTitle" class="hand"><span id="lockText">Create a free account</span></h2>
   <p class="muted">Your notebooks, plans and progress are saved to your account. As a guest you can use the General chat.</p>
-  <div class="stack-actions">
-    <a class="send" href="#/welcome" data-lock-go="signup">Sign up</a>
-    <a class="pill-btn" href="#/welcome" data-lock-go="login">Log in</a>
-    <button type="button" class="pill-btn" data-lock-close>Not now</button>
+  <div class="actions">
+    <a class="btn primary" href="#/welcome" data-lock-go="signup">Sign up</a>
+    <a class="btn" href="#/welcome" data-lock-go="login">Log in</a>
+    <button type="button" class="btn ghost" data-lock-close>Not now</button>
   </div>
 </dialog>
 
-<!-- Hộp thoại "Create Activity" -->
-<dialog id="activityDialog" class="card">
+<!-- Thêm hoạt động vào lịch (js/plan.js) -->
+<dialog id="activityDialog" class="card dialog">
   <form id="activityForm" method="dialog">
-    <h3>Add activity</h3>
+    <h2 class="hand">Add to calendar</h2>
+    <label class="field"><span>Type</span><select id="aKind">
+      <option value="deadline">Deadline (assignment due)</option><option value="test">Test or exam</option>
+      <option value="activity" selected>Activity</option><option value="study">Study session</option></select></label>
     <label class="field"><span>Title</span><input id="aTitle" required maxlength="120"></label>
     <label class="field"><span>Description <small class="muted">(optional)</small></span><input id="aDesc" maxlength="300"></label>
-    <label class="field"><span>Course</span><select id="aCourse"></select></label>
+    <label class="field"><span>Notebook</span><select id="aCourse"></select></label>
     <div class="two"><label class="field"><span>Date</span><input id="aDate" type="date" required></label><label class="field"><span>Time</span><input id="aTime" type="time" value="09:00"></label></div>
-    <div class="two"><button type="button" class="pill-btn" id="aCancel">Cancel</button><button class="send" value="ok">Save</button></div>
+    <div class="actions"><button type="button" class="btn ghost" id="aCancel">Cancel</button><button class="btn primary" value="ok">Save</button></div>
   </form>
 </dialog>
 
-<!-- Hộp thoại "New notebook" (js/core.js) -->
-<dialog id="notebookDialog" class="card">
-  <form id="notebookForm" method="dialog">
-    <h3>New notebook</h3>
-    <p class="muted small">One notebook per course or study topic. You can add files and chats to it afterwards.</p>
-    <label class="field"><span>Name</span><input id="nbName" placeholder="e.g. Linear Algebra" required maxlength="60" autocomplete="off"></label>
-    <div class="two"><button type="button" class="pill-btn" id="nbCancel">Cancel</button><button class="send" value="ok">Create</button></div>
-  </form>
-</dialog>
-
-<!-- Hộp thoại "Tệp có vẻ thuộc môn khác" (js/core.js): hiện sau khi tải tệp lên nếu backend trả suggested_course -->
-<dialog id="srcCheckDialog" class="card" aria-labelledby="srcCheckHead">
-  <h3 id="srcCheckHead">Is this the right notebook?</h3>
-  <p class="muted small" id="srcCheckText"></p>
-  <div class="stack-actions">
-    <button type="button" class="send" data-src-choice="move" id="srcMove">Move</button>
-    <button type="button" class="pill-btn" data-src-choice="keep" autofocus>Keep here</button>
-    <button type="button" class="pill-btn" data-src-choice="cancel">Cancel upload</button>
+<!-- Tệp có vẻ thuộc notebook khác (js/core.js -> askSourceCourse) -->
+<dialog id="srcCheckDialog" class="card dialog" aria-labelledby="srcCheckHead">
+  <h2 id="srcCheckHead" class="hand">Is this the right notebook?</h2>
+  <p class="muted" id="srcCheckText"></p>
+  <div class="actions">
+    <button type="button" class="btn primary" data-src-choice="move" id="srcMove">Move</button>
+    <button type="button" class="btn" data-src-choice="keep" autofocus>Keep here</button>
+    <button type="button" class="btn ghost" data-src-choice="cancel">Cancel upload</button>
   </div>
 </dialog>
 
-<!-- Hộp thoại "Earn boxes" (js/rewards.js): lời mời -> quiz ôn tập -> kết quả. Nội dung do JS vẽ vào #rewardBody. -->
-<dialog id="rewardDialog" class="card reward-dialog" aria-label="Earn boxes">
-  <div id="rewardBody" class="reward-body"></div>
+<!-- Hộp thoại xác nhận dùng chung (js/core.js -> ask): thay cho confirm() của trình duyệt -->
+<dialog id="askDialog" class="card dialog" aria-labelledby="askTitle">
+  <h2 id="askTitle" class="hand"></h2>
+  <p id="askText" class="muted"></p>
+  <div class="actions"><button type="button" class="btn ghost" data-ask="0">Cancel</button><button type="button" class="btn danger" data-ask="1" id="askOk">Delete</button></div>
 </dialog>
 
-<!-- Hộp thoại chi tiết notebook cộng đồng (js/community.js): tệp, ghi chú, đánh giá, lưu, báo cáo -->
-<dialog id="communityDialog" class="card reward-dialog" aria-label="Community notebook">
-  <div id="communityBody" class="reward-body c-detail"></div>
-</dialog>
-
-<!-- Hộp thoại "Share a notebook" (js/community.js). CHỈ có tệp + ghi chú để chọn – lịch, kế hoạch, chat không bao giờ được chia sẻ. -->
-<dialog id="publishDialog" class="card reward-dialog" aria-labelledby="pubHeading">
-  <form id="publishForm" method="dialog" class="reward-body">
-    <h3 id="pubHeading">Share a notebook</h3>
-    <p class="muted small">Others can ask questions and practise on what you share, without uploading or explaining the course again.</p>
-    <label class="field"><span>Notebook</span><select id="pubNotebook"></select></label>
-    <label class="field"><span>Title</span><input id="pubTitle" required minlength="3" maxlength="80"></label>
-    <div class="two">
-      <label class="field"><span>Course</span><input id="pubCourse" list="pubCourseList" required maxlength="60" autocomplete="off"></label>
-      <label class="field"><span>Category</span><select id="pubCategory"></select></label>
-    </div>
-    <datalist id="pubCourseList"></datalist>
-    <label class="field"><span>Tags <small class="muted">(comma separated, up to 5)</small></span><input id="pubTags" maxlength="130" placeholder="e.g. midterm, graphs"></label>
-    <label class="field"><span>Description <small class="muted">(optional)</small></span><textarea id="pubDesc" rows="2" maxlength="500"></textarea></label>
-    <fieldset class="pub-group"><legend>Files to share</legend><div id="pubFiles"></div></fieldset>
-    <fieldset class="pub-group"><legend>Notes to share</legend><div id="pubNotes"></div></fieldset>
-    <p class="muted small">Your calendar, study plans and chats are never shared.</p>
-    <label class="pub-item pub-rights"><input type="checkbox" id="pubRights"><span>I'm allowed to share these files – for example, they're my own notes or my course allows sharing.</span></label>
-    <div class="warning" id="pubError" role="alert" hidden></div>
-    <div class="two"><button type="button" class="pill-btn" id="pubCancel">Cancel</button><button class="send" value="ok">Share</button></div>
-  </form>
+<!-- Hộp thoại dùng chung cho chia sẻ / nội dung lớn (js/community.js, js/notebook.js) -->
+<dialog id="sheet" class="card dialog sheet" aria-labelledby="sheetTitle">
+  <div class="sec-head"><h2 id="sheetTitle" class="hand grow"></h2><button type="button" class="icon-btn" data-close-sheet aria-label="Close"><svg class="ico"><use href="#i-x"/></svg></button></div>
+  <div id="sheetBody"></div>
 </dialog>
 
 <div id="toast" class="toast" role="status" hidden></div>
 
-<!-- [FRONTEND] Thứ tự nạp: api.js → core.js (state, tiện ích, router) → composer → các chế độ → main.js (khởi động) -->
+<!-- Thứ tự nạp: api.js → core.js (state, tiện ích, router) → markdown → composer → các màn → main.js (khởi động) -->
 <script src="../shared/api.js"></script>
 <script src="js/core.js"></script>
 <script src="js/markdown.js"></script>
-<script src="js/avatar.js"></script>
-<script src="js/motion.js"></script>
 <script src="js/composer.js"></script>
-<script src="js/focus.js"></script>
 <script src="js/home.js"></script>
+<script src="js/notebooks.js"></script>
+<script src="js/viewer.js"></script>
+<script src="js/visuals.js"></script>
 <script src="js/notebook.js"></script>
+<script src="js/map.js"></script>
 <script src="js/plan.js"></script>
-<script src="js/rewards.js"></script>
-<script src="js/profile.js"></script>
 <script src="js/community.js"></script>
+<script src="js/settings.js"></script>
 <script src="js/auth.js"></script>
 <script src="js/main.js"></script>
 </body>

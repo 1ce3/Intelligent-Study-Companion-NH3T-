@@ -17,6 +17,8 @@ export const CORE_TOOL_NAMES = Object.freeze({
   GENERATE_PRACTICE_QUIZ: 'generate_practice_quiz',
   EXPORT_DOT_MAP: 'export_dot_map',
   GENERATE_STUDY_ROADMAP: 'generate_study_roadmap',
+  SET_SESSION_CHECKLIST: 'set_session_checklist',
+  UPDATE_SESSION_CHECKLIST: 'update_session_checklist',
   COMPLETE_ROADMAP_LESSON: 'complete_roadmap_lesson',
   // Archived / deferred tools (kept behind opt-in flag)
   MANAGE_FOCUS_SESSION: 'manage_focus_session',
@@ -154,6 +156,14 @@ export const DEFAULT_PUBLIC_TOOL_SCHEMAS = Object.freeze([
                 type: 'string',
                 description: 'Why the correct option is right and friendly clarification.',
               },
+              expected_value: {
+                type: 'string',
+                description: 'Optional exact numeric/SI-unit truth (e.g. "500 N") for deterministic Subject Checker verification.',
+              },
+              verification_expression: {
+                type: 'string',
+                description: 'Optional pure math expression (e.g. "2 * (3 + 4)") to verify/auto-correct answer_index before saving.',
+              },
             },
             required: ['question', 'options', 'answer_index', 'explanation'],
           },
@@ -185,28 +195,79 @@ export const DEFAULT_PUBLIC_TOOL_SCHEMAS = Object.freeze([
   },
   {
     name: CORE_TOOL_NAMES.GENERATE_STUDY_ROADMAP,
-    description:
-      'Builds a ranked prerequisite knowledge roadmap DAG for a subject and emits a study_roadmap widget.',
+    description: 'Only when the student asks for a roadmap: save lessons taken in order from a syllabus / lesson list in the files, each with a 5–25 word exact quote as evidence. Never invent lessons.',
     parameters: {
       type: 'object',
       properties: {
         course_tag: { type: 'string' },
         topic: { type: 'string' },
-        nodes: {
+        lessons: {
           type: 'array',
           items: {
             type: 'object',
             properties: {
-              id: { type: 'string' },
               title: { type: 'string' },
-              priority_rank: { type: 'integer' },
-              prerequisite_ids: { type: 'array', items: { type: 'string' } },
+              description: { type: 'string' },
+              evidence: { type: 'string' },
+              prerequisite_titles: { type: 'array', items: { type: 'string' } },
             },
-            required: ['id', 'title', 'priority_rank'],
+            required: ['title', 'evidence'],
           },
         },
       },
-      required: ['course_tag', 'topic', 'nodes'],
+      required: ['course_tag', 'lessons'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: CORE_TOOL_NAMES.SET_SESSION_CHECKLIST,
+    description:
+      'Creates the ordered in-session learning checklist (3–5 concrete sub-steps) for today’s subject goal at the start of a learning chat.',
+    parameters: {
+      type: 'object',
+      properties: {
+        course_tag: { type: 'string', description: 'Notebook/course name (e.g. "OpenGL").' },
+        lesson_id: { type: 'string', description: 'Active roadmap lesson ID (optional).' },
+        goal_title: { type: 'string', description: 'Today’s session goal (e.g. "Week 1: Setting up & Display Triangle").' },
+        steps: {
+          type: 'array',
+          description: 'Ordered checklist sub-steps to follow during this learning session.',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: 'Short step id (e.g. "step_1").' },
+              title: { type: 'string', description: 'Concrete sub-step to teach and verify.' },
+            },
+            required: ['id', 'title'],
+          },
+        },
+      },
+      required: ['course_tag', 'goal_title', 'steps'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: CORE_TOOL_NAMES.UPDATE_SESSION_CHECKLIST,
+    description:
+      'Ticks off a completed sub-step on the active session checklist. When the last item is checked off, the server automatically notifies the student with a confirmation banner above the chat bar asking if they want to tick off today’s goal.',
+    parameters: {
+      type: 'object',
+      properties: {
+        step_id: { type: 'string', description: 'Checklist step ID to mark done (e.g. "step_1").' },
+        done: { type: 'boolean', default: true },
+        draft_summary: {
+          type: 'object',
+          description: 'Optional structured summary to attach when ticking off the final step (saved once the student confirms).',
+          properties: {
+            lesson_title: { type: 'string' },
+            main_theory: { type: 'string' },
+            formulas: { type: 'array', items: { type: 'string' } },
+            ref_links: { type: 'array', items: { type: 'string' } },
+            tags: { type: 'array', items: { type: 'string' } },
+          },
+        },
+      },
+      required: ['step_id'],
       additionalProperties: false,
     },
   },

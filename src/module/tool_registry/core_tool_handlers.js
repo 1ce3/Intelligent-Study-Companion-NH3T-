@@ -24,6 +24,9 @@ import {
 } from './sandbox_executor.js';
 import { createToolAuditLogger } from './tool_audit_logger.js';
 import { isAllowedExternalUrl } from '../security/guardrails.js';
+import { verifyPracticeQuizPayload } from '../security/hallucination_checker.js';
+import { buildAdaptiveLearnerProfile } from '../adaptive/learner_profile.js';
+import { groundLessons, layoutRoadmap, loadRoadmapMaterial, MIN_LESSONS } from '../roadmap/roadmap_generator.js';
 import { randomUUID } from 'node:crypto';
 
 /**
@@ -52,7 +55,7 @@ export function createCoreToolHandlers({
      * Action: Searches uploaded chunks (filtered by `context.sourceIds` when set) via featureStore and/or storagePort.
      */
     async [CORE_TOOL_NAMES.SEARCH_STUDY_MATERIALS](args, context) {
-      const courseTag = args.course_tag || context.courseTag || 'GENERAL';
+      const courseTag = context.courseTag || args.course_tag || 'GENERAL'   // notebook của chat thắng: mô hình hay viết sai tên (bỏ "[...]");
       const topK = Math.min(10, Math.max(1, Number(args.top_k ?? 4)));
       const sourceIds = Array.isArray(context.sourceIds) && context.sourceIds.length ? context.sourceIds : null;
 
@@ -88,9 +91,11 @@ export function createCoreToolHandlers({
 
       const normalizedChunks = (Array.isArray(rawChunks) ? rawChunks : []).map((c) => ({
         chunk_id: c.chunk_id || c.id || null,
+        source_id: c.source_id || null,   // để trích dẫn mở đúng tệp (cite_sources / khung xem)
         file: c.file || c.file_name || 'LectureNotes.pdf',
         page: Number(c.page ?? c.page_number ?? 1),
-        excerpt: c.excerpt ?? c.content_text ?? '',
+        // mỗi "chunk" hiện là cả một trang PDF: cắt bớt để mỗi lần tìm không gửi hàng nghìn token cho mô hình
+        excerpt: String(c.excerpt ?? c.content_text ?? '').slice(0, 1500),
       }));
 
       return {
@@ -106,7 +111,7 @@ export function createCoreToolHandlers({
      * Action: Schedules initial review timestamps (via Module 7 if attached) and inserts into `flashcards` table.
      */
     async [CORE_TOOL_NAMES.CREATE_FLASHCARDS](args, context) {
-      const courseTag = args.course_tag || context.courseTag || 'GENERAL';
+      const courseTag = context.courseTag || args.course_tag || 'GENERAL'   // notebook của chat thắng: mô hình hay viết sai tên (bỏ "[...]");
       const rawCards = Array.isArray(args.cards) ? args.cards : [];
 
       let preparedCards = rawCards.map((card, idx) => ({
@@ -148,6 +153,10 @@ export function createCoreToolHandlers({
         }
       }
 
+      if (featureStore && typeof featureStore.saveFlashcards === 'function') {
+        await featureStore.saveFlashcards(context.userId, courseTag, args.topic, preparedCards).catch(() => {});
+      }
+
       return {
         course_tag: courseTag,
         topic: args.topic,
@@ -168,27 +177,51 @@ export function createCoreToolHandlers({
      */
     async [CORE_TOOL_NAMES.GENERATE_PRACTICE_QUIZ](args, context) {
       const quizId = `quiz_${Date.now()}`;
-      const normalizedQuestions = (Array.isArray(args.questions) ? args.questions : []).map(
+      const rawQuestions = (Array.isArray(args.questions) ? args.questions : []).map(
         (q, idx) => ({
           id: q.id || `q_${idx + 1}`,
+          topic_id: q.topic_id || null,
           question: q.question,
           options: Array.isArray(q.options) ? q.options : [],
           answer_index: Number(q.answer_index ?? 0),
           explanation: q.explanation || '',
+          ...(q.expected_value !== undefined ? { expected_value: q.expected_value } : {}),
+          ...(q.verification_expression ? { verification_expression: q.verification_expression } : {}),
         })
       );
+
+      // Layer 1 Hallucination Check: verify & auto-correct STEM/math quiz answer keys before saving!
+      const { questions: verifiedQuestions, summary: verificationSummary } =
+        verifyPracticeQuizPayload(rawQuestions);
 
       let quizPayload = {
         quiz_id: quizId,
         topic: args.topic,
-        questions: normalizedQuestions,
+        questions: verifiedQuestions,
+        verification: verificationSummary,
       };
 
       if (storagePort && typeof storagePort.saveQuiz === 'function') {
         const savedQuiz = await storagePort.saveQuiz(context.userId, quizPayload); // IStoragePort.saveQuiz(userId, quiz)
         if (savedQuiz && typeof savedQuiz === 'object') {
-          quizPayload = { ...quizPayload, ...savedQuiz };
+          quizPayload = { ...quizPayload, ...savedQuiz, questions: verifiedQuestions, verification: verificationSummary };
         }
+      }
+
+      const extraWidgets = [];
+      if (verificationSummary.warning_count > 0 || verificationSummary.auto_corrected_count > 0) {
+        extraWidgets.push({
+          widget_type: 'hallucination_check',
+          course_tag: context.courseTag || 'GENERAL',
+          status: verificationSummary.status,
+          rag_used: false,
+          grounding_score: null,
+          flags: verificationSummary.flags,
+          summary:
+            verificationSummary.warning_count > 0
+              ? `Quiz verification flagged ${verificationSummary.warning_count} issue(s).`
+              : `Subject Checker auto-corrected ${verificationSummary.auto_corrected_count} quiz answer key(s).`,
+        });
       }
 
       return {
@@ -198,7 +231,9 @@ export function createCoreToolHandlers({
           quiz_id: quizPayload.quiz_id,
           topic: quizPayload.topic,
           questions: quizPayload.questions,
+          verification: verificationSummary,
         },
+        ...(extraWidgets.length ? { extra_ui_widgets: extraWidgets } : {}),
       };
     },
 
@@ -264,7 +299,7 @@ export function createCoreToolHandlers({
      * Extended Tool 5: `export_dot_map` (Obsidian JSON Canvas Knowledge Graph)
      */
     async [CORE_TOOL_NAMES.EXPORT_DOT_MAP](args, context) {
-      const courseTag = args.course_tag || context.courseTag || 'GENERAL';
+      const courseTag = context.courseTag || args.course_tag || 'GENERAL'   // notebook của chat thắng: mô hình hay viết sai tên (bỏ "[...]");
 
       if (knowledgeGraphEngine && typeof knowledgeGraphEngine.exportDotMap === 'function') {
         return await knowledgeGraphEngine.exportDotMap({
@@ -295,43 +330,150 @@ export function createCoreToolHandlers({
     /**
      * Extended Tool 6: `generate_study_roadmap` (Priority-Ranked Knowledge DAG)
      */
+    // Chống bịa: mỗi bài phải có trích dẫn nguyên văn tìm thấy trong tệp của notebook; còn < MIN_LESSONS bài -> từ chối.
+    // Lưu thành roadmap của notebook (giống nút "Build roadmap"), không phải sơ đồ tạm trong chat.
     async [CORE_TOOL_NAMES.GENERATE_STUDY_ROADMAP](args, context) {
-      if (knowledgeGraphEngine && typeof knowledgeGraphEngine.buildStudyRoadmap === 'function') {
-        return await knowledgeGraphEngine.buildStudyRoadmap({
-          userId: context.userId,
-          courseTag: args.course_tag,
-          topic: args.topic,
-          nodes: args.nodes,
+      const course = featureStore && (await featureStore.getCourse(context.userId, context.courseTag || args.course_tag));
+      if (!course) return { status: 'declined', message: 'Roadmaps belong to a notebook. Ask the student to open the notebook for this course first.' };
+      const material = await loadRoadmapMaterial({ storage: storagePort, userId: context.userId, courseName: course.name });
+      const { kept, dropped } = groundLessons(args.lessons || [], material);
+      if (kept.length < MIN_LESSONS) {
+        return {
+          status: 'declined',
+          message: `Only ${kept.length} lesson(s) could be traced to the notebook's files. Do not list lessons yourself. Tell the student to upload a syllabus, table of contents or lesson list, or to paste one in Overview › Roadmap › Build roadmap.`,
+          dropped,
+        };
+      }
+      const roadmap = layoutRoadmap({ courseId: course.id, courseName: course.name, goal: args.topic || course.goal || '', lessons: kept, origin: 'assistant_from_files' });
+      const saved = await featureStore.saveNotebookRoadmap(context.userId, course.id, roadmap);
+      if (knowledgeGraphEngine?.buildStudyRoadmap) {
+        await knowledgeGraphEngine.buildStudyRoadmap({ userId: context.userId, courseTag: course.name, topic: saved.title, nodes: saved.lessons }).catch(() => {});
+      }
+      const nodes = saved.lessons.map((l) => ({ id: l.id, title: l.title, prerequisite_ids: l.prerequisite_ids, evidence: l.evidence }));
+      return {
+        status: 'saved',
+        course_tag: course.name,
+        lessons_saved: nodes.length,
+        dropped,
+        ui_widget: { widget_type: 'study_roadmap', course_tag: course.name, topic: saved.title, nodes, edges: saved.edges },
+      };
+    },
+
+    /**
+     * Active Tool: `set_session_checklist`
+     * Creates the Level-3 in-session learning checklist for today's goal at the start of a chat.
+     */
+    async [CORE_TOOL_NAMES.SET_SESSION_CHECKLIST](args, context) {
+      if (!featureStore || typeof featureStore.upsertSessionPlan !== 'function') {
+        throw new Error('Feature store unavailable for session checklists.');
+      }
+      const courseTag = context.courseTag || args.course_tag || 'GENERAL'   // notebook của chat thắng: mô hình hay viết sai tên (bỏ "[...]");
+      const sessionId = context.sessionId || `sess_${Date.now()}`;
+      const rawSteps = Array.isArray(args.steps) ? args.steps : [];
+      if (rawSteps.length === 0) {
+        return { status: 'error', message: 'Checklist must include at least one step.' };
+      }
+
+      // Link to today's scheduled calendar event for this course/lesson if one exists
+      let matchedEventId = null;
+      if (typeof featureStore.listEvents === 'function') {
+        const d = new Date();
+        const todayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+        const evs = await featureStore.listEvents(context.userId);
+        const hit = evs.find(
+          (e) =>
+            e.date === todayStr &&
+            e.status !== 'done' &&
+            e.kind === 'study' &&
+            ((args.lesson_id && e.lesson_id === args.lesson_id) || e.course === courseTag)
+        );
+        if (hit) matchedEventId = hit.id;
+      }
+
+      const plan = await featureStore.upsertSessionPlan(context.userId, sessionId, {
+        course_tag: courseTag,
+        lesson_id: args.lesson_id || null,
+        event_id: matchedEventId,
+        goal_title: args.goal_title,
+        items: rawSteps.slice(0, 10).map((s, idx) => ({
+          id: String(s.id || `step_${idx + 1}`),
+          title: String(s.title || `Step ${idx + 1}`).trim(),
+          done: false,
+        })),
+      });
+
+      return {
+        ...plan,
+        ui_widget: {
+          widget_type: 'session_checklist',
+          ...plan,
+        },
+      };
+    },
+
+    /**
+     * Active Tool: `update_session_checklist`
+     * Ticks off a checklist item. When the LAST item is checked off, deterministically emits
+     * a `session_goal_reached` confirmation banner above the chat bar (NEVER mutating roadmap/calendar until user confirms!).
+     */
+    async [CORE_TOOL_NAMES.UPDATE_SESSION_CHECKLIST](args, context) {
+      if (!featureStore || typeof featureStore.updateSessionChecklistItem !== 'function') {
+        throw new Error('Feature store unavailable for session checklists.');
+      }
+      const sessionId = context.sessionId;
+      if (!sessionId) {
+        return { status: 'error', message: 'Missing active sessionId for checklist update.' };
+      }
+
+      let safeSummary = null;
+      if (args.draft_summary && typeof args.draft_summary === 'object') {
+        safeSummary = {
+          lesson_title: String(args.draft_summary.lesson_title || '').trim(),
+          main_theory: String(args.draft_summary.main_theory || '').trim(),
+          formulas: Array.isArray(args.draft_summary.formulas)
+            ? args.draft_summary.formulas.map(String).filter(Boolean).slice(0, 20)
+            : [],
+          ref_links: Array.isArray(args.draft_summary.ref_links)
+            ? args.draft_summary.ref_links.map(String).filter((u) => isAllowedExternalUrl(u))
+            : [],
+          tags: Array.isArray(args.draft_summary.tags)
+            ? [...new Set(args.draft_summary.tags.map((t) => String(t).trim().toLowerCase()).filter(Boolean))].slice(0, 10)
+            : [],
+        };
+      }
+
+      const plan = await featureStore.updateSessionChecklistItem(context.userId, sessionId, {
+        stepId: args.step_id,
+        done: args.done !== false,
+        draftSummary: safeSummary,
+      });
+
+      if (!plan) {
+        return { status: 'error', message: `Checklist or step "${args.step_id}" not found for this session.` };
+      }
+
+      const extraWidgets = [];
+      if (plan.goal_reached && !plan.confirmed) {
+        extraWidgets.push({
+          widget_type: 'session_goal_reached',
+          session_id: plan.session_id,
+          course_tag: plan.course_tag,
+          lesson_id: plan.lesson_id,
+          event_id: plan.event_id,
+          goal_title: plan.goal_title,
+          banner_message: `Seems like today's goal for ${plan.course_tag} (${plan.goal_title}) has been reached. Do you want to tick off this item?`,
+          confirm_endpoint: `/api/sessions/${encodeURIComponent(plan.session_id)}/confirm-goal`,
+          draft_summary: plan.draft_summary,
         });
       }
 
-      const sortedNodes = [...(args.nodes || [])].sort(
-        (a, b) => Number(a.priority_rank ?? 99) - Number(b.priority_rank ?? 99)
-      );
-      const edges = [];
-      for (const node of sortedNodes) {
-        for (const prereqId of node.prerequisite_ids || []) {
-          edges.push({
-            id: `edge_${prereqId}_${node.id}`,
-            fromNode: prereqId,
-            toNode: node.id,
-            relation: 'prerequisite',
-          });
-        }
-      }
-
       return {
-        course_tag: args.course_tag,
-        topic: args.topic,
-        nodes: sortedNodes,
-        edges,
+        ...plan,
         ui_widget: {
-          widget_type: 'study_roadmap',
-          course_tag: args.course_tag,
-          topic: args.topic,
-          nodes: sortedNodes,
-          edges,
+          widget_type: 'session_checklist',
+          ...plan,
         },
+        ...(extraWidgets.length ? { extra_ui_widgets: extraWidgets } : {}),
       };
     },
 
@@ -341,7 +483,7 @@ export function createCoreToolHandlers({
      * (main_theory, formulas, ref_links, subject tags) + updates Knowledge Graph.
      */
     async [CORE_TOOL_NAMES.COMPLETE_ROADMAP_LESSON](args, context) {
-      const courseTag = args.course_tag || context.courseTag || 'GENERAL';
+      const courseTag = context.courseTag || args.course_tag || 'GENERAL'   // notebook của chat thắng: mô hình hay viết sai tên (bỏ "[...]");
       const lessonId = String(args.lesson_id || '').trim();
       const title = String(args.lesson_title || 'Lesson Summary').trim();
       const mainTheory = String(args.main_theory || '').trim();
@@ -404,12 +546,32 @@ export function createCoreToolHandlers({
         }).catch(() => {});
       }
 
+      let adaptiveNext = null;
+      if (featureStore) {
+        const profile = await buildAdaptiveLearnerProfile({
+          userId: context.userId,
+          courseTag,
+          featureStore,
+          storagePort,
+          knowledgeGraphEngine,
+        }).catch(() => null);
+        if (profile) {
+          adaptiveNext = {
+            adaptive_strategy: profile.adaptive_strategy,
+            weak_topics: profile.weak_topics,
+            next_recommended_lesson: profile.next_recommended_lesson,
+            next: profile.next,
+          };
+        }
+      }
+
       return {
         acknowledged: true,
         course_tag: courseTag,
         lesson_id: lessonId,
         lesson_ticked: Boolean(tickedLesson),
         summary_note: savedNote,
+        adaptive_next: adaptiveNext,
         ui_widget: {
           widget_type: 'lesson_completed',
           course_tag: courseTag,
@@ -419,6 +581,7 @@ export function createCoreToolHandlers({
           tags,
           formulas,
           ref_links: refLinks,
+          adaptive_next: adaptiveNext,
         },
       };
     },

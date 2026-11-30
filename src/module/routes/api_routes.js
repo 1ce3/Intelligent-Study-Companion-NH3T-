@@ -9,10 +9,12 @@
  */
 
 import { ingestDocument, parseMultipartFormData } from '../rag/document_ingestor.js';
-import { generateNotebookRoadmap } from '../roadmap/roadmap_generator.js';
+import { generateNotebookRoadmap, loadRoadmapMaterial, RoadmapDeclined } from '../roadmap/roadmap_generator.js';
+import { findMaterial } from '../external_hub/material_finder.js';
 import {
   buildWeeklyDraft,
   validateDraftItem,
+  validatePreferencesPayload,
   formatLocalDate,
 } from '../planner/weekly_scheduler.js';
 import { evaluateDailyStreaks } from '../streaks/streak_evaluator.js';
@@ -29,7 +31,11 @@ import {
   computeUpcomingReminders,
 } from '../external_hub/google_calendar_sync.js';
 import { checkSubjectAnswerEquivalence } from '../study_and_gamification/quiz_and_diagnostic.js';
-import { calculateNextFlashcardReview } from '../study_and_gamification/flashcard_srs.js';
+import { calculateNextFlashcardReview, getDueFlashcards } from '../study_and_gamification/flashcard_srs.js';
+import {
+  buildAdaptiveLearnerProfile,
+  applyAdaptiveMasteryUpdate,
+} from '../adaptive/learner_profile.js';
 import {
   MAX_UPLOAD_BYTES,
   MAX_INSTRUCTIONS_CHARS,
@@ -61,10 +67,14 @@ function readRawBody(req, maxBytes = MAX_UPLOAD_BYTES + 256 * 1024) {
   });
 }
 
+const MATERIAL_TTL_MS = 24 * 60 * 60 * 1000;
+const materialJobs = new Set();   // `${userId}:${courseId}` đang tìm – không chạy trùng
+
 export function createApiRouter({
   storage,
   featureStore,
   aiClient = null,
+  getAiClient = null,   // async (role) => client LLM theo cấu hình admin (route "planning"…); null -> dùng aiClient cố định
   knowledgeGraphEngine = null,
   sessionSecret,
   readJsonBody,
@@ -72,6 +82,22 @@ export function createApiRouter({
   fail,
   sessionUserId,
 }) {
+  // Tìm + kiểm chứng tài liệu gợi ý ở nền cho một notebook; chủ đề = các bài sắp học trên roadmap (không có thì mục tiêu / tên)
+  function startMaterialRefresh(uid, course) {
+    const key = `${uid}:${course.id}`;
+    if (materialJobs.has(key)) return true;
+    materialJobs.add(key);
+    (async () => {
+      const rm = await featureStore.getNotebookRoadmap(uid, course.id).catch(() => null);
+      const topics = (rm?.lessons || []).filter((l) => l.status !== 'done').slice(0, 3).map((l) => l.title);
+      if (!topics.length) topics.push(course.goal || course.name);
+      const llm = getAiClient ? await getAiClient('default').catch(() => null) : aiClient;
+      const result = await findMaterial({ course: course.name, topics, aiClient: llm });
+      await featureStore.saveMaterials(uid, course.name, result);
+    })().catch((err) => console.warn('[materials] refresh failed:', err.message)).finally(() => materialJobs.delete(key));
+    return true;
+  }
+
   function requireAuth(req, res) {
     const uid = sessionUserId(req);
     if (!uid) {
@@ -100,13 +126,14 @@ export function createApiRouter({
       const uid = requireAuth(req, res); if (!uid) return true;
       const q = urlObj.searchParams.get('q') || null;
       const list = await featureStore.listCourses(uid, { q });
-      // Attach roadmap progress summary to each notebook card
-      const enriched = await Promise.all(list.map(async (c) => {
-        const rm = await featureStore.getNotebookRoadmap(uid, c.id);
+      // Attach roadmap progress summary to each notebook card (đọc tất cả roadmap một lần – trước: 1 lần tra notebook mỗi thẻ)
+      const maps = new Map((await featureStore.listAllUserRoadmaps(uid)).map((r) => [String(r.course_id), r]));
+      const enriched = list.map((c) => {
+        const rm = maps.get(String(c.id));
         const total = rm?.lessons?.length || 0;
         const done = rm?.lessons?.filter((l) => l.status === 'done').length || 0;
         return { ...c, roadmap_progress: { done, total } };
-      }));
+      });
       sendJson(res, 200, enriched);
       return true;
     }
@@ -115,7 +142,7 @@ export function createApiRouter({
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
       const name = sanitizePlainText(body.name, { maxLength: 60 });
-      if (!name) { fail(res, 400, 'BAD_COURSE_NAME', 'Notebook name must be 1–60 characters'); return true; }
+      if (!name || String(body.name).trim().length > 60) { fail(res, 400, 'BAD_COURSE_NAME', 'Notebook name must be 1–60 characters'); return true; }
       const goal = sanitizePlainText(body.goal || '', { maxLength: 500 });
       const rules = sanitizePlainText(body.rules || '', { maxLength: MAX_INSTRUCTIONS_CHARS });
       const durationWeeks = body.duration_weeks ? Number(body.duration_weeks) : null;
@@ -136,32 +163,9 @@ export function createApiRouter({
         throw err;
       }
 
-      // If student provided a goal (e.g. "Learn OpenGL in 3 months"), auto-generate the Week/Day Roadmap!
-      let roadmap = null;
-      if (goal || body.auto_generate_roadmap) {
-        const sources = await featureStore.listSources(uid, course.name);
-        roadmap = await generateNotebookRoadmap({
-          courseId: course.id,
-          courseName: course.name,
-          goal: goal || course.name,
-          durationWeeks,
-          sources,
-          daysPerWeek: Number(body.days_per_week || 3),
-          aiClient: body.use_llm === false ? null : aiClient,
-          useLLM: body.use_llm !== false,
-        });
-        roadmap = await featureStore.saveNotebookRoadmap(uid, course.id, roadmap);
-        if (knowledgeGraphEngine) {
-          await knowledgeGraphEngine.buildStudyRoadmap({
-            userId: uid,
-            courseTag: course.name,
-            topic: roadmap.title,
-            nodes: roadmap.lessons,
-          }).catch(() => {});
-        }
-      }
-
-      sendJson(res, 201, { ...course, roadmap });
+      // Không tự dựng roadmap khi tạo notebook: chưa có tài liệu thì mọi bài học đều là bịa.
+      // Roadmap chỉ dựng khi người dùng yêu cầu: POST /api/courses/:id/roadmap/generate (nút Build roadmap / trợ lý).
+      sendJson(res, 201, { ...course, roadmap: null });
       return true;
     }
 
@@ -173,20 +177,31 @@ export function createApiRouter({
       if (!course) { fail(res, 404, 'NOT_FOUND', 'Notebook not found'); return true; }
 
       const body = await readJsonBody(req);
-      const goal = sanitizePlainText(body.goal || course.goal || course.name, { maxLength: 500 });
-      const durationWeeks = body.duration_weeks ? Number(body.duration_weeks) : course.duration_weeks;
-      const sources = await featureStore.listSources(uid, course.name);
-
-      const roadmap = await generateNotebookRoadmap({
-        courseId: course.id,
-        courseName: course.name,
-        goal,
-        durationWeeks,
-        sources,
-        daysPerWeek: Number(body.days_per_week || 3),
-        aiClient: body.use_llm === false ? null : aiClient,
-        useLLM: body.use_llm !== false,
+      const goal = sanitizePlainText(body.goal || course.goal || '', { maxLength: 500 });
+      const durationWeeks = body.duration_weeks ? Number(body.duration_weeks) : null;   // không ghi -> đọc từ mục tiêu ("in 3 months")
+      // tài liệu = chữ trong tệp của notebook (syllabus trước) + danh sách bài người dùng dán (lesson_list)
+      const material = await loadRoadmapMaterial({
+        storage, userId: uid, courseName: course.name,
+        sourceIds: Array.isArray(body.source_ids) ? body.source_ids : null,
+        lessonListText: sanitizePlainText(body.lesson_list || '', { maxLength: 8000 }),
       });
+      const llm = body.use_llm === false ? null : (getAiClient ? await getAiClient('planning').catch(() => null) : aiClient);
+
+      let roadmap;
+      try {
+        roadmap = await generateNotebookRoadmap({
+          courseId: course.id,
+          courseName: course.name,
+          goal,
+          durationWeeks,
+          material,
+          daysPerWeek: Number(body.days_per_week || 3),
+          aiClient: llm,
+        });
+      } catch (err) {
+        if (err instanceof RoadmapDeclined) { fail(res, 422, err.code, err.message); return true; }
+        throw err;
+      }
       const saved = await featureStore.saveNotebookRoadmap(uid, course.id, roadmap);
       if (knowledgeGraphEngine) {
         await knowledgeGraphEngine.buildStudyRoadmap({
@@ -236,6 +251,75 @@ export function createApiRouter({
         ? await knowledgeGraphEngine.exportDotMap({ userId: uid, courseTag })
         : await featureStore.getKnowledgeSubgraph(uid, courseTag);
       sendJson(res, 200, data);
+      return true;
+    }
+
+    // Adaptive Course Progress & Learner Profile endpoints (R7: auth + ownership isolated)
+    const courseProgressMatch = path.match(/^\/api\/courses\/([^/]+)\/progress$/);
+    if (courseProgressMatch && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const course = await featureStore.getCourse(uid, decodeURIComponent(courseProgressMatch[1]));
+      if (!course) { fail(res, 404, 'NOT_FOUND', 'Notebook not found'); return true; }
+      const profile = await buildAdaptiveLearnerProfile({
+        userId: uid,
+        courseTag: course.name,
+        featureStore,
+        storagePort: storage,
+        knowledgeGraphEngine,
+      });
+      sendJson(res, 200, {
+        course_id: course.id,
+        course: course.name,
+        concepts: profile.concepts.map(({ name, status, mastery_score }) => ({ name, status, mastery_score })),
+        milestones: profile.milestones,
+        next: profile.next,
+        adaptive_strategy: profile.adaptive_strategy,
+        confidence: profile.confidence,
+        weak_topics: profile.weak_topics,
+        thriving_topics: profile.thriving_topics,
+        due_flashcards_count: profile.due_flashcards_count,
+        next_recommended_lesson: profile.next_recommended_lesson,
+      });
+      return true;
+    }
+
+    const courseAdaptiveMatch = path.match(/^\/api\/courses\/([^/]+)\/adaptive-profile$/);
+    if (courseAdaptiveMatch && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const course = await featureStore.getCourse(uid, decodeURIComponent(courseAdaptiveMatch[1]));
+      if (!course) { fail(res, 404, 'NOT_FOUND', 'Notebook not found'); return true; }
+      const profile = await buildAdaptiveLearnerProfile({
+        userId: uid,
+        courseTag: course.name,
+        featureStore,
+        storagePort: storage,
+        knowledgeGraphEngine,
+      });
+      sendJson(res, 200, profile);
+      return true;
+    }
+
+    const courseInstructionsMatch = path.match(/^\/api\/courses\/([^/]+)\/instructions$/);
+    if (courseInstructionsMatch && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const course = await featureStore.getCourse(uid, decodeURIComponent(courseInstructionsMatch[1]));
+      if (!course) { fail(res, 404, 'NOT_FOUND', 'Notebook not found'); return true; }
+      sendJson(res, 200, { text: course.rules || '' });
+      return true;
+    }
+    if (courseInstructionsMatch && method === 'PUT') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const rawText = String(body.text ?? '');
+      if (rawText.length > MAX_INSTRUCTIONS_CHARS) {
+        fail(res, 400, 'INSTRUCTIONS_TOO_LONG', `Instructions must be at most ${MAX_INSTRUCTIONS_CHARS} characters`);
+        return true;
+      }
+      const text = sanitizePlainText(rawText, { maxLength: MAX_INSTRUCTIONS_CHARS });
+      const course = await featureStore.getCourse(uid, decodeURIComponent(courseInstructionsMatch[1]));
+      if (!course) { fail(res, 404, 'NOT_FOUND', 'Notebook not found'); return true; }
+      await featureStore.updateCourse(uid, course.id, { rules: text });
+      sendJson(res, 200, { ok: true });
       return true;
     }
 
@@ -331,6 +415,131 @@ export function createApiRouter({
       const ok = await featureStore.deleteSource(uid, decodeURIComponent(sourceIdMatch[1]));
       if (!ok) { fail(res, 404, 'NOT_FOUND', 'Source not found'); return true; }
       sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // ── Level-3 Session Checklist & User-Confirmed Goal Completion ──
+    const sessionChecklistMatch = path.match(/^\/api\/sessions\/([^/]+)\/checklist$/);
+    if (sessionChecklistMatch && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const plan = await featureStore.getSessionPlan(uid, decodeURIComponent(sessionChecklistMatch[1]));
+      if (!plan) { fail(res, 404, 'CHECKLIST_NOT_FOUND', 'No checklist found for this session'); return true; }
+      sendJson(res, 200, plan);
+      return true;
+    }
+
+    const sessionConfirmMatch = path.match(/^\/api\/sessions\/([^/]+)\/confirm-goal$/);
+    if (sessionConfirmMatch && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const sessionId = decodeURIComponent(sessionConfirmMatch[1]);
+      const plan = await featureStore.getSessionPlan(uid, sessionId);
+      if (!plan) { fail(res, 404, 'CHECKLIST_NOT_FOUND', 'No session checklist found'); return true; }
+
+      const body = await readJsonBody(req);
+      if (body.confirmed === false) {
+        sendJson(res, 200, { ok: true, confirmed: false, ticked: false });
+        return true;
+      }
+
+      if (plan.confirmed) {
+        sendJson(res, 200, { ok: true, confirmed: true, already_confirmed: true, summary_note_id: plan.summary_note_id });
+        return true;
+      }
+
+      const rawSummary = body.summary && typeof body.summary === 'object' ? body.summary : (plan.draft_summary || {});
+      const title = sanitizePlainText(rawSummary.lesson_title || plan.goal_title, { maxLength: 120 }) || plan.goal_title;
+      const mainTheory = sanitizePlainText(
+        rawSummary.main_theory || `Completed session checklist for "${plan.goal_title}": ${plan.items.map((i) => i.title).join(', ')}.`,
+        { maxLength: 5000 }
+      );
+      const formulas = Array.isArray(rawSummary.formulas) ? rawSummary.formulas.map(String).filter(Boolean).slice(0, 20) : [];
+      const refLinks = Array.isArray(rawSummary.ref_links)
+        ? rawSummary.ref_links.map(String).filter((u) => isAllowedExternalUrl(u))
+        : [];
+      const tags = Array.isArray(rawSummary.tags) && rawSummary.tags.length
+        ? [...new Set(rawSummary.tags.map((t) => sanitizePlainText(t, { maxLength: 32 }).toLowerCase()).filter(Boolean))].slice(0, 10)
+        : [plan.course_tag.toLowerCase()];
+
+      const formattedText = [
+        `## ${title}`,
+        '',
+        '### Main Theory',
+        mainTheory,
+        formulas.length ? `\n### Key Formulas\n${formulas.map((f) => `- \`${f}\``).join('\n')}` : '',
+        refLinks.length ? `\n### Reference Links\n${refLinks.map((u) => `- ${u}`).join('\n')}` : '',
+      ].filter(Boolean).join('\n');
+
+      // 1. Save structured Lesson Summary Note
+      const summaryNote = await featureStore.createNote(uid, {
+        notebook_id: plan.course_tag,
+        course: plan.course_tag,
+        title,
+        text: formattedText,
+        main_theory: mainTheory,
+        formulas,
+        ref_links: refLinks,
+        tags,
+        chat_id: sessionId,
+        lesson_id: plan.lesson_id,
+        is_finalized: true,
+      });
+
+      // 2. Tick off Roadmap lesson (if linked)
+      let lessonTicked = false;
+      if (plan.lesson_id) {
+        const ack = await featureStore.updateRoadmapLessonStatus(uid, plan.course_tag, plan.lesson_id, {
+          status: 'done',
+          summaryNoteId: summaryNote.id,
+        });
+        lessonTicked = Boolean(ack?.lesson);
+      }
+
+      // 3. Tick off today's matching scheduled study event (if any) and evaluate Personal & Group Streaks
+      let eventTicked = null;
+      let streakUpdate = null;
+      const todayStr = formatLocalDate();
+      const allEvents = await featureStore.listEvents(uid);
+      const targetEvent =
+        (plan.event_id && allEvents.find((e) => String(e.id) === String(plan.event_id))) ||
+        allEvents.find(
+          (e) =>
+            e.date === todayStr &&
+            e.status !== 'done' &&
+            e.kind === 'study' &&
+            ((plan.lesson_id && e.lesson_id === plan.lesson_id) || e.course === plan.course_tag)
+        );
+      if (targetEvent) {
+        eventTicked = await featureStore.updateEventStatus(uid, targetEvent.id, 'done');
+        streakUpdate = await evaluateDailyStreaks({ featureStore, userId: uid, dateStr: targetEvent.date });
+      }
+
+      // 4. Ingest summary note into Knowledge Graph
+      if (knowledgeGraphEngine) {
+        await knowledgeGraphEngine.ingestNodeWithAutoLinks({
+          userId: uid,
+          courseTag: plan.course_tag,
+          node: {
+            id: `note_${summaryNote.id}`,
+            node_type: 'note',
+            title,
+            content: `${mainTheory} ${formulas.join(' ')}`,
+            tags,
+            mastery_score: 0.75,
+          },
+        }).catch(() => {});
+      }
+
+      // 5. Mark session goal confirmed
+      await featureStore.markSessionGoalConfirmed(uid, sessionId, { summaryNoteId: summaryNote.id });
+
+      sendJson(res, 200, {
+        ok: true,
+        confirmed: true,
+        lesson_ticked: lessonTicked,
+        event_ticked: eventTicked,
+        summary_note: summaryNote,
+        streak_update: streakUpdate,
+      });
       return true;
     }
 
@@ -511,13 +720,20 @@ export function createApiRouter({
     if (path === '/api/plan/drafts' && method === 'POST') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
-      const [courses, roadmaps, sources, events, prefs] = await Promise.all([
+      const [courses, roadmaps, sources, events, prefs, allSubgraph, cards] = await Promise.all([
         featureStore.listCourses(uid),
         featureStore.listAllUserRoadmaps(uid),
         featureStore.listSources(uid),
         featureStore.listEvents(uid),
         featureStore.getPreferences(uid),
+        featureStore.getKnowledgeSubgraph(uid, null),
+        featureStore.listFlashcards(uid).catch(() => []),
       ]);
+      const now = Date.now();
+      const dueFlashcards = (cards || []).filter((c) => !c.next_review_at || Date.parse(c.next_review_at) <= now).length;   // khối Review hôm nay
+      const weakTopicIds = (allSubgraph?.nodes || [])
+        .filter((n) => n && ((n.mastery_score !== undefined && Number(n.mastery_score) > 0 && Number(n.mastery_score) < 0.6) || n.status_tag === 'needs_focus'))
+        .flatMap((n) => [n.id, n.title].filter(Boolean));
       const selectedCourseIds = Array.isArray(body.notebook_ids)
         ? body.notebook_ids
         : Array.isArray(body.course_ids)
@@ -535,6 +751,8 @@ export function createApiRouter({
         sourceIds: Array.isArray(body.source_ids) ? body.source_ids : [],
         note: sanitizePlainText(body.note || '', { maxLength: 300 }),
         rescheduleEventIds: Array.isArray(body.reschedule_event_ids) ? body.reschedule_event_ids : [],
+        weakTopicIds,
+        dueFlashcards,
         todayStr: body.today || formatLocalDate(),
       });
       await featureStore.savePlanDraft(uid, draft);
@@ -647,22 +865,51 @@ export function createApiRouter({
     if (path === '/api/review/grade' && method === 'POST') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
+      const courseTag = sanitizePlainText(body.course || 'GENERAL', { maxLength: 100 }) || 'GENERAL';
+      const items = Array.isArray(body.items) ? body.items : [];
       const result = gradeReviewSet({
-        items: Array.isArray(body.items) ? body.items : [],
+        items,
         answers: Array.isArray(body.answers) ? body.answers : [],
       });
       await featureStore.recordReviewAttempt(uid, {
-        course: sanitizePlainText(body.course || 'GENERAL', { maxLength: 100 }),
+        course: courseTag,
         trigger: body.trigger || 'user_choice',
         score: result.score,
         total: result.total,
         percent: result.percent,
       });
-      sendJson(res, 200, result);
+
+      // Closed-loop adaptive mastery update -> Knowledge Graph + dynamic Roadmap re-ranking
+      const topicBuckets = new Map();
+      const gradedList = Array.isArray(result.graded) ? result.graded : Array.isArray(result.details) ? result.details : [];
+      gradedList.forEach((d, idx) => {
+        const srcItem = items[idx] || {};
+        const key = String(srcItem.topic_id || srcItem.lesson_id || srcItem.concept || srcItem.title || courseTag);
+        const title = String(srcItem.concept || srcItem.title || key);
+        if (!topicBuckets.has(key)) topicBuckets.set(key, { id: srcItem.topic_id || srcItem.lesson_id || null, title, sum: 0, total: 0 });
+        const b = topicBuckets.get(key);
+        b.sum += d.correct ? 1 : 0;
+        b.total += 1;
+      });
+      const topicOutcomes = [...topicBuckets.values()].map((b) => ({
+        id: b.id,
+        title: b.title,
+        // Use 0.1 floor for evaluated 0% failures so "attempted & weak" is distinct from "not started" (0)
+        score: b.total > 0 ? Math.max(0.1, b.sum / b.total) : 0.1,
+      }));
+      const adaptiveUpdate = await applyAdaptiveMasteryUpdate({
+        userId: uid,
+        courseTag,
+        topicOutcomes,
+        featureStore,
+        knowledgeGraphEngine,
+      });
+
+      sendJson(res, 200, { ...result, adaptive_update: adaptiveUpdate });
       return true;
     }
 
-    // Coursera-style In-Lesson Quick Check (graded against saved Note + Subject Checker + updates Graph mastery)
+    // Coursera-style In-Lesson Quick Check (graded against saved Note + Subject Checker + updates Graph mastery & roadmap)
     if (path === '/api/recall/quick-check' && method === 'POST') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
@@ -670,16 +917,39 @@ export function createApiRouter({
       const graded = gradeQuickCheckAnswer({
         studentAnswer: body.student_answer,
         expectedAnswer: body.expected_answer,
+        selectedIndex: body.selected_index,
+        answerIndex: body.answer_index,
         note,
       });
       let updatedNode = null;
       if (body.node_id) {
         updatedNode = await featureStore.updateNodeMastery(uid, body.node_id, graded.correct ? 0.1 : -0.05);
       }
+
+      const qcCourse = sanitizePlainText(body.course || note?.course || '', { maxLength: 100 });
+      const qcConcept = sanitizePlainText(body.concept || note?.title || '', { maxLength: 120 });
+      let adaptiveUpdate = null;
+      if (qcCourse && (body.node_id || qcConcept)) {
+        adaptiveUpdate = await applyAdaptiveMasteryUpdate({
+          userId: uid,
+          courseTag: qcCourse,
+          topicOutcomes: [
+            {
+              id: body.node_id || (note ? `note_${note.id}` : null),
+              title: qcConcept || String(body.node_id),
+              score: updatedNode ? updatedNode.mastery_score : graded.correct ? 0.9 : 0.4,
+            },
+          ],
+          featureStore,
+          knowledgeGraphEngine,
+        });
+      }
+
       sendJson(res, 200, {
         ...graded,
         note_id: note?.id || body.note_id || null,
-        concept_mastery_updated: updatedNode ? updatedNode.mastery_score : null,
+        concept_mastery_updated: updatedNode ? updatedNode.mastery_score : (adaptiveUpdate?.updated_nodes?.[0]?.mastery_score ?? null),
+        adaptive_update: adaptiveUpdate,
       });
       return true;
     }
@@ -691,9 +961,26 @@ export function createApiRouter({
       return true;
     }
 
+    if (path === '/api/flashcards' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const courseParam = urlObj.searchParams.get('course') || null;
+      const dueOnly = urlObj.searchParams.get('due') === 'true';
+      const cards = await featureStore.listFlashcards(uid, courseParam);
+      sendJson(res, 200, dueOnly ? getDueFlashcards(cards) : cards);
+      return true;
+    }
+
     if (path === '/api/flashcards/review' && method === 'POST') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
+      if (body.card_id) {
+        const existing = await featureStore.getFlashcardById(uid, body.card_id);
+        if (!existing) { fail(res, 404, 'FLASHCARD_NOT_FOUND', 'Flashcard not found'); return true; }
+        const sm2 = calculateNextFlashcardReview(existing, body.rating || 'good');
+        const updated = await featureStore.updateFlashcard(uid, body.card_id, sm2);
+        sendJson(res, 200, updated);
+        return true;
+      }
       sendJson(res, 200, calculateNextFlashcardReview(body.card || {}, body.rating || 'good'));
       return true;
     }
@@ -794,7 +1081,112 @@ export function createApiRouter({
       return true;
     }
 
-    // ── Preferences, Layout, Dashboard & Whitelisted Recommendations ──
+    // ── Chat History, Folder Move & Observability Feedback (Frontend Contract) ──
+    if (path === '/api/chats' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      sendJson(res, 200, await featureStore.listChatMetas(uid));
+      return true;
+    }
+    const chatIdMatch = path.match(/^\/api\/chats\/([^/]+)$/);
+    if (chatIdMatch && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const chatId = decodeURIComponent(chatIdMatch[1]);
+      const meta = await featureStore.getChatMeta(uid, chatId);
+      if (!meta) { fail(res, 404, 'NOT_FOUND', 'Chat not found'); return true; }
+      const rawMsgs = storage && typeof storage.getSessionMessages === 'function'
+        ? await storage.getSessionMessages(chatId, uid, 100)
+        : [];
+      const messages = (Array.isArray(rawMsgs) ? rawMsgs : [])
+        .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && m.content)
+        .map((m) => ({
+          role: m.role,
+          text: m.content,
+          created_at: m.created_at || null,
+        }));
+      sendJson(res, 200, { id: meta.id, title: meta.title, folder: meta.folder, updated: meta.updated, messages });
+      return true;
+    }
+    if (chatIdMatch && method === 'PATCH') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const chatId = decodeURIComponent(chatIdMatch[1]);
+      const body = await readJsonBody(req);
+      const folder = body.folder ? sanitizePlainText(body.folder, { maxLength: 100 }) : null;
+      const updated = await featureStore.moveChatMeta(uid, chatId, folder);
+      if (!updated) { fail(res, 404, 'NOT_FOUND', 'Chat not found'); return true; }
+      sendJson(res, 200, { ok: true, chat: updated });
+      return true;
+    }
+    if (path === '/api/feedback' && method === 'POST') {
+      // Allowed for both signed-in users and guests (per Frontend/shared/api.js contract)
+      const uid = sessionUserId(req);
+      const body = await readJsonBody(req);
+      await featureStore.recordFeedback(uid, {
+        chat_id: body.chat_id ?? null,
+        message_index: body.message_index ?? 0,
+        useful: Boolean(body.useful),
+        route: sanitizePlainText(body.route || 'chat', { maxLength: 40 }),
+        model: sanitizePlainText(body.model || 'auto', { maxLength: 80 }),
+      });
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    // ── Recall History & Goals Toggle (Frontend Contract) ────────
+    if (path === '/api/recall' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const course = urlObj.searchParams.get('course') || null;
+      const hist = await featureStore.listReviewHistory(uid, course);
+      sendJson(res, 200, hist.map((h) => ({
+        id: h.id,
+        created: (h.created_at || '').slice(0, 10),
+        course: h.course,
+        form: h.form || h.trigger || 'mix',
+        count: h.total ?? 0,
+        score: h.score ?? 0,
+        total: h.total ?? 0,
+        percent: h.percent ?? 0,
+      })));
+      return true;
+    }
+    const goalIdMatch = path.match(/^\/api\/goals\/([^/]+)$/);
+    if (goalIdMatch && method === 'PATCH') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const status = body.done ? 'done' : 'todo';
+      const updated = await featureStore.updateEventStatus(uid, decodeURIComponent(goalIdMatch[1]), status);
+      if (!updated) { fail(res, 404, 'NOT_FOUND', 'Goal not found'); return true; }
+      let streakUpdate = null;
+      if (status === 'done') {
+        streakUpdate = await evaluateDailyStreaks({ featureStore, userId: uid, dateStr: updated.date });
+      }
+      sendJson(res, 200, { ok: true, event: updated, streak_update: streakUpdate });
+      return true;
+    }
+
+    // ── Preferences, Layout, Export, Dashboard & Whitelisted Recommendations ──
+    if (path === '/api/me/export' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const [preferences, courses, sources, events, notes, chats, feedback] = await Promise.all([
+        featureStore.getPreferences(uid),
+        featureStore.listCourses(uid),
+        featureStore.listSources(uid),
+        featureStore.listEvents(uid),
+        featureStore.listNotes(uid, {}),
+        featureStore.listChatMetas(uid),
+        featureStore.listFeedback(uid),
+      ]);
+      sendJson(res, 200, {
+        exported_at: new Date().toISOString(),
+        preferences,
+        courses,
+        sources,
+        events,
+        notes,
+        chats,
+        feedback,
+      });
+      return true;
+    }
     if (path === '/api/me/preferences' && method === 'GET') {
       const uid = requireAuth(req, res); if (!uid) return true;
       sendJson(res, 200, await featureStore.getPreferences(uid));
@@ -803,8 +1195,9 @@ export function createApiRouter({
     if (path === '/api/me/preferences' && method === 'PUT') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
-      if (typeof body.instructions === 'string' && body.instructions.length > MAX_INSTRUCTIONS_CHARS) {
-        fail(res, 400, 'INSTRUCTIONS_TOO_LONG', `Instructions must be <= ${MAX_INSTRUCTIONS_CHARS} characters`);
+      const check = validatePreferencesPayload(body);
+      if (!check.valid) {
+        fail(res, 400, 'INVALID_PREFERENCES', check.error);
         return true;
       }
       await featureStore.savePreferences(uid, body);
@@ -824,20 +1217,56 @@ export function createApiRouter({
     }
     if (path === '/api/dashboard' && method === 'GET') {
       const uid = requireAuth(req, res); if (!uid) return true;
-      const [user, evs, streak, courses] = await Promise.all([
+      const [user, evs, streak, courses, reviews] = await Promise.all([
         storage.getUserById(uid),
         featureStore.listEvents(uid),
         featureStore.getUserStreak(uid),
         featureStore.listCourses(uid),
+        featureStore.listReviewHistory(uid),
       ]);
       const todayStr = formatLocalDate();
+
+      // Build 28-day engagement heatmap (oldest -> newest) across ALL courses
+      const last28Dates = Array.from({ length: 28 }, (_, i) => {
+        const d = new Date(`${todayStr}T00:00:00`);
+        d.setDate(d.getDate() - (27 - i));
+        return formatLocalDate(d);
+      });
+      const columns = last28Dates.map((d) => String(Number(d.slice(8, 10))));
+      const courseNames = [...new Set([
+        ...courses.map((c) => c.name),
+        ...evs.map((e) => e.course).filter(Boolean),
+      ])];
+      const rows = courseNames.map((label) => {
+        const levels = last28Dates.map((dateStr) => {
+          const doneEvs = evs.filter((e) => e.course === label && e.date === dateStr && e.status === 'done').length;
+          const revCnt = reviews.filter((r) => r.course === label && (r.created_at || '').slice(0, 10) === dateStr).length;
+          return Math.min(3, doneEvs + revCnt);
+        });
+        return { label, levels };
+      });
+
+      const completedCount = evs.filter((e) => e.status === 'done').length;
+      const totalTracked = Math.max(1, evs.length);
+      const onTimePct = Math.round((completedCount / totalTracked) * 100);
+      const avgReview = reviews.length
+        ? Math.round(reviews.reduce((s, r) => s + Number(r.percent ?? 0), 0) / reviews.length)
+        : null;
+
       sendJson(res, 200, {
         user: user?.display_name || 'Student',
         streak: { current: streak.current_streak || 0, longest: streak.longest_streak || 0 },
         courses_count: courses.length,
+        engagement: { columns, rows },
+        stats: [
+          { id: 'session', label: 'Sessions Done', value: String(completedCount), change: 0 },
+          { id: 'tasks', label: 'Active Courses', value: String(courses.length), change: 0 },
+          { id: 'ontime', label: 'Completion Rate', value: `${onTimePct}%`, change: 0 },
+          ...(avgReview !== null ? [{ id: 'gpa', label: 'Review Avg', value: `${avgReview}%`, change: 0 }] : []),
+        ],
         goals: evs.filter((e) => e.date === todayStr).map((e) => ({ id: e.id, text: e.title, done: e.status === 'done' })),
         progress: {
-          completed: evs.filter((e) => e.status === 'done').length,
+          completed: completedCount,
           in_progress: evs.filter((e) => e.status === 'in_progress').length,
           todo: evs.filter((e) => e.status === 'todo').length,
         },
@@ -845,27 +1274,33 @@ export function createApiRouter({
       });
       return true;
     }
+    const recFeedbackMatch = path.match(/^\/api\/recommendations\/([^/]+)\/feedback$/);
+    if (recFeedbackMatch && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      await featureStore.recordRecommendationFeedback(uid, decodeURIComponent(recFeedbackMatch[1]), Boolean(body.useful));
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
+    /* Recommended material: trả ngay các mục ĐÃ kiểm chứng (lưu theo notebook); thiếu / cũ hơn 24h -> tìm + kiểm ở nền
+       (external_hub/material_finder.js). Trước đây trả link Wikipedia tự ghép kèm nhãn "Verified" không hề kiểm. */
     if (path === '/api/recommendations' && method === 'GET') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const courseFilter = urlObj.searchParams.get('course');
       const courses = await featureStore.listCourses(uid);
-      const targets = courseFilter ? [courseFilter] : courses.map((c) => c.name);
-      const recs = (targets.length ? targets : ['Computer Science']).slice(0, 5).map((course, i) => {
-        const url = course.toLowerCase().includes('opengl')
-          ? 'https://learnopengl.com/'
-          : `https://en.wikipedia.org/wiki/${encodeURIComponent(course.replace(/\s+/g, '_'))}`;
-        return {
-          id: i + 1,
-          title: `${course}: Guided Reference & Concept Overview`,
-          type: 'article',
-          source: new URL(url).hostname,
-          url,
-          course,
-          reason: `Verified academic reference aligned with your ${course} notebook.`,
-          minutes: 10,
-        };
-      }).filter((r) => isAllowedExternalUrl(r.url));
-      sendJson(res, 200, recs);
+      const targets = (courseFilter ? courses.filter((c) => c.name.toLowerCase() === courseFilter.toLowerCase()) : courses).slice(0, 5);
+      const items = [];
+      let refreshing = false, checkedAt = null;
+      for (const c of targets) {
+        const rec = await featureStore.getMaterials(uid, c.name);
+        if (rec) {
+          items.push(...rec.items.slice(0, courseFilter ? 6 : 2));
+          if (!checkedAt || rec.checked_at > checkedAt) checkedAt = rec.checked_at;
+        }
+        const stale = !rec || Date.now() - Date.parse(rec.checked_at) > MATERIAL_TTL_MS || (courseFilter && urlObj.searchParams.get('refresh') === '1');
+        if (stale) refreshing = startMaterialRefresh(uid, c) || refreshing;
+      }
+      sendJson(res, 200, { items, refreshing, checked_at: checkedAt });
       return true;
     }
 
