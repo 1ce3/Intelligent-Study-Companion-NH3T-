@@ -121,7 +121,7 @@ function checkItem(it) {
 
 function renderReview(box) {
   const d = state.draft, chosen = d.items.filter(it => it.include);
-  const isRescheduleOnly = planner.reschedule.length > 0;
+  const isRescheduleOnly = Boolean(d.items.length && d.items.every(it => it.event_id && !it.deadline_id));
   const mins = chosen.reduce((s, it) => s + (+it.minutes || 0), 0);
   const day = (s) => fmtDate(s, { weekday: "short", month: "short", day: "numeric" });
   box.innerHTML = `<div class="card-head"><h2 class="hand">Your draft week</h2></div>
