@@ -145,6 +145,16 @@ export function createMemoryStorage({ tokenLimit = 200000 } = {}) {
     async updateCourse(userId, courseId, patch) {
       const c = ownCourse(userId, courseId);
       if (!c) return false;
+      if (patch.name !== undefined) {
+        const nextName = String(patch.name || '').trim();
+        if (!nextName) return false;
+        if (nextName.toLowerCase() === 'general') throw Object.assign(new Error('"General" is reserved'), { code: 'COURSE_EXISTS' });
+        const dup = await this.getCourseByName(userId, nextName);
+        if (dup && dup.course_id !== c.course_id) {
+          throw Object.assign(new Error('A notebook with this name already exists'), { code: 'COURSE_EXISTS' });
+        }
+        c.name = nextName;
+      }
       if (patch.instructions !== undefined) c.instructions = patch.instructions;
       if (patch.memory_enabled !== undefined) c.memory_enabled = patch.memory_enabled;
       if (patch.goal !== undefined) c.goal = patch.goal;
