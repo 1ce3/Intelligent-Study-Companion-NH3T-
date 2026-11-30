@@ -69,6 +69,7 @@ function readRawBody(req, maxBytes = MAX_UPLOAD_BYTES + 256 * 1024) {
 
 const MATERIAL_TTL_MS = 24 * 60 * 60 * 1000;
 const materialJobs = new Set();   // `${userId}:${courseId}` đang tìm – không chạy trùng
+const conceptExplainCache = new Map(); // `${lang}:${course}:${term}` -> short 1-2 sentence definition (LRU max 500)
 
 export function createApiRouter({
   storage,
@@ -597,6 +598,87 @@ export function createApiRouter({
       const ok = await featureStore.deleteNote(uid, decodeURIComponent(noteIdMatch[1]));
       if (!ok) { fail(res, 404, 'NOT_FOUND', 'Note not found'); return true; }
       sendJson(res, 200, { ok: true });
+      return true;
+    }
+
+    if (path === '/api/concepts/explain' && method === 'POST') {
+      // On-click short glossary definition (cached in-memory; works for signed-in users and guests)
+      const uid = sessionUserId(req);
+      const body = await readJsonBody(req);
+      const term = sanitizePlainText(body.term, { maxLength: 80, allowEmpty: false });
+      const courseTag = sanitizePlainText(body.course || body.course_tag || '', { maxLength: 100 });
+      const contextSnippet = sanitizePlainText(body.context || '', { maxLength: 800 });
+
+      // 1. Check if the signed-in student already has a saved note for this exact term
+      if (uid && typeof featureStore.listNotes === 'function') {
+        const notes = await featureStore.listNotes(uid, {}).catch(() => []);
+        const exactNote = notes.find((n) => String(n.title || '').trim().toLowerCase() === term.toLowerCase());
+        const savedDef = (exactNote?.main_theory || '').trim();
+        if (savedDef.length >= 15) {
+          sendJson(res, 200, { term, explanation: savedDef.slice(0, 320), source: 'note', cached: true });
+          return true;
+        }
+      }
+
+      // Detect language from context + term (Vietnamese diacritics -> concise Vietnamese definition)
+      const isVietnamese = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(
+        `${term} ${contextSnippet}`
+      );
+      const lang = isVietnamese ? 'vi' : 'en';
+      const cacheKey = `${lang}:${courseTag.toLowerCase() || 'general'}:${term.toLowerCase()}`;
+      if (conceptExplainCache.has(cacheKey)) {
+        sendJson(res, 200, { term, explanation: conceptExplainCache.get(cacheKey), source: 'cache', cached: true });
+        return true;
+      }
+
+      // 2. Call the fast LLM route on-demand for a crisp 1-2 sentence definition
+      let explanation = '';
+      const llm = getAiClient ? await getAiClient('default').catch(() => null) : aiClient;
+      if (llm && typeof llm.streamChatStep === 'function') {
+        try {
+          const langName = isVietnamese ? 'Vietnamese' : 'English';
+          const sys = `You are a concise study glossary. Define the concept "${term}" in 1–2 clear, student-friendly sentences in ${langName}. Explain what it is and why it matters${courseTag ? ` in ${courseTag}` : ''}. Plain text only: no headings, no bullet points, no markdown bold, and never repeat lesson greeting text.`;
+          const usr = contextSnippet
+            ? `Concept: ${term}\nContext where it appeared: ${contextSnippet.slice(0, 450)}`
+            : `Concept: ${term}`;
+          let raw = '';
+          const streamRun = (async () => {
+            for await (const ch of llm.streamChatStep({
+              messages: [{ role: 'system', content: sys }, { role: 'user', content: usr }],
+              tools: [],
+            })) {
+              if (ch?.type === 'text_delta' && typeof ch.delta === 'string') raw += ch.delta;
+            }
+          })();
+          await Promise.race([
+            streamRun,
+            new Promise((_, rej) => setTimeout(() => rej(new Error('explain timeout')), 8000)),
+          ]);
+          explanation = raw
+            .replace(/```[\s\S]*?```/g, ' ')
+            .replace(/[*_`#>]/g, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 320);
+        } catch {
+          explanation = '';
+        }
+      }
+
+      if (explanation.length >= 12) {
+        if (conceptExplainCache.size >= 500) {
+          conceptExplainCache.delete(conceptExplainCache.keys().next().value);
+        }
+        conceptExplainCache.set(cacheKey, explanation);
+        sendJson(res, 200, { term, explanation, source: 'llm', cached: false });
+        return true;
+      }
+
+      // 3. Offline/fallback when no LLM is configured
+      const fallback = isVietnamese
+        ? `"${term}" là một khái niệm chính trong bài học này${courseTag ? ` (${courseTag})` : ''}. Nhấn "Learn more" để trợ lý giải thích chi tiết kèm ví dụ.`
+        : `"${term}" is a key concept in this lesson${courseTag ? ` (${courseTag})` : ''}. Click "Learn more" to explore it with examples.`;
+      sendJson(res, 200, { term, explanation: fallback, source: 'fallback', cached: false });
       return true;
     }
 

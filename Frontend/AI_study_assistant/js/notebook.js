@@ -321,7 +321,7 @@ function messageHTML(m, i) {
       ${state.nb?.course && !isGuest() ? `<button type="button" data-save-note="${i}" ${m.saved ? "disabled" : ""}>${ico(m.saved ? "check" : "bookmark")}${m.saved ? "Saved" : "Save to notes"}</button>` : ""}
       <button type="button" data-fb="${i}:1" class="${m.useful === true ? "on" : ""}" aria-label="Helpful" title="Helpful">${ico("thumb-up")}</button>
       <button type="button" data-fb="${i}:0" class="${m.useful === false ? "on" : ""}" aria-label="Not helpful" title="Not helpful">${ico("thumb-down")}</button></div>`;
-  return `<div class="msg bot"><div class="bubble">${meta ? `<div class="msg-meta">${meta}</div>` : ""}<div class="md">${richText(m.text)}</div>
+  return `<div class="msg bot"><div class="bubble">${meta ? `<div class="msg-meta">${meta}</div>` : ""}<div class="md" data-msg-md="${i}">${richText(m.text)}</div>
     ${cites ? `<div class="cites">${cites}</div>` : ""}
     ${m.warning ? `<div class="notice warn" style="margin-top:10px">${ico("alert")}<span>${esc(m.warning)}</span></div>` : ""}${widgets}${actions}</div></div>`;
 }
@@ -368,10 +368,63 @@ function cacheChat() {
   Object.keys(all).slice(0, -12).forEach(k => delete all[k]);
   lsSet(CHAT_KEY, JSON.stringify(all));
 }
+/* Tô gạch chân chấm ngay trong chữ câu trả lời cho từng khái niệm mới (bỏ qua code / link / toán) */
+function applyInlineConcepts(root) {
+  msgStore.forEach((m, i) => {
+    const j = (m.widgets || []).findIndex(w => w.kind === "concepts" && w.concepts?.length);
+    if (j < 0) return;
+    const md = $(`[data-msg-md="${i}"]`, root);
+    if (!md) return;
+    const concepts = m.widgets[j].concepts;
+    const done = new Set();
+    const walker = document.createTreeWalker(md, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    for (let n; (n = walker.nextNode()); ) {
+      const p = n.parentElement;
+      if (!p || p.closest("code, pre, a, button, .math, .katex, script, style")) continue;
+      if (n.nodeValue && n.nodeValue.trim()) textNodes.push(n);
+    }
+    for (const node of textNodes) {
+      let current = node;
+      for (let k = 0; k < concepts.length; k += 1) {
+        if (done.has(k)) continue;
+        const term = String(concepts[k].term || "").trim();
+        if (term.length < 3) continue;
+        const txt = current.nodeValue || "";
+        const idx = txt.toLowerCase().indexOf(term.toLowerCase());
+        if (idx < 0) continue;
+        const before = txt.slice(0, idx), match = txt.slice(idx, idx + term.length), after = txt.slice(idx + term.length);
+        // Word-boundary check so short terms don't split inside another word
+        const leftOk = idx === 0 || !/[\p{L}\p{N}_]/u.test(before.slice(-1));
+        const rightOk = !after || !/[\p{L}\p{N}_]/u.test(after[0]);
+        if (!leftOk || !rightOk) continue;
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "concept-inline";
+        btn.dataset.concept = `${i}:${j}:${k}`;
+        btn.title = "Click for a short explanation";
+        btn.textContent = match;
+
+        const frag = document.createDocumentFragment();
+        if (before) frag.append(document.createTextNode(before));
+        frag.append(btn);
+        const tail = document.createTextNode(after);
+        if (after) frag.append(tail);
+        current.parentNode.replaceChild(frag, current);
+        current = tail;
+        done.add(k);
+        if (!after) break;
+      }
+    }
+  });
+}
+
 function renderMessages() {
   cacheChat();
   messagesEl.innerHTML = msgStore.map(messageHTML).join("") || emptyChat();
   typesetMath(messagesEl);
+  applyInlineConcepts(messagesEl);
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 function addMessage(m) { msgStore.push(m); renderMessages(); return m; }
@@ -516,7 +569,7 @@ messagesEl.addEventListener("click", safe(async (e) => {
   const wb = e.target.closest("[data-chat-widget]");
   if (wb) { const [i, j] = wb.dataset.chatWidget.split(":").map(Number); return openWidget(msgStore[i].widgets[j]); }
   const cc = e.target.closest("[data-concept]");
-  if (cc) { const [i, j, k] = cc.dataset.concept.split(":").map(Number); return openConcept(cc, msgStore[i].widgets[j].concepts[k]); }
+  if (cc) { const [i, j, k] = cc.dataset.concept.split(":").map(Number); return openConcept(cc, msgStore[i].widgets[j].concepts[k], msgStore[i]?.text || ""); }
   const qc = e.target.closest("[data-qc]");
   if (qc) return answerQuickCheck(qc);
 }));
@@ -533,30 +586,85 @@ async function answerQuickCheck(btn) {
   renderMessages();
 }
 
-/* Khái niệm mới: bấm chip -> giải thích ngắn + Learn more (chat mới) / Save (lưu vào Little Facts) */
+/* Khái niệm mới: bấm chữ gạch chân hoặc chip -> hiện giải thích ngắn + Learn more / Save */
 let conceptPop = null;
-function openConcept(chip, c) {
-  conceptPop?.remove();
-  conceptPop = Object.assign(document.createElement("div"), { className: "card concept-pop", popover: "auto" });
-  conceptPop.innerHTML = `<b>${esc(c.term)}</b><p class="muted small">${esc(c.short_explanation || "A new idea in this answer.")}</p>
-    <div class="actions" style="margin:0"><button type="button" class="btn small" data-c-save>${ico("bookmark")}Save</button><button type="button" class="btn primary small" data-c-learn>Learn more</button></div>`;
-  document.body.append(conceptPop); conceptPop.showPopover();
+function closeConceptPop() {
+  if (!conceptPop) return;
+  try { if (conceptPop.matches?.(":popover-open")) conceptPop.hidePopover?.(); } catch {}
+  conceptPop.remove();
+  conceptPop = null;
+}
+function positionConceptPop(pop, chip) {
   const r = chip.getBoundingClientRect();
-  conceptPop.style.left = Math.max(8, Math.min(innerWidth - conceptPop.offsetWidth - 8, r.left)) + "px";
-  conceptPop.style.top = (r.bottom + conceptPop.offsetHeight + 8 < innerHeight ? r.bottom + 6 : r.top - conceptPop.offsetHeight - 6) + "px";
-  conceptPop.onclick = safe(async (e) => {
+  const pw = pop.offsetWidth || 300, ph = pop.offsetHeight || 130;
+  const left = Math.max(8, Math.min(innerWidth - pw - 8, r.left));
+  const below = r.bottom + ph + 8 < innerHeight;
+  const top = below ? r.bottom + 6 : Math.max(8, r.top - ph - 6);
+  pop.style.left = left + "px";
+  pop.style.top = top + "px";
+}
+function openConcept(chip, c, msgText = "") {
+  if (!c) return;
+  const sameChip = conceptPop && conceptPop._anchor === chip;
+  closeConceptPop();
+  if (sameChip) return;
+
+  const pop = document.createElement("div");
+  pop.className = "card concept-pop open";
+  pop._anchor = chip;
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-label", c.term || "Concept explanation");
+  const canSave = !isGuest();
+  const needsExplain = !c._explained;
+  pop.innerHTML = `<div class="concept-pop-head"><b>${esc(c.term)}</b><button type="button" class="icon-btn concept-pop-close" data-c-close aria-label="Close">&times;</button></div>
+    <p class="muted small" data-c-body>${needsExplain ? `<span class="spinner" style="width:14px;height:14px;vertical-align:middle;margin-right:6px"></span>Explaining “${esc(c.term)}”…` : esc(c.short_explanation || "")}</p>
+    <div class="actions" style="margin:0">${canSave ? `<button type="button" class="btn small" data-c-save ${needsExplain ? "disabled" : ""}>${ico("bookmark")}Save</button>` : ""}<button type="button" class="btn primary small" data-c-learn>Learn more</button></div>`;
+  document.body.append(pop);
+  conceptPop = pop;
+  positionConceptPop(pop, chip);
+
+  if (needsExplain) {
+    API.explainConcept(c.term, state.nb?.course || "", msgText.slice(0, 800))
+      .then((res) => {
+        const exp = (res?.explanation || c.short_explanation || `Key concept: ${c.term}`).trim();
+        c.short_explanation = exp;
+        c._explained = true;
+        if (conceptPop !== pop) return;
+        const bodyEl = $("[data-c-body]", pop);
+        if (bodyEl) bodyEl.textContent = exp;
+        const saveBtn = $("[data-c-save]", pop);
+        if (saveBtn) saveBtn.disabled = false;
+        positionConceptPop(pop, chip);
+      })
+      .catch(() => {
+        const fallback = c.short_explanation || `Click "Learn more" to get a detailed explanation of "${c.term}".`;
+        if (conceptPop !== pop) return;
+        const bodyEl = $("[data-c-body]", pop);
+        if (bodyEl) bodyEl.textContent = fallback;
+        const saveBtn = $("[data-c-save]", pop);
+        if (saveBtn) saveBtn.disabled = false;
+        positionConceptPop(pop, chip);
+      });
+  }
+
+  pop.onclick = safe(async (e) => {
+    e.stopPropagation();
+    if (e.target.closest("[data-c-close]")) return closeConceptPop();
     if (e.target.closest("[data-c-save]")) {
-      // lưu vào notebook đang mở (notebook mặc định "Little Facts" của server không phải notebook nào của người dùng nên không ai thấy)
-      const into = state.nb.course || c.default_notebook || "Little Facts";
+      const into = state.nb?.course || c.default_notebook || "Little Facts";
       await API.saveConcept({ term: c.term, explanation: c.short_explanation, notebook: into, chat_id: state.chatId });
-      conceptPop.hidePopover(); toast(`Saved “${c.term}” to ${into} notes`);
+      closeConceptPop(); toast(`Saved “${c.term}” to ${into} notes`);
     }
     if (e.target.closest("[data-c-learn]")) {
-      const d = await API.discoverConcept(c.term, state.nb.course);
-      conceptPop.hidePopover(); startNewChat(); setMode("tutor"); sendMessage(d.initial_prompt || `Teach me ${c.term}`);
+      const d = isGuest() ? null : await API.discoverConcept(c.term, state.nb?.course || "GENERAL").catch(() => null);
+      closeConceptPop(); startNewChat(); setMode("tutor"); sendMessage(d?.initial_prompt || `Explain "${c.term}" clearly with a short example.`);
     }
   });
 }
+document.addEventListener("mousedown", (e) => {
+  if (conceptPop && !e.target.closest(".concept-pop, [data-concept]")) closeConceptPop();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeConceptPop(); });
 
 /* Chọn chữ trong câu trả lời -> thanh nhỏ: "Save to note" / "Explain more" */
 const selBar = Object.assign(document.createElement("div"), { className: "card concept-pop", popover: "manual" });

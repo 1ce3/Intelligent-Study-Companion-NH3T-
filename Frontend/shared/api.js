@@ -79,6 +79,7 @@ const API = {
   feedback:       (f)               => request("POST",   "/api/feedback", f),
   confirmGoal:    (sessionId, confirmed) => request("POST", `/api/sessions/${enc(sessionId)}/confirm-goal`, { confirmed }),
   quickCheck:     (body)            => request("POST",   "/api/recall/quick-check", body),
+  explainConcept: (term, course, context) => request("POST", "/api/concepts/explain", { term, course, context }, 12000),
   discoverConcept: (term, course)   => request("POST",   "/api/concepts/discover", { term, course }),
   saveConcept:    (body)            => request("POST",   "/api/concepts/save", body),   // {term, explanation, notebook}
   // ghi chú (notes có cấu trúc)

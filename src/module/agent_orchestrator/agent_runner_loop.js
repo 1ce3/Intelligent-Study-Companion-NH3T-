@@ -406,8 +406,9 @@ export async function runAgentChatTurn({
                 ...analysis.in_lesson_quick_check,
               });
             }
-          } catch {
-            // Highlighter errors must never fail the chat stream
+          } catch (hlErr) {
+            // Highlighter errors must never fail the chat stream, but log for diagnostics
+            console.warn('[highlighter]', hlErr?.message || hlErr);
           }
         }
         break;

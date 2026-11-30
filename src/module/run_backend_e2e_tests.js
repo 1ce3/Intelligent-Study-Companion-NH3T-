@@ -930,3 +930,46 @@ test('Grounded roadmap: built only from the notebook files (chat tool + Build ro
     assert.equal(saved.json.grounded, true);
   });
 });
+
+test('Concept Highlighter v2 fixes: Vietnamese Unicode terms, Postgres per-course graph fan-out, system-word filtering & unbolded domain fallback', async () => {
+  // 1. Vietnamese bold concepts + clean short_explanation + system-word exclusion
+  const hl = createConceptHighlighter({});
+  const vnReply = '**Đạo hàm** là tốc độ thay đổi tức thời của hàm số. Ngoài ra **Tích vô hướng** giúp tính góc giữa hai vector. Không tô checklist, flashcards, widget hay FC1.';
+  const vnRes = await hl.analyzeReply({ userId: 'u_vn', sessionId: 's_vn', courseTag: 'Toán', mode: 'tutor', text: vnReply });
+  const vnTerms = vnRes.concept_highlights.map((h) => h.term);
+  assert.ok(vnTerms.includes('Đạo hàm'), `Expected Đạo hàm in ${JSON.stringify(vnTerms)}`);
+  assert.ok(vnTerms.includes('Tích vô hướng'), `Expected Tích vô hướng in ${JSON.stringify(vnTerms)}`);
+  assert.ok(!vnTerms.some((t) => /^(checklist|flashcards|widget|fc1)$/i.test(t)));
+  const daoHam = vnRes.concept_highlights.find((h) => h.term === 'Đạo hàm');
+  assert.equal(vnReply.slice(daoHam.start, daoHam.end), 'Đạo hàm');
+  assert.ok(daoHam.short_explanation.includes('tốc độ thay đổi') && !daoHam.short_explanation.includes('**'));
+
+  // 2. Unbolded single-mention domain term fallback (e.g. photosynthesis / rasterization)
+  const plainRes = await hl.analyzeReply({
+    userId: 'u_plain', sessionId: 's_plain', courseTag: 'Biology', mode: 'answer',
+    text: 'In plant cells, photosynthesis converts sunlight into chemical energy.',
+  });
+  assert.ok(
+    plainRes.concept_highlights.some((h) => h.term.toLowerCase() === 'photosynthesis'),
+    `Expected unbolded domain term photosynthesis in ${JSON.stringify(plainRes.concept_highlights)}`
+  );
+
+  // 3. Postgres-style storagePort (returns [] when courseTag === null) still loads graph nodes via per-course fan-out
+  const fakePgGraph = {
+    async getKnowledgeSubgraph(_uid, tag) {
+      if (!tag) return { nodes: [], edges: [] }; // Mimics Postgres `lower(course_tag) = lower(NULL)`
+      if (tag === 'Linear Algebra') return { nodes: [{ id: 'n_dp', title: 'Dot Product', course_tag: 'Linear Algebra', mastery_score: 0.4 }], edges: [] };
+      return { nodes: [], edges: [] };
+    },
+  };
+  const fakeStore = {
+    async listCourses() { return [{ id: 'c1', name: 'Linear Algebra' }, { id: 'c2', name: 'OpenGL' }]; },
+    async listNotes() { return []; },
+  };
+  const hlPg = createConceptHighlighter({ featureStore: fakeStore, storagePort: fakePgGraph });
+  const pgRes = await hlPg.analyzeReply({
+    userId: 'u_pg', sessionId: 's_pg', courseTag: 'OpenGL', mode: 'tutor',
+    text: 'Lighting uses the Dot Product to compute diffuse intensity.',
+  });
+  assert.ok(pgRes.known_matches.some((m) => m.concept === 'Dot Product' && m.cross_course === true));
+});
