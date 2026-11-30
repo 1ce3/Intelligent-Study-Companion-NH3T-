@@ -341,8 +341,13 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--green-700)
 .w-check .tick .ico { width: 14px; height: 14px; stroke-width: 2.5; }
 .concept-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
 .concept-chip { border: 0; border-bottom: 2px dotted var(--blue-600); background: var(--blue-50); color: var(--blue-700); border-radius: 6px 6px 2px 2px; padding: 2px 8px; font-weight: 700; font-size: .85rem; }
-.concept-pop { inset: auto; margin: 0; width: min(300px, 90vw); padding: 14px; display: none; flex-direction: column; gap: 8px; }
-.concept-pop:popover-open { display: flex; }
+.concept-chip:hover { background: var(--blue-100); }
+.concept-inline { display: inline; padding: 0 2px; border: 0; border-bottom: 2px dotted var(--blue-600); border-radius: 3px; background: color-mix(in srgb, var(--blue-50) 75%, transparent); color: inherit; font: inherit; cursor: pointer; }
+.concept-inline:hover { background: var(--blue-100); color: var(--blue-700); }
+.concept-pop { position: fixed; z-index: 1000; inset: auto; margin: 0; width: min(320px, 90vw); padding: 14px; display: none; flex-direction: column; gap: 8px; box-shadow: var(--shadow-lift); }
+.concept-pop.open, .concept-pop:popover-open { display: flex; }
+.concept-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.concept-pop-close { width: 26px; height: 26px; font-size: 1.15rem; line-height: 1; }
 .option { display: block; width: 100%; text-align: left; margin-top: 6px; padding: 9px 12px; border: 1.5px solid var(--rule-strong); border-radius: 10px; background: var(--paper); }
 .option:hover:not(:disabled) { background: var(--blue-50); }
 .option.right { border-color: var(--green-500); background: var(--green-50); }
