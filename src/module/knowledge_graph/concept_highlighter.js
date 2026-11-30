@@ -558,11 +558,18 @@ function buildCourseraQuickCheck(matchedEntry, allNotes = []) {
     };
   }
 
-  // If the student has >= 3 other distinct saved notes with theory text, build a fast 1-click MCQ
+  // If the student has >= 3 other distinct saved notes with theory text, build a fast 1-click MCQ.
+  // Prioritize distractors from the SAME course first so MCQ choices stay domain-coherent.
   const distractors = [];
   const seenTheories = new Set([theory.slice(0, 110).toLowerCase()]);
   if (theory.length >= 10) {
-    for (const other of allNotes) {
+    const srcCourseLower = String(sourceCourse || '').trim().toLowerCase();
+    const orderedNotes = [...allNotes].sort((a, b) => {
+      const aSame = srcCourseLower && String(a.course || a.notebook_id || '').trim().toLowerCase() === srcCourseLower ? 1 : 0;
+      const bSame = srcCourseLower && String(b.course || b.notebook_id || '').trim().toLowerCase() === srcCourseLower ? 1 : 0;
+      return bSame - aSame;
+    });
+    for (const other of orderedNotes) {
       if (other.id === note?.id) continue;
       const otherTheory = (other.main_theory || other.text || '').replace(/^#+\s*/gm, '').trim();
       const shortOther = otherTheory.slice(0, 130);
@@ -827,31 +834,37 @@ export function createConceptHighlighter({
           0.5;
 
         const basePriority = isSameCourse ? 30 : 20;
+        const titleWordCount = title.split(/\s+/).filter(Boolean).length;
 
-        // Index concise note titles (<= 6 words, <= 55 chars)
-        if (title.length >= 3 && title.length <= 55 && title.split(/\s+/).length <= 6) {
+        // Index concise note titles (<= 6 words, <= 55 chars).
+        // Cross-course recall requires specific multi-word concepts (>= 2 words, e.g. "Dot Product", "De Morgan's Law")
+        // so single-word homonyms across courses (e.g. "logic" in Discrete Math vs Computer Network) never collide!
+        if (title.length >= 3 && title.length <= 55 && titleWordCount <= 6 && (!crossCourse || titleWordCount >= 2)) {
           registerKnown(
             title,
-            { concept: title, note, nodeId, sourceCourse, crossCourse, mastery },
+            { concept: title, note, nodeId, sourceCourse, crossCourse, mastery, matchedByTag: false },
             basePriority
           );
         }
 
-        // Also index meaningful note tags so long lesson-summary titles still match their core concepts!
-        for (const rawTag of Array.isArray(note.tags) ? note.tags : []) {
-          const tag = String(rawTag || '').trim();
-          const tagLower = tag.toLowerCase();
-          if (
-            tag.length >= 3 &&
-            !GENERIC_NOTE_TAGS.has(tagLower) &&
-            tagLower !== sourceCourse.toLowerCase() &&
-            !STOP_WORDS.has(tagLower)
-          ) {
-            registerKnown(
-              tag,
-              { concept: title || tag, matchedTag: tag, note, nodeId, sourceCourse, crossCourse, mastery },
-              basePriority - 5
-            );
+        // Only index note tags within the SAME course (or General): single-word tags like "logic" on
+        // a Computer Network "Logic Gate" note must NEVER hijack recall in Discrete Math!
+        if (!crossCourse) {
+          for (const rawTag of Array.isArray(note.tags) ? note.tags : []) {
+            const tag = String(rawTag || '').trim();
+            const tagLower = tag.toLowerCase();
+            if (
+              tag.length >= 3 &&
+              !GENERIC_NOTE_TAGS.has(tagLower) &&
+              tagLower !== sourceCourse.toLowerCase() &&
+              !STOP_WORDS.has(tagLower)
+            ) {
+              registerKnown(
+                tag,
+                { concept: title || tag, matchedTag: tag, matchedByTag: true, note, nodeId, sourceCourse, crossCourse, mastery },
+                basePriority - 5
+              );
+            }
           }
         }
       }
@@ -859,12 +872,15 @@ export function createConceptHighlighter({
       // 3. Also index Knowledge Graph nodes not already covered by Notes
       for (const node of graphNodes) {
         const title = String(node.title || '').trim();
-        if (title.length < 3 || title.length > 55 || title.split(/\s+/).length > 6) continue;
+        const titleWordCount = title.split(/\s+/).filter(Boolean).length;
+        if (title.length < 3 || title.length > 55 || titleWordCount > 6) continue;
         const lower = title.toLowerCase();
         if (knownVariantSet.has(lower)) continue;
         const sourceCourse = String(node.course_tag || '').trim();
         const isSameCourse = Boolean(activeCourseLower && sourceCourse.toLowerCase() === activeCourseLower);
         const crossCourse = Boolean(activeCourseLower && activeCourseLower !== 'general' && sourceCourse && !isSameCourse);
+        // Same anti-homonym guard for cross-course graph nodes: require specific multi-word concepts (>= 2 words)
+        if (crossCourse && titleWordCount < 2) continue;
         registerKnown(
           title,
           {
@@ -874,6 +890,7 @@ export function createConceptHighlighter({
             sourceCourse,
             crossCourse,
             mastery: Number(node.mastery_score ?? 0.5),
+            matchedByTag: false,
           },
           isSameCourse ? 12 : 8
         );
@@ -940,18 +957,52 @@ export function createConceptHighlighter({
       const cooldownOk = !sessState || (sessState.turns - sessState.lastQuickCheckTurn >= quickCheckCooldownTurns);
 
       if (isTutorMode && cooldownOk && knownMatches.length > 0) {
+        // Contextual relevance check for cross-course recall:
+        // - Same-course concepts are always eligible.
+        // - Cross-course concepts must be specific multi-word terms (>= 2 words) matched by title (never tag)
+        //   AND either match a concept with >= 2 meaningful words or share domain context with the current reply.
+        const replyTokens = new Set(
+          origText
+            .toLowerCase()
+            .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+            .split(/\s+/)
+            .filter((w) => w.length >= 4 && !STOP_WORDS.has(w))
+        );
+        const isCrossCourseRelevant = (m) => {
+          if (!m.payload.crossCourse) return true;
+          if (m.payload.matchedByTag) return false;
+          const conceptWords = String(m.payload.concept || m.term || '')
+            .trim()
+            .split(/\s+/)
+            .filter((w) => w.length >= 2 && !STOP_WORDS.has(w.toLowerCase()));
+          if (conceptWords.length < 2) return false;
+          const noteText = String(m.payload.note?.main_theory || m.payload.note?.text || '').trim();
+          if (!noteText) return true;
+          const conceptWordSet = new Set(conceptWords.map((w) => w.toLowerCase()));
+          const theoryTokens = noteText
+            .toLowerCase()
+            .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+            .split(/\s+/)
+            .filter((w) => w.length >= 4 && !STOP_WORDS.has(w) && !conceptWordSet.has(w));
+          if (theoryTokens.length === 0) return true;
+          // Require at least 1 shared domain context token between current lesson text and the cross-course note
+          return theoryTokens.some((t) => replyTokens.has(t));
+        };
+
         const eligible = knownMatches.filter((m) => {
           const canon = String(m.payload.concept || m.term).toLowerCase();
-          return !sessState || !sessState.quizzedConcepts.has(canon);
+          if (sessState && sessState.quizzedConcepts.has(canon)) return false;
+          return isCrossCourseRelevant(m);
         });
 
         if (eligible.length > 0) {
           eligible.sort((a, b) => {
+            // Same-course concepts ALWAYS take priority over cross-course recall!
+            const courseDiff = Number(Boolean(a.payload.crossCourse)) - Number(Boolean(b.payload.crossCourse));
+            if (courseDiff !== 0) return courseDiff;
             const noteDiff = Number(Boolean(b.payload.note)) - Number(Boolean(a.payload.note));
             if (noteDiff !== 0) return noteDiff;
-            const masteryDiff = Number(a.payload.mastery ?? 0.5) - Number(b.payload.mastery ?? 0.5);
-            if (Math.abs(masteryDiff) > 0.01) return masteryDiff;
-            return Number(Boolean(a.payload.crossCourse)) - Number(Boolean(b.payload.crossCourse));
+            return Number(a.payload.mastery ?? 0.5) - Number(b.payload.mastery ?? 0.5);
           });
 
           const chosen = eligible[0];

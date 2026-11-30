@@ -516,13 +516,21 @@ test('Level-3 In-Session Checklist: agent builds session plan -> ticking last st
     assert.equal(setPlan.result.goal_reached, false);
     assert.equal(setPlan.result.event_id, todayEv.json.id);
 
-    // 4. Tick step 1 -> NOT goal_reached yet, no banner
+    // 4. Agent proposes step 1 -> awaits student confirmation (NOT auto-ticked done!)
     const upd1 = await reg.executeToolSafely('update_session_checklist', { step_id: 'step_1', done: true }, ctx);
     assert.equal(upd1.status, 'success');
     assert.equal(upd1.result.goal_reached, false);
-    assert.equal(upd1.result.extra_ui_widgets, undefined);
+    assert.equal(upd1.result.awaiting_user_confirmation, true);
+    assert.equal(upd1.result.items[0].done, false);
+    assert.equal(upd1.result.items[0].pending_confirm, true);
 
-    // 5. Tick LAST step (step 2) -> deterministically triggers `session_goal_reached` banner!
+    // Student confirms step 1 via PATCH /api/sessions/:id/checklist/:stepId
+    const confStep1 = await api(appUrl, 'PATCH', '/api/sessions/sess_l3/checklist/step_1', { action: 'confirm' }, alice.cookie);
+    assert.equal(confStep1.res.status, 200);
+    assert.equal(confStep1.json.plan.items[0].done, true);
+    assert.equal(confStep1.json.plan.goal_reached, false);
+
+    // 5. Agent proposes LAST step (step 2) with draft_summary -> still awaits student confirmation!
     const upd2 = await reg.executeToolSafely('update_session_checklist', {
       step_id: 'step_2',
       done: true,
@@ -535,10 +543,15 @@ test('Level-3 In-Session Checklist: agent builds session plan -> ticking last st
       },
     }, ctx);
     assert.equal(upd2.status, 'success');
-    assert.equal(upd2.result.goal_reached, true);
-    assert.equal(upd2.result.extra_ui_widgets.length, 1);
-    assert.equal(upd2.result.extra_ui_widgets[0].widget_type, 'session_goal_reached');
-    assert.match(upd2.result.extra_ui_widgets[0].banner_message, /Seems like today's goal for OpenGL/i);
+    assert.equal(upd2.result.goal_reached, false);
+    assert.equal(upd2.result.items[1].pending_confirm, true);
+
+    // Student confirms step 2 -> NOW goal_reached === true and triggers `session_goal_reached` banner!
+    const confStep2 = await api(appUrl, 'PATCH', '/api/sessions/sess_l3/checklist/step_2', { action: 'confirm' }, alice.cookie);
+    assert.equal(confStep2.res.status, 200);
+    assert.equal(confStep2.json.plan.goal_reached, true);
+    assert.equal(confStep2.json.goal_reached_widget.widget_type, 'session_goal_reached');
+    assert.match(confStep2.json.goal_reached_widget.banner_message, /OpenGL/i);
 
     // R7 STRICT CHECK: Neither roadmap nor calendar event was mutated before user confirmation!
     const rmBefore = await api(appUrl, 'GET', `/api/courses/${nb.json.id}/roadmap`, null, alice.cookie);

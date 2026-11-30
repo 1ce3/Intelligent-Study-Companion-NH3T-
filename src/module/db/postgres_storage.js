@@ -665,20 +665,81 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
       });
     },
 
-    /** patch = {instructions?, memory_enabled?, goal?, duration_weeks?} → true | false (no rename: name is the course_tag) */
+    /** patch = {name?, instructions?, memory_enabled?, goal?, duration_weeks?} → true | false
+     *  When `name` changes, cascades course_tag across sources, documents, document_chunks, chat_sessions, flashcards, graph_nodes inside one transaction. */
     async updateCourse(userId, courseId, patch) {
       if (!UUID_RE.test(String(courseId))) return false;
-      const rows = await query(
-        `UPDATE courses SET instructions = COALESCE($3, instructions),
-                            memory_enabled = COALESCE($4, memory_enabled),
-                            goal = COALESCE($5, goal),
-                            duration_weeks = COALESCE($6, duration_weeks),
-                            updated_at = now()
-         WHERE user_id = $1 AND course_id = $2 RETURNING course_id`,
-        [userId, courseId, patch.instructions ?? null, patch.memory_enabled ?? null, patch.goal ?? null, patch.duration_weeks ?? null]
-      );
-      forgetCourses();
-      return rows.length > 0;
+      const newName = patch.name !== undefined ? String(patch.name || '').trim() : null;
+      if (newName !== null && newName.toLowerCase() === 'general') {
+        throw Object.assign(new Error('"General" is reserved'), { code: 'COURSE_EXISTS' });
+      }
+      if (!newName) {
+        const rows = await query(
+          `UPDATE courses SET instructions = COALESCE($3, instructions),
+                              memory_enabled = COALESCE($4, memory_enabled),
+                              goal = COALESCE($5, goal),
+                              duration_weeks = COALESCE($6, duration_weeks),
+                              updated_at = now()
+           WHERE user_id = $1 AND course_id = $2 RETURNING course_id`,
+          [userId, courseId, patch.instructions ?? null, patch.memory_enabled ?? null, patch.goal ?? null, patch.duration_weeks ?? null]
+        );
+        forgetCourses();
+        return rows.length > 0;
+      }
+      try {
+        const updated = await withTransaction(async (client) => {
+          const { rows } = await client.query(
+            `SELECT name FROM courses WHERE user_id = $1 AND course_id = $2 FOR UPDATE`,
+            [userId, courseId]
+          );
+          if (!rows[0]) return false;
+          const oldName = rows[0].name;
+          await client.query(
+            `UPDATE courses SET name = $3,
+                                instructions = COALESCE($4, instructions),
+                                memory_enabled = COALESCE($5, memory_enabled),
+                                goal = COALESCE($6, goal),
+                                duration_weeks = COALESCE($7, duration_weeks),
+                                updated_at = now()
+             WHERE user_id = $1 AND course_id = $2`,
+            [userId, courseId, newName, patch.instructions ?? null, patch.memory_enabled ?? null, patch.goal ?? null, patch.duration_weeks ?? null]
+          );
+          if (oldName !== newName) {
+            await client.query(
+              `UPDATE sources SET course_tag = $3 WHERE user_id = $1 AND (course_id = $2 OR lower(course_tag) = lower($4))`,
+              [userId, courseId, newName, oldName]
+            );
+            await client.query(
+              `UPDATE documents SET course_tag = $3 WHERE user_id = $1 AND lower(course_tag) = lower($2)`,
+              [userId, oldName, newName]
+            );
+            await client.query(
+              `UPDATE document_chunks SET course_tag = $3 WHERE user_id = $1 AND lower(course_tag) = lower($2)`,
+              [userId, oldName, newName]
+            );
+            await client.query(
+              `UPDATE chat_sessions SET course_tag = $3 WHERE user_id = $1 AND lower(course_tag) = lower($2)`,
+              [userId, oldName, newName]
+            );
+            await client.query(
+              `UPDATE flashcards SET course_tag = $3 WHERE user_id = $1 AND lower(course_tag) = lower($2)`,
+              [userId, oldName, newName]
+            );
+            await client.query(
+              `UPDATE graph_nodes SET course_tag = $3 WHERE user_id = $1 AND lower(course_tag) = lower($2)`,
+              [userId, oldName, newName]
+            );
+          }
+          return true;
+        });
+        forgetCourses();
+        return updated;
+      } catch (err) {
+        if (err.code === '23505') {
+          throw Object.assign(new Error('A notebook with this name already exists'), { code: 'COURSE_EXISTS' });
+        }
+        throw err;
+      }
     },
 
     // ── Notes (course_notes): AI observations about the learner ───
