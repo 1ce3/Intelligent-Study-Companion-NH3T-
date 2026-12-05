@@ -13,6 +13,9 @@ import { randomUUID, createHash } from 'node:crypto';
 import { checkSubjectAnswerEquivalence } from '../study_and_gamification/quiz_and_diagnostic.js';
 import { prepareFlashcardDeck } from '../study_and_gamification/flashcard_srs.js';
 import { detectLanguage, getLangPack } from '../i18n/index.js';
+import { computeTopicUrgency } from '../adaptive/mastery_engine.js';
+import { extractFactsFromSourceChunks } from './question_bank.js';
+import { conceptNodeId } from '../knowledge_graph/node_edge_manager.js';
 
 function deterministicShuffle(arr, seedStr) {
   const out = [...arr];
@@ -77,6 +80,10 @@ function buildItemsFromFacts(facts, form, count, ratio, { language = 'auto', ext
       id: `q_tf_${++itemSeq}`,
       type: 'truefalse',
       concept: f.title,
+      concept_id: f.concept_id || null,
+      lesson_id: f.lesson_id || null,
+      difficulty: 1,
+      bloom_level: 'recall',
       question: stems.trueFalse(f.title, shownTheory),
       answer: !makeFalse,
       explanation: makeFalse
@@ -89,6 +96,10 @@ function buildItemsFromFacts(facts, form, count, ratio, { language = 'auto', ext
     id: `q_short_${++itemSeq}`,
     type: 'short',
     concept: f.title,
+    concept_id: f.concept_id || null,
+    lesson_id: f.lesson_id || null,
+    difficulty: 2,
+    bloom_level: 'understand',
     question: f.formula ? stems.shortFormula(f.title) : stems.shortConcept(f.title),
     expected_answer: f.formula || f.theory,
     explanation: f.formula ? stems.shortExpected(f.formula) : f.theory,
@@ -104,7 +115,7 @@ function buildItemsFromFacts(facts, form, count, ratio, { language = 'auto', ext
       const k = cand.toLowerCase();
       if (seen.has(k)) continue;
       seen.add(k);
-      distractors.push(cand);
+      distractors.push({ text: cand, concept: x.title });
       if (distractors.length >= 3) break;
     }
     // Never emit fake "Unrelated concept definition #1" options! If < 2 real distractors exist, use Short Answer instead.
@@ -112,8 +123,8 @@ function buildItemsFromFacts(facts, form, count, ratio, { language = 'auto', ext
       return makeShort(f);
     }
     const tagged = [
-      { text: f.theory.slice(0, 120), isCorrect: true },
-      ...distractors.map((d) => ({ text: d, isCorrect: false })),
+      { text: f.theory.slice(0, 120), concept: f.title, isCorrect: true },
+      ...distractors.map((d) => ({ text: d.text, concept: d.concept, isCorrect: false })),
     ];
     const shuffled = deterministicShuffle(tagged, `mcq:${f.title}:${idx}`);
     const answerIndex = shuffled.findIndex((o) => o.isCorrect);
@@ -121,8 +132,13 @@ function buildItemsFromFacts(facts, form, count, ratio, { language = 'auto', ext
       id: `q_mcq_${++itemSeq}`,
       type: 'mcq',
       concept: f.title,
+      concept_id: f.concept_id || null,
+      lesson_id: f.lesson_id || null,
+      difficulty: 1,
+      bloom_level: 'recall',
       question: stems.mcq(f.title),
       options: shuffled.map((o) => o.text),
+      option_concepts: shuffled.map((o) => o.concept),
       answer_index: answerIndex,
       explanation: f.theory,
     };
@@ -150,6 +166,10 @@ function buildItemsFromFacts(facts, form, count, ratio, { language = 'auto', ext
       id: `q_conn_${++itemSeq}`,
       type: 'connect',
       concept: terms[0],
+      concept_id: slice[0]?.concept_id || null,
+      lesson_id: slice[0]?.lesson_id || null,
+      difficulty: 2,
+      bloom_level: 'understand',
       question: stems.connect(),
       terms,
       meanings,
@@ -234,24 +254,60 @@ export function buildReviewSet({
   course = 'GENERAL',
   notes = [],
   roadmap = null,
+  sourceChunks = [],
+  masteryMap = null,
   form = 'mix',
   count = 8,
   ratio = DEFAULT_MIX_RATIO,
   trigger = 'user_choice',
   language = 'auto',
+  now = new Date(),
 }) {
   const facts = [];
   for (const n of notes) {
+    const title = n.title || n.text.slice(0, 48);
     facts.push({
-      title: n.title || n.text.slice(0, 48),
+      concept_id: conceptNodeId(course, title),
+      title,
       theory: n.main_theory || n.text,
       formula: n.formulas?.[0] || null,
+      lesson_id: n.lesson_id || null,
     });
   }
   for (const l of (roadmap?.lessons || []).filter((x) => x.status === 'done')) {
     if (!facts.some((f) => f.title === l.title)) {
-      facts.push({ title: l.title, theory: l.description || l.title, formula: null });
+      facts.push({
+        concept_id: conceptNodeId(course, l.title),
+        title: l.title,
+        theory: l.description || l.title,
+        formula: null,
+        lesson_id: l.lesson_id || l.id || null,
+      });
     }
+  }
+  // Supplement from uploaded source chunks (0 tokens) so notebooks with PDFs/TXT & few notes still get real questions!
+  if (facts.length < 4 && Array.isArray(sourceChunks) && sourceChunks.length > 0) {
+    for (const sf of extractFactsFromSourceChunks(sourceChunks, 10)) {
+      if (!facts.some((f) => f.title.toLowerCase() === sf.title.toLowerCase())) {
+        facts.push({
+          concept_id: conceptNodeId(course, sf.title),
+          title: sf.title,
+          theory: sf.theory,
+          formula: sf.formula || null,
+          lesson_id: sf.lesson_id || null,
+        });
+      }
+    }
+  }
+  // Prioritize weakest / most-decayed / misconception-flagged concepts first when BKT masteryMap is available
+  if (masteryMap && typeof masteryMap === 'object' && Object.keys(masteryMap).length > 0 && facts.length > 1) {
+    facts.sort((a, b) => {
+      const recA = masteryMap[a.concept_id] || Object.values(masteryMap).find((r) => String(r?.title || '').toLowerCase() === a.title.toLowerCase()) || null;
+      const recB = masteryMap[b.concept_id] || Object.values(masteryMap).find((r) => String(r?.title || '').toLowerCase() === b.title.toLowerCase()) || null;
+      const uA = computeTopicUrgency(recA, { now }).urgency;
+      const uB = computeTopicUrgency(recB, { now }).urgency;
+      return uB - uA;
+    });
   }
   const extraDistractors = (roadmap?.lessons || [])
     .filter((l) => l && l.description && !facts.some((f) => f.title === l.title))
@@ -268,6 +324,7 @@ export function buildReviewSet({
     form,
     ratio: form === 'mix' ? ratio : null,
     allocation,
+    adaptive_prioritized: Boolean(masteryMap && Object.keys(masteryMap).length > 0),
     items,
     created_at: new Date().toISOString(),
   };

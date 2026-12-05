@@ -15,6 +15,8 @@
 import { randomUUID } from 'node:crypto';
 import { buildRankedStudyRoadmap } from '../knowledge_graph/roadmap_ranker.js';
 import { compressMaterialForRoadmap } from '../rag/text_compressor.js';
+import { computeMemoryRetention } from '../adaptive/mastery_engine.js';
+import { buildLessonDagMaps } from '../adaptive/diagnostic_engine.js';
 
 export const MIN_LESSONS = 3;
 const MAX_LESSONS = 40;
@@ -580,4 +582,252 @@ export function formatRoadmapForSystemPrompt(roadmap, activeLessonId = null, sch
     driftNote,
     'When the student finishes understanding and practicing the active lesson, confirm completion by calling the `complete_roadmap_lesson` tool with the lesson_id and a structured summary (main_theory, formulas, ref_links, subject tags).',
   ].filter(Boolean).join(' ');
+}
+
+/**
+ * Algorithmic Catch-Up & Missed-Deadline Re-Pacer (0 LLM tokens).
+ * When a student falls behind or misses a deadline, deterministically re-paces remaining lessons:
+ * - Preserves all completed (`status === 'done'`) lessons.
+ * - Computes Criticality(L) = 0.40*(1 - M_eff) + 0.35*(descendants/maxDesc) + 0.25*I[deadline_related].
+ * - Under time crunch (remaining > available study slots), condenses high-mastery lessons (M_eff >= 0.80)
+ *   into 10-minute refreshers to free slots for weak / prerequisite / deadline-blocking lessons.
+ * - Returns a preview roadmap + transparent `changes[]` diff that can be committed immediately or previewed.
+ */
+export function repaceRoadmapForCatchUp({
+  roadmap,
+  masteryMap = {},
+  events = [],
+  preferences = {},
+  courseName = '',
+  targetDays = null,
+  targetWeeks = null,
+  todayStr = null,
+  now = new Date(),
+} = {}) {
+  if (!roadmap || !Array.isArray(roadmap.lessons) || roadmap.lessons.length === 0) {
+    return { error: 'NO_ROADMAP', message: 'No roadmap available to re-pace.' };
+  }
+
+  const today = todayStr || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const todayMs = Date.parse(`${today}T00:00:00`);
+  const courseLower = String(courseName || roadmap.course_tag || '').trim().toLowerCase();
+  const drift = assessRoadmapScheduleDrift({ roadmap, events, courseName: courseLower, todayStr: today });
+
+  const doneLessons = roadmap.lessons.filter((l) => l && l.status === 'done');
+  const remaining = roadmap.lessons.filter((l) => l && l.status !== 'done');
+  if (!remaining.length) {
+    return {
+      drift,
+      time_crunch: false,
+      summary: 'All lessons in this roadmap are already completed!',
+      changes: [],
+      preview_roadmap: structuredClone(roadmap),
+    };
+  }
+
+  // Upcoming course deadlines (nearest future deadline sets tight horizon if user didn't specify targetDays/Weeks)
+  const upcomingDeadlines = (Array.isArray(events) ? events : [])
+    .filter((e) => {
+      if (!e || e.status === 'done' || !['deadline', 'test'].includes(e.kind) || !e.date) return false;
+      if (courseLower && String(e.course || '').trim().toLowerCase() !== courseLower) return false;
+      const ms = Date.parse(`${e.date}T00:00:00`);
+      return Number.isFinite(ms) && ms >= todayMs;
+    })
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+
+  const nearestDeadline = upcomingDeadlines[0] || null;
+  const daysToDeadline = nearestDeadline
+    ? Math.max(1, Math.ceil((Date.parse(`${nearestDeadline.date}T00:00:00`) - todayMs) / 86_400_000))
+    : null;
+
+  // Determine remaining horizon in days
+  let horizonDays;
+  if (targetDays != null && Number.isFinite(Number(targetDays)) && Number(targetDays) >= 1) {
+    horizonDays = Math.min(365, Math.round(Number(targetDays)));
+  } else if (targetWeeks != null && Number.isFinite(Number(targetWeeks)) && Number(targetWeeks) >= 1) {
+    horizonDays = Math.min(365, Math.round(Number(targetWeeks)) * 7);
+  } else if (daysToDeadline !== null) {
+    horizonDays = daysToDeadline;
+  } else if (drift.suggested_remaining_days) {
+    horizonDays = Math.max(3, drift.suggested_remaining_days);
+  } else if (drift.suggested_remaining_weeks) {
+    horizonDays = Math.max(7, drift.suggested_remaining_weeks * 7);
+  } else {
+    horizonDays = Math.max(7, remaining.length * 2);
+  }
+
+  const paceUnit = horizonDays < 21 ? 'days' : 'weeks';
+  const horizonWeeks = Math.max(1, Math.ceil(horizonDays / 7));
+
+  // Estimate available full study slots from preferences
+  const sessionMins = Math.max(20, Math.min(120, Number(preferences?.study?.session_minutes ?? 45)));
+  const maxPerDay = Math.max(30, Math.min(360, Number(preferences?.study?.max_minutes_per_day ?? 135)));
+  const slotsPerDay = Math.max(1, Math.floor(maxPerDay / sessionMins));
+  const availDaysPerWeek = Array.isArray(preferences?.study?.availability)
+    ? Math.max(1, preferences.study.availability.filter((d) => Array.isArray(d) && d.length > 0).length)
+    : 5;
+  const availableFullSlots = Math.max(1, Math.floor((horizonDays / 7) * availDaysPerWeek * Math.min(2, slotsPerDay)));
+  const timeCrunch = remaining.length > availableFullSlots;
+
+  // Build DAG descendant counts + BKT effective mastery per remaining lesson
+  const { descendants } = buildLessonDagMaps(roadmap.lessons);
+  const maxDesc = Math.max(1, ...remaining.map((l) => (descendants.get(String(l.lesson_id || l.id))?.size || 0)));
+  const deadlineWords = upcomingDeadlines.map((d) => String(d.title || '').toLowerCase());
+
+  const lookupMastery = (lesson) => {
+    const lid = String(lesson.lesson_id || lesson.id);
+    const titleLow = String(lesson.title || '').trim().toLowerCase();
+    const rec = Object.values(masteryMap || {}).find(
+      (r) => r && (String(r.lesson_id || '') === lid || String(r.title || '').trim().toLowerCase() === titleLow)
+    );
+    if (rec) return computeMemoryRetention(rec, now).effective_mastery;
+    return Number(lesson.mastery_score ?? 0.45);
+  };
+
+  const enriched = remaining.map((l) => {
+    const lid = String(l.lesson_id || l.id);
+    const effMastery = lookupMastery(l);
+    const descCount = descendants.get(lid)?.size || 0;
+    const titleLow = String(l.title || '').toLowerCase();
+    const isDeadlineRelated = deadlineWords.some((dw) => dw && (dw.includes(titleLow) || titleLow.includes(dw)));
+    const criticality = Number((
+      0.40 * (1 - effMastery) +
+      0.35 * (descCount / maxDesc) +
+      0.25 * (isDeadlineRelated ? 1 : 0)
+    ).toFixed(4));
+    return { lesson: l, lid, effMastery, descCount, isDeadlineRelated, criticality };
+  });
+
+  // Prerequisite-respecting priority sort: Kahn-style greedy selection by highest criticality among ready lessons
+  const doneSet = new Set(doneLessons.map((l) => String(l.lesson_id || l.id)));
+  const remById = new Map(enriched.map((e) => [e.lid, e]));
+  const ordered = [];
+  const placed = new Set(doneSet);
+
+  while (ordered.length < enriched.length) {
+    const ready = enriched.filter((e) => {
+      if (placed.has(e.lid)) return false;
+      const prereqs = Array.isArray(e.lesson.prerequisite_ids) ? e.lesson.prerequisite_ids.map(String) : [];
+      return prereqs.every((p) => !remById.has(p) || placed.has(p));
+    });
+    const pool = ready.length ? ready : enriched.filter((e) => !placed.has(e.lid));
+    pool.sort((a, b) => (b.criticality - a.criticality) || (Number(a.lesson.order_index ?? 0) - Number(b.lesson.order_index ?? 0)));
+    const pick = pool[0];
+    ordered.push(pick);
+    placed.add(pick.lid);
+  }
+
+  // Condense high-mastery lessons (M_eff >= 0.80) into 10-min refreshers under time crunch
+  const changes = [];
+  const fullSlotItems = [];
+  const repacedRemaining = [];
+
+  for (const e of ordered) {
+    const oldSlot = roadmap.pace_unit === 'days' ? `Day ${e.lesson.day_number}` : `Week ${e.lesson.week_number}`;
+    const shouldCondense = timeCrunch && e.effMastery >= 0.80;
+    if (shouldCondense) {
+      repacedRemaining.push({
+        ...e.lesson,
+        condensed: true,
+        estimated_minutes: 10,
+        mastery_score: Number(e.effMastery.toFixed(2)),
+        criticality_score: e.criticality,
+        _oldSlot: oldSlot,
+        _changeAction: 'condensed_refresher',
+        _changeReason: `Condensed into a 10-min refresher (effective mastery ${Math.round(e.effMastery * 100)}%) to free time for higher-priority gaps.`,
+      });
+    } else {
+      fullSlotItems.push(e);
+      repacedRemaining.push({
+        ...e.lesson,
+        condensed: false,
+        estimated_minutes: sessionMins,
+        mastery_score: Number(e.effMastery.toFixed(2)),
+        criticality_score: e.criticality,
+        _oldSlot: oldSlot,
+        _changeAction: e.isDeadlineRelated || e.effMastery < 0.6 ? 'prioritized' : 'rescheduled',
+        _changeReason: e.isDeadlineRelated
+          ? `Prioritized ahead of upcoming deadline "${nearestDeadline?.title || 'exam'}".`
+          : e.effMastery < 0.6
+            ? `Prioritized for weak mastery (${Math.round(e.effMastery * 100)}%).`
+            : 'Re-paced to fit remaining timeline.',
+      });
+    }
+  }
+
+  // Assign new Day or Week slots starting after completed lessons
+  const maxDoneWeek = doneLessons.length ? Math.max(...doneLessons.map((l) => Number(l.week_number) || 1)) : 0;
+  const maxDoneDay = doneLessons.length ? Math.max(...doneLessons.map((l) => Number(l.day_number) || 1)) : 0;
+  const totalRem = repacedRemaining.length;
+  const finalRemaining = repacedRemaining.map((item, idx) => {
+    let newWeek, newDay;
+    if (paceUnit === 'days') {
+      const startD = maxDoneDay + 1;
+      const offsetD = totalRem <= 1 ? 0 : Math.floor((idx * Math.max(1, horizonDays)) / totalRem);
+      newDay = Math.min(startD + horizonDays - 1, startD + offsetD);
+      newWeek = Math.ceil(newDay / 7);
+    } else {
+      const startW = maxDoneWeek + 1;
+      const offsetW = totalRem <= 1 ? 0 : Math.floor((idx * Math.max(1, horizonWeeks)) / totalRem);
+      newWeek = Math.min(startW + horizonWeeks - 1, startW + offsetW);
+      newDay = (idx % 3) + 1;
+    }
+    const newSlot = paceUnit === 'days' ? `Day ${newDay}` : `Week ${newWeek}`;
+    const { _oldSlot, _changeAction, _changeReason, ...clean } = item;
+    if (_oldSlot !== newSlot || _changeAction === 'condensed_refresher' || _changeAction === 'prioritized') {
+      changes.push({
+        lesson_id: clean.lesson_id || clean.id,
+        title: clean.title,
+        action: _changeAction,
+        old_slot: _oldSlot,
+        new_slot: newSlot,
+        estimated_minutes: clean.estimated_minutes,
+        reason: _changeReason,
+      });
+    }
+    return {
+      ...clean,
+      week_number: newWeek,
+      day_number: newDay,
+      schedule_label: newSlot,
+      priority_rank: idx + 1,
+      order_index: doneLessons.length + idx + 1,
+    };
+  });
+
+  const allLessons = [...doneLessons, ...finalRemaining];
+  const weeks = [];
+  const days = [];
+  for (const l of allLessons) {
+    (weeks[l.week_number - 1] ||= { week: l.week_number, lessons: [] }).lessons.push(l);
+    if (paceUnit === 'days') (days[l.day_number - 1] ||= { day: l.day_number, lessons: [] }).lessons.push(l);
+  }
+
+  const condensedCount = changes.filter((c) => c.action === 'condensed_refresher').length;
+  const previewRoadmap = {
+    ...roadmap,
+    pace_unit: paceUnit,
+    total_weeks: Math.max(1, ...allLessons.map((l) => Number(l.week_number) || 1)),
+    total_days: paceUnit === 'days' ? Math.max(1, ...allLessons.map((l) => Number(l.day_number) || 1)) : null,
+    lessons: allLessons,
+    weeks: weeks.filter(Boolean),
+    ...(paceUnit === 'days' ? { days: days.filter(Boolean) } : {}),
+    repaced_at: now instanceof Date ? now.toISOString() : new Date(now).toISOString(),
+  };
+
+  const summary = timeCrunch
+    ? `Time crunch detected (${remaining.length} lessons vs ~${availableFullSlots} full slots in ${horizonDays} days). Condensed ${condensedCount} high-mastery lesson(s) into 10-min refreshers and prioritized weak/prerequisite lessons.`
+    : `Re-paced ${remaining.length} remaining lesson(s) across ${paceUnit === 'days' ? `${horizonDays} days` : `${horizonWeeks} weeks`} while preserving ${doneLessons.length} completed lesson(s).`;
+
+  return {
+    drift,
+    time_crunch: timeCrunch,
+    horizon_days: horizonDays,
+    pace_unit: paceUnit,
+    available_full_slots: availableFullSlots,
+    condensed_count: condensedCount,
+    summary,
+    changes,
+    preview_roadmap: previewRoadmap,
+  };
 }

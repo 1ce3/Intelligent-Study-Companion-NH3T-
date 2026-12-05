@@ -66,6 +66,10 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     feedback: {},          // userId -> Feedback[]
     recFeedback: {},       // userId -> RecFeedback[]
     materials: {},         // userId -> { [notebook name, chữ thường]: {items[], rejected, checked_at} } – Recommended material đã kiểm chứng
+    masteryState: {},      // userId -> { [courseLower]: { [conceptId]: BktMasteryRecord } }
+    questionBank: {},      // userId -> { [courseLower]: { source_hash, updated_at, items[] } }
+    adaptiveQuizzes: {},   // quizSessionId -> { userId, id, course, ... }
+    diagnostics: {},       // diagId -> { userId, id, course_id, ... }
   };
 
   if (persistFilePath) {
@@ -87,7 +91,12 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
   // calendarConns (Google OAuth tokens) is deliberately never persisted: no plaintext tokens in the database.
   // Every bucket is persisted unless listed in NEVER_PERSIST. Default: an object keyed by userId.
   const OWNER_OF = {
-    drafts: (v) => v.userId, studyGroups: (v) => v.owner_id, groupStreaks: () => null, sessionPlans: (v) => v.userId,
+    drafts: (v) => v.userId,
+    studyGroups: (v) => v.owner_id,
+    groupStreaks: () => null,
+    sessionPlans: (v) => v.userId,
+    adaptiveQuizzes: (v) => v.userId,
+    diagnostics: (v) => v.userId,
   };
   const ARRAY_BUCKETS = { chunks: 'user_id', communityShares: 'author_id' };
   const NEVER_PERSIST = new Set(['calendarConns']);
@@ -1069,8 +1078,83 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
         created_at: new Date().toISOString(),
       };
       arrOf(state.recFeedback, userId).unshift(rec);
-      await flush();
+      await flush('recFeedback', userId);
       return { ...rec };
+    },
+
+    // ── Adaptive Mastery State (BKT + Forgetting Curve + Misconceptions) ──
+    async getCourseMasteryMap(userId, courseKey) {
+      const key = String(courseKey || 'general').trim().toLowerCase();
+      const map = state.masteryState[userId]?.[key];
+      return map ? structuredClone(map) : {};
+    },
+    async saveConceptMastery(userId, courseKey, conceptId, record) {
+      const key = String(courseKey || 'general').trim().toLowerCase();
+      const userMap = (state.masteryState[userId] ||= {});
+      const courseMap = (userMap[key] ||= {});
+      courseMap[String(conceptId)] = structuredClone(record);
+      await flush('masteryState', userId);
+      return structuredClone(record);
+    },
+    async saveCourseMasteryMap(userId, courseKey, courseMap) {
+      const key = String(courseKey || 'general').trim().toLowerCase();
+      (state.masteryState[userId] ||= {})[key] = structuredClone(courseMap || {});
+      await flush('masteryState', userId);
+      return structuredClone(state.masteryState[userId][key]);
+    },
+
+    // ── Hybrid Cached Question Bank ──────────────────────────────
+    async getQuestionBank(userId, courseKey) {
+      const key = String(courseKey || 'general').trim().toLowerCase();
+      const bank = state.questionBank[userId]?.[key];
+      return bank ? structuredClone(bank) : null;
+    },
+    async saveQuestionBank(userId, courseKey, bankRecord) {
+      const key = String(courseKey || 'general').trim().toLowerCase();
+      (state.questionBank[userId] ||= {})[key] = structuredClone(bankRecord);
+      await flush('questionBank', userId);
+      return structuredClone(bankRecord);
+    },
+    async invalidateQuestionBank(userId, courseKey) {
+      const key = String(courseKey || 'general').trim().toLowerCase();
+      if (state.questionBank[userId]?.[key]) {
+        delete state.questionBank[userId][key];
+        await flush('questionBank', userId);
+      }
+      return true;
+    },
+
+    // ── Stateful CAT Adaptive Quiz Sessions ──────────────────────
+    async saveAdaptiveQuiz(userId, session) {
+      const id = String(session.id);
+      state.adaptiveQuizzes[id] = { ...structuredClone(session), userId };
+      await flush('adaptiveQuizzes', id);
+      return structuredClone(state.adaptiveQuizzes[id]);
+    },
+    async getAdaptiveQuiz(userId, quizId) {
+      const rec = state.adaptiveQuizzes[String(quizId)];
+      if (!rec || rec.userId !== userId) return null;
+      return structuredClone(rec);
+    },
+    async listAdaptiveQuizzes(userId, courseKey = null) {
+      const target = courseKey ? String(courseKey).trim().toLowerCase() : null;
+      return Object.values(state.adaptiveQuizzes)
+        .filter((q) => q && q.userId === userId && (!target || String(q.course || '').trim().toLowerCase() === target))
+        .sort((a, b) => String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')))
+        .map((q) => structuredClone(q));
+    },
+
+    // ── Adaptive DAG Diagnostic Sessions ─────────────────────────
+    async saveDiagnosticSession(userId, session) {
+      const id = String(session.id);
+      state.diagnostics[id] = { ...structuredClone(session), userId };
+      await flush('diagnostics', id);
+      return structuredClone(state.diagnostics[id]);
+    },
+    async getDiagnosticSession(userId, diagId) {
+      const rec = state.diagnostics[String(diagId)];
+      if (!rec || rec.userId !== userId) return null;
+      return structuredClone(rec);
     },
   };
 }

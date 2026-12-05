@@ -276,6 +276,7 @@ export function buildWeeklyDraft({
   note = '',
   rescheduleEventIds = [],
   weakTopicIds = [],
+  decayingTopics = [],
   dueFlashcards = 0,
   todayStr = formatLocalDate(),
   nowMinutes = null,
@@ -413,17 +414,40 @@ export function buildWeeklyDraft({
         });
       });
     }
-    // A + D. bài roadmap (bỏ bài đã xếp), xen kẽ notebook – tự tin thấp đi trước, chủ đề yếu được đẩy lên
+    // A + D. bài roadmap (bỏ bài đã xếp), xen kẽ notebook – tự tin thấp đi trước, chủ đề yếu / đang quên được đẩy lên
     const weak = new Set((weakTopicIds || []).map((x) => String(x).toLowerCase()));
+    const decayingList = (Array.isArray(decayingTopics) ? decayingTopics : []).filter((d) => d && d.name && included(d.course));
+    const decayingNames = new Set(decayingList.map((d) => String(d.name).toLowerCase()));
+    // Queue targeted forgetting-prevention refreshers (top 2 highest-risk decaying concepts)
+    for (const dec of decayingList.slice(0, 2)) {
+      const refTitle = `Refresh: ${dec.name}`;
+      if (isPlanned(refTitle)) continue;
+      plannedTitles.add(baseTitle(refTitle).toLowerCase());
+      tasks.push({
+        kind: 'prep',
+        title: refTitle,
+        course: dec.course || 'General',
+        course_id: dec.course_id || null,
+        due: addDaysToDateStr(todayStr, 3),
+        prefer: 0,
+        reason: `Memory refresher – ${dec.name} retention dropped to ${Math.round((dec.retention ?? 0.55) * 100)}% (forgetting-curve alert)`,
+      });
+    }
     const queues = includedCourses.map((c) => {
       const rm = roadmaps.find((r) => String(r.course_id) === String(c.id) || r.course_tag === c.name);
       const all = rm?.lessons || [];
       const left = all.filter((l) => l.status !== 'done' && !isPlanned(l.title, l.lesson_id || l.id));
       const isWeak = (l) => weak.has(String(l.lesson_id || l.id).toLowerCase()) || weak.has(String(l.title).toLowerCase()) || l.status_tag === 'needs_focus'
         || (l.mastery_score != null && l.mastery_score > 0 && l.mastery_score < 0.6);
-      left.sort((a, b) => Number(isWeak(b)) - Number(isWeak(a)) || Number(a.order_index ?? 0) - Number(b.order_index ?? 0));
+      const isDecaying = (l) => decayingNames.has(String(l.title).toLowerCase()) || l.status_tag === 'decaying';
+      left.sort((a, b) =>
+        (Number(isWeak(b)) - Number(isWeak(a))) ||
+        (Number(isDecaying(b)) - Number(isDecaying(a))) ||
+        (Number(a.priority_rank ?? 999) - Number(b.priority_rank ?? 999)) ||
+        (Number(a.order_index ?? 0) - Number(b.order_index ?? 0))
+      );
       const qs = left.map((l) => ({ kind: 'lesson', title: l.title, course: c.name, course_id: c.id, lesson_id: l.lesson_id || l.id, due: planEndExclusive, prefer: 0,
-        reason: `Roadmap lesson ${all.indexOf(l) + 1} of ${all.length}${isWeak(l) ? ' – Adaptive boost: needs practice' : ''}` }));
+        reason: `Roadmap lesson ${all.indexOf(l) + 1} of ${all.length}${isWeak(l) ? ' – Adaptive boost: weak mastery' : isDecaying(l) ? ' – Adaptive boost: forgetting risk' : l.condensed ? ' – Condensed refresher' : ''}` }));
       if (!rm && !qs.length) {   // chưa có roadmap: học từ tệp đã chọn
         const srcIds = new Set((sourceIds || []).map(String));
         for (const s of sources.filter((x) => x.course === c.name && (!srcIds.size || srcIds.has(String(x.id))))) {

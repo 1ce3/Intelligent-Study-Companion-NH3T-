@@ -9,7 +9,13 @@
  */
 
 import { ingestDocument, parseMultipartFormData } from '../rag/document_ingestor.js';
-import { generateNotebookRoadmap, loadRoadmapMaterial, RoadmapDeclined, assessRoadmapScheduleDrift } from '../roadmap/roadmap_generator.js';
+import {
+  generateNotebookRoadmap,
+  loadRoadmapMaterial,
+  RoadmapDeclined,
+  assessRoadmapScheduleDrift,
+  repaceRoadmapForCatchUp,
+} from '../roadmap/roadmap_generator.js';
 import { findMaterial } from '../external_hub/material_finder.js';
 import { slugifyConceptId, detectLanguage, extractLocalDefinition } from '../i18n/index.js';
 import {
@@ -26,6 +32,12 @@ import {
   gradeReviewSetWithAI,
   gradeWrittenAnswersWithAI,
 } from '../review/review_generator.js';
+import {
+  startAdaptiveQuizSession,
+  requestAdaptiveQuizHint,
+  submitAdaptiveQuizAnswer,
+  sanitizeQuestionForClient,
+} from '../review/adaptive_quiz_engine.js';
 import { gradeQuickCheckAnswer } from '../knowledge_graph/concept_highlighter.js';
 import {
   buildGoogleOAuthUrl,
@@ -39,6 +51,18 @@ import {
   buildAdaptiveLearnerProfile,
   applyAdaptiveMasteryUpdate,
 } from '../adaptive/learner_profile.js';
+import {
+  updateBktMastery,
+  classifyMisconception,
+  computeMemoryRetention,
+  confidenceToInitialPrior,
+} from '../adaptive/mastery_engine.js';
+import {
+  startDiagnosticPlacement,
+  submitDiagnosticAnswer,
+  applyDiagnosticPlacement,
+} from '../adaptive/diagnostic_engine.js';
+import { conceptNodeId } from '../knowledge_graph/node_edge_manager.js';
 import {
   MAX_UPLOAD_BYTES,
   MAX_INSTRUCTIONS_CHARS,
@@ -86,6 +110,24 @@ export function createApiRouter({
   fail,
   sessionUserId,
 }) {
+  // Loads up to 24 source chunks for a course (supports both featureStore chunks and storagePort source pages)
+  async function loadCourseSourceChunks(uid, courseTag) {
+    if (typeof featureStore.searchSourceChunks === 'function') {
+      const fromFs = await featureStore.searchSourceChunks({ userId: uid, courseTag, queryText: '', topK: 24 }).catch(() => []);
+      if (Array.isArray(fromFs) && fromFs.length > 0) return fromFs;
+    }
+    if (storage && typeof storage.listSources === 'function') {
+      const mat = await loadRoadmapMaterial(storage, uid, courseTag).catch(() => []);
+      return (mat || []).slice(0, 24).map((m, idx) => ({
+        chunk_id: `${m.source_id || 'src'}:${m.page || idx + 1}`,
+        file_name: m.name,
+        page_number: m.page || 1,
+        content_text: m.text || '',
+      }));
+    }
+    return [];
+  }
+
   // Tìm + kiểm chứng tài liệu gợi ý ở nền cho một notebook; chủ đề = các bài sắp học trên roadmap (không có thì mục tiêu / tên)
   function startMaterialRefresh(uid, course) {
     const key = `${uid}:${course.id}`;
@@ -509,6 +551,10 @@ export function createApiRouter({
             content: ingested.chunks[0]?.content_text?.slice(0, 300) || '',
           },
         }).catch(() => {});
+      }
+
+      if (typeof featureStore.invalidateQuestionBank === 'function') {
+        await featureStore.invalidateQuestionBank(uid, courseTag).catch(() => {});
       }
 
       sendJson(res, 201, { ...created, chunk_count: ingested.chunks.length });
@@ -1016,6 +1062,31 @@ export function createApiRouter({
       const weakTopicIds = (allSubgraph?.nodes || [])
         .filter((n) => n && ((n.mastery_score !== undefined && Number(n.mastery_score) > 0 && Number(n.mastery_score) < 0.6) || n.status_tag === 'needs_focus'))
         .flatMap((n) => [n.id, n.title].filter(Boolean));
+      const decayingTopics = [];
+      if (typeof featureStore.getCourseMasteryMap === 'function') {
+        for (const c of courses || []) {
+          const mMap = await featureStore.getCourseMasteryMap(uid, c.name).catch(() => ({}));
+          for (const rec of Object.values(mMap || {})) {
+            if (!rec || !rec.title) continue;
+            const mem = computeMemoryRetention(rec);
+            if (mem.effective_mastery < 0.6) {
+              weakTopicIds.push(rec.concept_id, rec.title);
+              if (rec.lesson_id) weakTopicIds.push(rec.lesson_id);
+            }
+            if (mem.retention_risk === 'high' && mem.p_known >= 0.6 && rec.last_reviewed_at) {
+              decayingTopics.push({
+                concept_id: rec.concept_id,
+                name: rec.title,
+                course: c.name,
+                course_id: c.id,
+                retention: mem.retention,
+                effective_mastery: mem.effective_mastery,
+              });
+            }
+          }
+        }
+        decayingTopics.sort((a, b) => a.retention - b.retention);
+      }
       const selectedCourseIds = Array.isArray(body.notebook_ids)
         ? body.notebook_ids
         : Array.isArray(body.course_ids)
@@ -1034,6 +1105,7 @@ export function createApiRouter({
         note: sanitizePlainText(body.note || '', { maxLength: 300 }),
         rescheduleEventIds: Array.isArray(body.reschedule_event_ids) ? body.reschedule_event_ids : [],
         weakTopicIds,
+        decayingTopics,
         dueFlashcards,
         todayStr: body.today || formatLocalDate(),
       });
@@ -1132,14 +1204,21 @@ export function createApiRouter({
         featureStore.getNotebookRoadmap(uid, courseKey),
         featureStore.getPreferences(uid).catch(() => null),
       ]);
-      const notes = await featureStore.listNotes(uid, { courseTag: roadmap?.course_tag || courseKey });
+      const resolvedCourse = roadmap?.course_tag || courseKey;
+      const [notes, masteryMap, sourceChunks] = await Promise.all([
+        featureStore.listNotes(uid, { courseTag: resolvedCourse }),
+        typeof featureStore.getCourseMasteryMap === 'function' ? featureStore.getCourseMasteryMap(uid, resolvedCourse) : {},
+        loadCourseSourceChunks(uid, resolvedCourse),
+      ]);
       const form = ['mcq', 'quiz', 'truefalse', 'short', 'connect', 'flashcards', 'mix'].includes(body.form)
         ? body.form
         : 'mix';
       const reviewSet = buildReviewSet({
-        course: roadmap?.course_tag || courseKey,
+        course: resolvedCourse,
         notes,
         roadmap,
+        sourceChunks,
+        masteryMap,
         form,
         count: Number(body.count || 8),
         ratio: body.ratio || undefined,
@@ -1155,13 +1234,14 @@ export function createApiRouter({
       const body = await readJsonBody(req);
       const courseTag = sanitizePlainText(body.course || 'GENERAL', { maxLength: 100 }) || 'GENERAL';
       const items = Array.isArray(body.items) ? body.items : [];
+      const answers = Array.isArray(body.answers) ? body.answers : [];
       const hasShort = items.some((it) => it?.type === 'short');
       const llm = hasShort
         ? (getAiClient ? await getAiClient('default', { userId: uid }).catch(() => null) : aiClient)
         : null;
       const result = await gradeReviewSetWithAI({
         items,
-        answers: Array.isArray(body.answers) ? body.answers : [],
+        answers,
         courseTag,
         aiClient: llm,
       });
@@ -1173,24 +1253,45 @@ export function createApiRouter({
         percent: result.percent,
       });
 
-      // Closed-loop adaptive mastery update -> Knowledge Graph + dynamic Roadmap re-ranking
-      const topicBuckets = new Map();
+      // Closed-loop BKT Mastery + Ebbinghaus Forgetting + Misconception Tagging -> KG + Roadmap re-ranking
+      const masteryMap = typeof featureStore.getCourseMasteryMap === 'function'
+        ? await featureStore.getCourseMasteryMap(uid, courseTag)
+        : {};
+      const prefs = await featureStore.getPreferences(uid).catch(() => null);
+      const courseConf = prefs?.confidence?.[courseTag] ?? 3;
+      const initPrior = confidenceToInitialPrior(courseConf);
+
       const gradedList = Array.isArray(result.graded) ? result.graded : Array.isArray(result.details) ? result.details : [];
+      const bktTopicOutcomes = new Map();
       gradedList.forEach((d, idx) => {
         const srcItem = items[idx] || {};
-        const key = String(srcItem.topic_id || srcItem.lesson_id || srcItem.concept || srcItem.title || courseTag);
-        const title = String(srcItem.concept || srcItem.title || key);
-        if (!topicBuckets.has(key)) topicBuckets.set(key, { id: srcItem.topic_id || srcItem.lesson_id || null, title, sum: 0, total: 0 });
-        const b = topicBuckets.get(key);
-        b.sum += d.correct ? 1 : 0;
-        b.total += 1;
+        const title = String(srcItem.concept || srcItem.title || courseTag).trim();
+        const cid = String(srcItem.concept_id || srcItem.topic_id || conceptNodeId(courseTag, title));
+        const misconception = d.correct ? null : classifyMisconception({ item: srcItem, graded: d, studentAnswer: answers[idx] });
+        const bkt = updateBktMastery(masteryMap[cid] || null, {
+          correct: Boolean(d.correct),
+          difficulty: srcItem.difficulty ?? 2,
+          questionType: srcItem.type || 'mcq',
+          hintsUsed: Number(srcItem.hints_used || 0),
+          misconception,
+          conceptId: cid,
+          title,
+          lessonId: srcItem.lesson_id || null,
+          initialPrior: initPrior,
+        });
+        masteryMap[cid] = bkt.record;
+        bktTopicOutcomes.set(cid, {
+          id: srcItem.topic_id || cid,
+          title,
+          score: bkt.after.effective_mastery,
+        });
       });
-      const topicOutcomes = [...topicBuckets.values()].map((b) => ({
-        id: b.id,
-        title: b.title,
-        // Use 0.1 floor for evaluated 0% failures so "attempted & weak" is distinct from "not started" (0)
-        score: b.total > 0 ? Math.max(0.1, b.sum / b.total) : 0.1,
-      }));
+
+      if (typeof featureStore.saveCourseMasteryMap === 'function' && bktTopicOutcomes.size > 0) {
+        await featureStore.saveCourseMasteryMap(uid, courseTag, masteryMap);
+      }
+
+      const topicOutcomes = [...bktTopicOutcomes.values()];
       const adaptiveUpdate = await applyAdaptiveMasteryUpdate({
         userId: uid,
         courseTag,
@@ -1200,6 +1301,288 @@ export function createApiRouter({
       });
 
       sendJson(res, 200, { ...result, adaptive_update: adaptiveUpdate });
+      return true;
+    }
+
+    // ── Closed-Loop In-Chat Practice Quiz Grader (updates BKT + KG + Roadmap) ──
+    if (path === '/api/quizzes/grade' && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const courseTag = sanitizePlainText(body.course || body.course_tag || 'GENERAL', { maxLength: 100 }) || 'GENERAL';
+      const rawQuestions = Array.isArray(body.questions) ? body.questions : [];
+      const answers = Array.isArray(body.answers) ? body.answers : [];
+      const items = rawQuestions.map((q, idx) => ({
+        id: q.id || `q_${idx + 1}`,
+        type: q.type || 'mcq',
+        concept: q.concept || body.topic || courseTag,
+        concept_id: q.concept_id || conceptNodeId(courseTag, q.concept || body.topic || courseTag),
+        difficulty: q.difficulty ?? 2,
+        question: q.question || '',
+        options: Array.isArray(q.options) ? q.options : [],
+        answer_index: Number(q.answer_index ?? 0),
+        expected_answer: q.expected_answer || '',
+        explanation: q.explanation || '',
+      }));
+      const hasShort = items.some((it) => it.type === 'short');
+      const llm = hasShort
+        ? (getAiClient ? await getAiClient('default', { userId: uid }).catch(() => null) : aiClient)
+        : null;
+      const result = await gradeReviewSetWithAI({ items, answers, courseTag, aiClient: llm });
+      await featureStore.recordReviewAttempt(uid, {
+        course: courseTag,
+        trigger: 'chat_quiz',
+        score: result.score,
+        total: result.total,
+        percent: result.percent,
+      });
+
+      const masteryMap = typeof featureStore.getCourseMasteryMap === 'function'
+        ? await featureStore.getCourseMasteryMap(uid, courseTag)
+        : {};
+      const topicOutcomes = new Map();
+      result.graded.forEach((g, idx) => {
+        const it = items[idx];
+        const cid = it.concept_id;
+        const misconception = g.correct ? null : classifyMisconception({ item: it, graded: g, studentAnswer: answers[idx] });
+        const bkt = updateBktMastery(masteryMap[cid] || null, {
+          correct: Boolean(g.correct),
+          difficulty: it.difficulty,
+          questionType: it.type,
+          misconception,
+          conceptId: cid,
+          title: it.concept,
+        });
+        masteryMap[cid] = bkt.record;
+        topicOutcomes.set(cid, { id: cid, title: it.concept, score: bkt.after.effective_mastery });
+      });
+      if (typeof featureStore.saveCourseMasteryMap === 'function' && topicOutcomes.size > 0) {
+        await featureStore.saveCourseMasteryMap(uid, courseTag, masteryMap);
+      }
+      const adaptiveUpdate = await applyAdaptiveMasteryUpdate({
+        userId: uid,
+        courseTag,
+        topicOutcomes: [...topicOutcomes.values()],
+        featureStore,
+        knowledgeGraphEngine,
+      });
+      sendJson(res, 200, { ...result, adaptive_update: adaptiveUpdate });
+      return true;
+    }
+
+    // ── Stateful CAT Adaptive Quiz Engine Endpoints ───────────────
+    if (path === '/api/adaptive/quiz/start' && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const body = await readJsonBody(req);
+      const courseKey = sanitizePlainText(body.course || body.course_id || 'GENERAL', { maxLength: 100 });
+      const [roadmap, prefs, events] = await Promise.all([
+        featureStore.getNotebookRoadmap(uid, courseKey),
+        featureStore.getPreferences(uid).catch(() => null),
+        featureStore.listEvents(uid).catch(() => []),
+      ]);
+      const resolvedCourse = roadmap?.course_tag || courseKey;
+      const [notes, sourceChunks, kgSubgraph] = await Promise.all([
+        featureStore.listNotes(uid, { courseTag: resolvedCourse }),
+        loadCourseSourceChunks(uid, resolvedCourse),
+        featureStore.getKnowledgeSubgraph(uid, resolvedCourse).catch(() => ({ nodes: [], edges: [] })),
+      ]);
+      const includeHardAI = Boolean(body.include_hard_ai);
+      const llm = includeHardAI
+        ? (getAiClient ? await getAiClient('default', { userId: uid }).catch(() => null) : aiClient)
+        : null;
+      const started = await startAdaptiveQuizSession({
+        userId: uid,
+        course: resolvedCourse,
+        notes,
+        roadmap,
+        sourceChunks,
+        kgSubgraph,
+        events,
+        confidence: prefs?.confidence?.[resolvedCourse] ?? 3,
+        featureStore,
+        aiClient: llm,
+        maxQuestions: Number(body.max_questions || 8),
+        focusConcepts: Array.isArray(body.focus_concepts) ? body.focus_concepts.map((c) => sanitizePlainText(c, { maxLength: 80 })).filter(Boolean) : [],
+        includeHardAI,
+        language: prefs?.profile?.language || 'auto',
+      });
+      sendJson(res, 201, started);
+      return true;
+    }
+
+    const adaptiveQuizHintMatch = path.match(/^\/api\/adaptive\/quiz\/([^/]+)\/hint$/);
+    if (adaptiveQuizHintMatch && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const resHint = await requestAdaptiveQuizHint({
+        userId: uid,
+        quizId: decodeURIComponent(adaptiveQuizHintMatch[1]),
+        featureStore,
+      });
+      if (resHint.error) { fail(res, resHint.error === 'NOT_FOUND' ? 404 : 400, resHint.error, resHint.message); return true; }
+      sendJson(res, 200, resHint);
+      return true;
+    }
+
+    const adaptiveQuizAnsMatch = path.match(/^\/api\/adaptive\/quiz\/([^/]+)\/answer$/);
+    if (adaptiveQuizAnsMatch && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const quizId = decodeURIComponent(adaptiveQuizAnsMatch[1]);
+      const existing = await featureStore.getAdaptiveQuiz(uid, quizId);
+      if (!existing) { fail(res, 404, 'NOT_FOUND', 'Adaptive quiz session not found'); return true; }
+      const body = await readJsonBody(req);
+      const resolvedCourse = existing.course;
+      const [roadmap, notes, sourceChunks, kgSubgraph, events] = await Promise.all([
+        featureStore.getNotebookRoadmap(uid, resolvedCourse),
+        featureStore.listNotes(uid, { courseTag: resolvedCourse }),
+        loadCourseSourceChunks(uid, resolvedCourse),
+        featureStore.getKnowledgeSubgraph(uid, resolvedCourse).catch(() => ({ nodes: [], edges: [] })),
+        featureStore.listEvents(uid).catch(() => []),
+      ]);
+      const needLLM = existing.current_question?.type === 'short' || existing.include_hard_ai;
+      const llm = needLLM
+        ? (getAiClient ? await getAiClient('default', { userId: uid }).catch(() => null) : aiClient)
+        : null;
+      const out = await submitAdaptiveQuizAnswer({
+        userId: uid,
+        quizId,
+        answer: body.answer,
+        featureStore,
+        knowledgeGraphEngine,
+        applyMasteryCallback: applyAdaptiveMasteryUpdate,
+        aiClient: llm,
+        notes,
+        roadmap,
+        sourceChunks,
+        kgSubgraph,
+        events,
+      });
+      if (out.error) { fail(res, out.error === 'NOT_FOUND' ? 404 : 400, out.error, out.message); return true; }
+      sendJson(res, 200, out);
+      return true;
+    }
+
+    const adaptiveQuizGetMatch = path.match(/^\/api\/adaptive\/quiz\/([^/]+)$/);
+    if (adaptiveQuizGetMatch && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const session = await featureStore.getAdaptiveQuiz(uid, decodeURIComponent(adaptiveQuizGetMatch[1]));
+      if (!session) { fail(res, 404, 'NOT_FOUND', 'Adaptive quiz session not found'); return true; }
+      sendJson(res, 200, {
+        quiz_id: session.id,
+        course: session.course,
+        status: session.status,
+        progress: {
+          answered: session.history.length,
+          max_questions: session.max_questions,
+          current_difficulty: session.current_difficulty,
+        },
+        current_question: sanitizeQuestionForClient(session.current_question),
+        history: session.history,
+        stop_reason: session.stop_reason,
+      });
+      return true;
+    }
+
+    // ── Adaptive DAG Diagnostic Placement & Algorithmic Catch-Up Re-Pacer ──
+    const diagStartMatch = path.match(/^\/api\/courses\/([^/]+)\/diagnostic\/start$/);
+    if (diagStartMatch && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const courseKey = decodeURIComponent(diagStartMatch[1]);
+      const course = await featureStore.getCourse(uid, courseKey);
+      if (!course) { fail(res, 404, 'NOT_FOUND', 'Notebook not found'); return true; }
+      const body = await readJsonBody(req);
+      const [roadmap, prefs, notes, sourceChunks, kgSubgraph] = await Promise.all([
+        featureStore.getNotebookRoadmap(uid, course.id),
+        featureStore.getPreferences(uid).catch(() => null),
+        featureStore.listNotes(uid, { courseTag: course.name }),
+        loadCourseSourceChunks(uid, course.name),
+        featureStore.getKnowledgeSubgraph(uid, course.name).catch(() => ({ nodes: [], edges: [] })),
+      ]);
+      const started = await startDiagnosticPlacement({
+        userId: uid,
+        courseId: course.id,
+        courseName: course.name,
+        roadmap,
+        notes,
+        sourceChunks,
+        kgSubgraph,
+        featureStore,
+        maxQuestions: body.max_questions ? Number(body.max_questions) : undefined,
+        language: prefs?.profile?.language || 'auto',
+      });
+      if (started.error) { fail(res, 422, started.error, started.message); return true; }
+      sendJson(res, 201, started);
+      return true;
+    }
+
+    const diagAnsMatch = path.match(/^\/api\/courses\/([^/]+)\/diagnostic\/([^/]+)\/answer$/);
+    if (diagAnsMatch && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const diagId = decodeURIComponent(diagAnsMatch[2]);
+      const body = await readJsonBody(req);
+      const existing = await featureStore.getDiagnosticSession(uid, diagId);
+      if (!existing) { fail(res, 404, 'NOT_FOUND', 'Diagnostic session not found'); return true; }
+      const activeItem = existing.probes_by_lesson?.[existing.current_lesson_id];
+      const llm = activeItem?.type === 'short'
+        ? (getAiClient ? await getAiClient('default', { userId: uid }).catch(() => null) : aiClient)
+        : null;
+      const out = await submitDiagnosticAnswer({
+        userId: uid,
+        diagId,
+        answer: body.answer,
+        featureStore,
+        aiClient: llm,
+      });
+      if (out.error) { fail(res, out.error === 'NOT_FOUND' ? 404 : 400, out.error, out.message); return true; }
+      sendJson(res, 200, out);
+      return true;
+    }
+
+    const diagApplyMatch = path.match(/^\/api\/courses\/([^/]+)\/diagnostic\/([^/]+)\/apply$/);
+    if (diagApplyMatch && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const diagId = decodeURIComponent(diagApplyMatch[2]);
+      const body = await readJsonBody(req);
+      const out = await applyDiagnosticPlacement({
+        userId: uid,
+        diagId,
+        approveTestOutLessonIds: Array.isArray(body.approve_test_out_lesson_ids) ? body.approve_test_out_lesson_ids : null,
+        featureStore,
+        knowledgeGraphEngine,
+        applyMasteryCallback: applyAdaptiveMasteryUpdate,
+      });
+      if (out.error) { fail(res, 404, out.error, out.message); return true; }
+      sendJson(res, 200, out);
+      return true;
+    }
+
+    const roadmapRepaceMatch = path.match(/^\/api\/courses\/([^/]+)\/roadmap\/repace$/);
+    if (roadmapRepaceMatch && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const course = await featureStore.getCourse(uid, decodeURIComponent(roadmapRepaceMatch[1]));
+      if (!course) { fail(res, 404, 'NOT_FOUND', 'Notebook not found'); return true; }
+      const body = await readJsonBody(req);
+      const [roadmap, masteryMap, events, prefs] = await Promise.all([
+        featureStore.getNotebookRoadmap(uid, course.id),
+        typeof featureStore.getCourseMasteryMap === 'function' ? featureStore.getCourseMasteryMap(uid, course.name) : {},
+        featureStore.listEvents(uid).catch(() => []),
+        featureStore.getPreferences(uid).catch(() => null),
+      ]);
+      const result = repaceRoadmapForCatchUp({
+        roadmap,
+        masteryMap,
+        events,
+        preferences: prefs || {},
+        courseName: course.name,
+        targetDays: body.target_days ?? null,
+        targetWeeks: body.target_weeks ?? null,
+        todayStr: body.today || formatLocalDate(),
+      });
+      if (result.error) { fail(res, 422, result.error, result.message); return true; }
+      if (body.apply === true && result.preview_roadmap) {
+        const saved = await featureStore.saveNotebookRoadmap(uid, course.id, result.preview_roadmap);
+        sendJson(res, 200, { ...result, applied: true, roadmap: saved });
+        return true;
+      }
+      sendJson(res, 200, { ...result, applied: false });
       return true;
     }
 
@@ -1257,14 +1640,34 @@ export function createApiRouter({
 
       let adaptiveUpdate = null;
       if (qcCourse && (body.node_id || qcConcept)) {
+        const cid = String(body.node_id || conceptNodeId(qcCourse, qcConcept || 'Concept'));
+        let effectiveScore = updatedNode ? updatedNode.mastery_score : graded.correct ? 0.9 : 0.4;
+        if (typeof featureStore.getCourseMasteryMap === 'function' && typeof featureStore.saveConceptMastery === 'function') {
+          const mMap = await featureStore.getCourseMasteryMap(uid, qcCourse);
+          const qcMisc = graded.correct ? null : classifyMisconception({
+            item: { type: isWrittenAnswer ? 'short' : 'mcq', concept: qcConcept },
+            graded,
+            studentAnswer: isWrittenAnswer ? body.student_answer : body.selected_index,
+          });
+          const bkt = updateBktMastery(mMap[cid] || null, {
+            correct: Boolean(graded.correct),
+            difficulty: isWrittenAnswer ? 2 : 1,
+            questionType: isWrittenAnswer ? 'short' : 'mcq',
+            misconception: qcMisc,
+            conceptId: cid,
+            title: qcConcept || String(body.node_id),
+          });
+          await featureStore.saveConceptMastery(uid, qcCourse, cid, bkt.record);
+          effectiveScore = bkt.after.effective_mastery;
+        }
         adaptiveUpdate = await applyAdaptiveMasteryUpdate({
           userId: uid,
           courseTag: qcCourse,
           topicOutcomes: [
             {
-              id: body.node_id || (note ? `note_${note.id}` : null),
+              id: body.node_id || (note ? `note_${note.id}` : cid),
               title: qcConcept || String(body.node_id),
-              score: updatedNode ? updatedNode.mastery_score : graded.correct ? 0.9 : 0.4,
+              score: effectiveScore,
             },
           ],
           featureStore,

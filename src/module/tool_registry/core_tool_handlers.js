@@ -184,10 +184,28 @@ export function createCoreToolHandlers({
      */
     async [CORE_TOOL_NAMES.GENERATE_PRACTICE_QUIZ](args, context) {
       const quizId = `quiz_${Date.now()}`;
+      const courseTag = context.courseTag || 'GENERAL';
+      let adaptiveMeta = null;
+      if (featureStore && typeof featureStore.getCourseMasteryMap === 'function' && context.userId) {
+        const mMap = await featureStore.getCourseMasteryMap(context.userId, courseTag).catch(() => ({}));
+        const entries = Object.values(mMap || {});
+        if (entries.length) {
+          const weak = entries.filter((r) => Number(r.p_known ?? 0.5) < 0.6).map((r) => r.title).slice(0, 3);
+          const avg = entries.reduce((s, r) => s + Number(r.p_known ?? 0.5), 0) / entries.length;
+          adaptiveMeta = {
+            course_tag: courseTag,
+            recommended_difficulty: avg < 0.45 ? 1 : avg <= 0.75 ? 2 : 3,
+            targeted_weak_topics: weak,
+          };
+        }
+      }
+
       const rawQuestions = (Array.isArray(args.questions) ? args.questions : []).map(
         (q, idx) => ({
           id: q.id || `q_${idx + 1}`,
           topic_id: q.topic_id || null,
+          concept: q.concept || args.topic || courseTag,
+          difficulty: q.difficulty ?? adaptiveMeta?.recommended_difficulty ?? 2,
           question: q.question,
           options: Array.isArray(q.options) ? q.options : [],
           answer_index: Number(q.answer_index ?? 0),
@@ -203,9 +221,15 @@ export function createCoreToolHandlers({
 
       let quizPayload = {
         quiz_id: quizId,
+        course_tag: courseTag,
         topic: args.topic,
-        questions: verifiedQuestions,
+        questions: verifiedQuestions.map((vq, idx) => ({
+          ...vq,
+          concept: rawQuestions[idx]?.concept || args.topic || courseTag,
+          difficulty: rawQuestions[idx]?.difficulty ?? 2,
+        })),
         verification: verificationSummary,
+        ...(adaptiveMeta ? { adaptive_context: adaptiveMeta } : {}),
       };
 
       if (storagePort && typeof storagePort.saveQuiz === 'function') {
