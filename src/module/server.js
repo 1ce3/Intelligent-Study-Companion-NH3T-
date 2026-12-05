@@ -24,7 +24,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
 import { resolve as resolvePath, extname, sep as pathSep } from 'node:path';
 import { runAgentChatTurn } from './agent_orchestrator/agent_runner_loop.js';
-import { QuotaExceededError } from './agent_orchestrator/context_hydrator.js';
+import { QuotaExceededError, checkRemainingTokens } from './agent_orchestrator/context_hydrator.js';
 import { formatSSEPacket } from './agent_orchestrator/sse_stream_emitter.js';
 import { createToolRegistry } from './tool_registry/core_tool_handlers.js';
 import { createKnowledgeGraphEngine } from './knowledge_graph/auto_linker.js';
@@ -215,14 +215,60 @@ export function createAppServer({
   const chatRateLimiter = createPerUserRateLimiter({ cachePort: cache, maxRequests: chatRateLimitMax, windowSeconds: 60 });
   const sessionUserId = (req) => verifySessionToken(parseCookies(req.headers.cookie)[SESSION_COOKIE], secret);
   const publicUser = (u) => ({ id: u.user_id, display_name: u.display_name, email: u.email });
+  /**
+   * Wraps any background LLM client (roadmap, concept explain, AI written grading, recommendations)
+   * with token quota pre-flight check + post-flight `incrementUserTokens`.
+   * If quota is exhausted, returns `null` so callers gracefully fall back to deterministic algorithms.
+   */
+  async function meterBackgroundClient(rawClient, uid) {
+    if (!rawClient || typeof rawClient.streamChatStep !== 'function') return null;
+    if (!uid) return rawClient;
+    if (typeof storage.getUserQuota === 'function') {
+      try {
+        await checkRemainingTokens(storage, uid, 100, 0);
+      } catch (err) {
+        if (err instanceof QuotaExceededError) return null; // seamless algorithmic fallback!
+      }
+    }
+    return {
+      ...rawClient,
+      async *streamChatStep(args) {
+        let reportedTokens = 0;
+        let outChars = 0;
+        const promptChars = Array.isArray(args?.messages)
+          ? args.messages.reduce((s, m) => s + String(m?.content || '').length, 0)
+          : 0;
+        try {
+          for await (const ch of rawClient.streamChatStep(args)) {
+            if (ch?.type === 'text_delta' && typeof ch.delta === 'string') outChars += ch.delta.length;
+            if (ch?.type === 'usage' && ch.usage) {
+              reportedTokens += Number(
+                ch.usage.total_tokens ?? (Number(ch.usage.prompt_tokens || 0) + Number(ch.usage.completion_tokens || 0))
+              );
+            }
+            yield ch;
+          }
+        } finally {
+          const delta = reportedTokens > 0
+            ? reportedTokens
+            : (outChars > 0 ? Math.ceil((promptChars + outChars) / 4) : 0);
+          if (delta > 0 && typeof storage.incrementUserTokens === 'function') {
+            storage.incrementUserTokens(uid, delta).catch(() => {});
+          }
+        }
+      },
+    };
+  }
+
   const handleApiRoute = createApiRouter({
     storage,
     featureStore,
     aiClient,
-    // client LLM cho việc nền (vd. dựng roadmap): theo route admin cấu hình; không có route -> aiClient cố định (test) hoặc null
-    getAiClient: async (role) => {
+    // Metered LLM client for background tasks: enforces quota & increments tokens_used; returns null at 0 quota for graceful fallback.
+    getAiClient: async (role, opts = {}) => {
       const cfg = await runtime.get();
-      return cfg.routes?.default ? createRoutedClient({ config: cfg, role }) : aiClient;
+      const raw = cfg.routes?.default ? createRoutedClient({ config: cfg, role }) : aiClient;
+      return opts?.userId ? meterBackgroundClient(raw, opts.userId) : raw;
     },
     knowledgeGraphEngine,
     sessionSecret: secret,
@@ -233,11 +279,14 @@ export function createAppServer({
   });
 
   /** Routed client from DB/.env config, else the fixed aiClient wrapped with the same context injection. */
-  async function clientForTurn({ message, model, systemContext, onRoute }) {
+  async function clientForTurn({ message, model, systemContext, onRoute, userId: turnUid = null }) {
     const cfg = await runtime.get();
     storage.setDefaultTokenLimit?.(cfg.quotaDefaults?.token_limit ?? null);
     if (cfg.routes?.default) {
-      const { role, reason } = await pickRole(cfg, message, model);
+      const onUsage = turnUid && typeof storage.incrementUserTokens === 'function'
+        ? (delta) => { if (delta > 0) storage.incrementUserTokens(turnUid, delta).catch(() => {}); }
+        : null;
+      const { role, reason } = await pickRole(cfg, message, model, { onUsage });
       const client = createRoutedClient({ config: cfg, role, systemContext, onRoute });
       return client && { client, reason };
     }
@@ -347,7 +396,7 @@ export function createAppServer({
     const onRoute = (info) => {
       if (res.headersSent && !res.writableEnded) res.write(formatSSEPacket('route', info));
     };
-    const turn = await clientForTurn({ message, model, systemContext, onRoute });
+    const turn = await clientForTurn({ message, model, systemContext, onRoute, userId: turnUserId });
     if (!turn) {
       return fail(res, 503, 'LLM_NOT_CONFIGURED', 'The AI model is not configured on the server (ask an admin to set a default model and key).');
     }
@@ -358,6 +407,7 @@ export function createAppServer({
     let adaptiveContext = null;
     let resourceNames = [];
     let customInstructions = null;
+    let userLanguage = 'auto';
     if (signedInId) {
       const [prefs, courseObj, roadmap, courseSources, sessionPlan, userEvents, adaptiveProfile] = await Promise.all([
         featureStore.getPreferences(signedInId),
@@ -376,6 +426,7 @@ export function createAppServer({
             })
           : null,
       ]);
+      userLanguage = prefs?.profile?.language || 'auto';
       const scheduleStatus = assessRoadmapScheduleDrift({ roadmap, events: userEvents, courseName: courseTag });
       roadmapContext = formatRoadmapForSystemPrompt(roadmap, lessonId, scheduleStatus);
       adaptiveContext = formatAdaptivePromptBlock(adaptiveProfile);
@@ -433,7 +484,9 @@ export function createAppServer({
         adaptiveContext,
         resourceNames,
         customInstructions,
+        userLanguage,
         conceptHighlighter,
+        knowledgeGraphEngine,
         ports: { storage, cache, aiClient: turn.client },
         toolRegistry,
         httpResponse: res,

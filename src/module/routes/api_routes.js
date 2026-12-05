@@ -11,6 +11,7 @@
 import { ingestDocument, parseMultipartFormData } from '../rag/document_ingestor.js';
 import { generateNotebookRoadmap, loadRoadmapMaterial, RoadmapDeclined, assessRoadmapScheduleDrift } from '../roadmap/roadmap_generator.js';
 import { findMaterial } from '../external_hub/material_finder.js';
+import { slugifyConceptId, detectLanguage, extractLocalDefinition } from '../i18n/index.js';
 import {
   buildWeeklyDraft,
   validateDraftItem,
@@ -94,7 +95,7 @@ export function createApiRouter({
       const rm = await featureStore.getNotebookRoadmap(uid, course.id).catch(() => null);
       const topics = (rm?.lessons || []).filter((l) => l.status !== 'done').slice(0, 3).map((l) => l.title);
       if (!topics.length) topics.push(course.goal || course.name);
-      const llm = getAiClient ? await getAiClient('default').catch(() => null) : aiClient;
+      const llm = getAiClient ? await getAiClient('default', { userId: uid }).catch(() => null) : aiClient;
       const result = await findMaterial({ course: course.name, topics, aiClient: llm });
       await featureStore.saveMaterials(uid, course.name, result);
     })().catch((err) => console.warn('[materials] refresh failed:', err.message)).finally(() => materialJobs.delete(key));
@@ -191,7 +192,7 @@ export function createApiRouter({
         sourceIds: Array.isArray(body.source_ids) ? body.source_ids : null,
         lessonListText: sanitizePlainText(body.lesson_list || '', { maxLength: 8000 }),
       });
-      const llm = body.use_llm === false ? null : (getAiClient ? await getAiClient('planning').catch(() => null) : aiClient);
+      const llm = body.use_llm === false ? null : (getAiClient ? await getAiClient('planning', { userId: uid }).catch(() => null) : aiClient);
 
       let roadmap;
       try {
@@ -205,6 +206,7 @@ export function createApiRouter({
           daysPerWeek: Number(body.days_per_week || 3),
           aiClient: llm,
           existingRoadmap,
+          preferAlgorithmic: body.use_llm !== true,
         });
       } catch (err) {
         if (err instanceof RoadmapDeclined) { fail(res, 422, err.code, err.message); return true; }
@@ -770,20 +772,25 @@ export function createApiRouter({
         }
       }
 
-      // Detect language from context + term (Vietnamese diacritics -> concise Vietnamese definition)
-      const isVietnamese = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(
-        `${term} ${contextSnippet}`
-      );
-      const lang = isVietnamese ? 'vi' : 'en';
+      // 1b. Local-first definition waterfall (0 LLM tokens!): extract explicit definition from current reply context
+      const localDef = extractLocalDefinition(term, contextSnippet);
+      if (localDef && localDef.length >= 20) {
+        sendJson(res, 200, { term, explanation: localDef, source: 'local_context', cached: false });
+        return true;
+      }
+
+      // Detect language from context + term (uses i18n detector)
+      const lang = detectLanguage(`${term} ${contextSnippet}`);
+      const isVietnamese = lang === 'vi';
       const cacheKey = `${lang}:${courseTag.toLowerCase() || 'general'}:${term.toLowerCase()}`;
       if (conceptExplainCache.has(cacheKey)) {
         sendJson(res, 200, { term, explanation: conceptExplainCache.get(cacheKey), source: 'cache', cached: true });
         return true;
       }
 
-      // 2. Call the fast LLM route on-demand for a crisp 1-2 sentence definition
+      // 2. Call the fast metered LLM route on-demand ONLY when no local note or inline definition exists
       let explanation = '';
-      const llm = getAiClient ? await getAiClient('default').catch(() => null) : aiClient;
+      const llm = getAiClient ? await getAiClient('default', { userId: uid }).catch(() => null) : aiClient;
       if (llm && typeof llm.streamChatStep === 'function') {
         try {
           const langName = isVietnamese ? 'Vietnamese' : 'English';
@@ -869,7 +876,7 @@ export function createApiRouter({
           userId: uid,
           courseTag: notebook,
           node: {
-            id: `concept_${term.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`,
+            id: slugifyConceptId(term),
             node_type: 'topic',
             title: term,
             content: explanation,
@@ -1121,7 +1128,10 @@ export function createApiRouter({
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
       const courseKey = sanitizePlainText(body.course || body.course_id || 'GENERAL', { maxLength: 100 });
-      const roadmap = await featureStore.getNotebookRoadmap(uid, courseKey);
+      const [roadmap, prefs] = await Promise.all([
+        featureStore.getNotebookRoadmap(uid, courseKey),
+        featureStore.getPreferences(uid).catch(() => null),
+      ]);
       const notes = await featureStore.listNotes(uid, { courseTag: roadmap?.course_tag || courseKey });
       const form = ['mcq', 'quiz', 'truefalse', 'short', 'connect', 'flashcards', 'mix'].includes(body.form)
         ? body.form
@@ -1134,6 +1144,7 @@ export function createApiRouter({
         count: Number(body.count || 8),
         ratio: body.ratio || undefined,
         trigger: body.trigger === 'planned_test' ? 'planned_test' : 'user_choice',
+        language: prefs?.profile?.language || 'auto',
       });
       sendJson(res, 201, reviewSet);
       return true;
@@ -1146,7 +1157,7 @@ export function createApiRouter({
       const items = Array.isArray(body.items) ? body.items : [];
       const hasShort = items.some((it) => it?.type === 'short');
       const llm = hasShort
-        ? (getAiClient ? await getAiClient('default').catch(() => null) : aiClient)
+        ? (getAiClient ? await getAiClient('default', { userId: uid }).catch(() => null) : aiClient)
         : null;
       const result = await gradeReviewSetWithAI({
         items,
@@ -1212,7 +1223,7 @@ export function createApiRouter({
       // For written answers that aren't already an exact formula/value match, use AI semantic grading
       // so valid paraphrases in English or Vietnamese are graded fairly with tailored feedback!
       if (isWrittenAnswer && graded.match_type !== 'exact' && graded.match_type !== 'numeric_tolerance' && graded.match_type !== 'algebraic_equivalence' && graded.match_type !== 'si_unit_equivalence') {
-        const llm = getAiClient ? await getAiClient('default').catch(() => null) : aiClient;
+        const llm = getAiClient ? await getAiClient('default', { userId: uid }).catch(() => null) : aiClient;
         if (llm) {
           const aiMap = await gradeWrittenAnswersWithAI({
             aiClient: llm,

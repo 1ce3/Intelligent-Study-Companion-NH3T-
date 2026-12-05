@@ -16,6 +16,8 @@
  */
 
 import pg from 'pg';
+import { chunkDocumentPages } from '../rag/text_compressor.js';
+import { combinedStopWords, foldVietnamese } from '../i18n/index.js';
 const { Pool } = pg;
 
 // users.is_admin arrives with migration 002; to_jsonb keeps these queries valid before it is applied.
@@ -342,11 +344,21 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
         }));
       }
 
-      // Chưa có embedding: tìm theo TỪ (trước đây cả câu hỏi phải nằm nguyên văn trong trang nên gần như không bao giờ khớp).
-      // Xếp hạng = số từ của câu hỏi có trong trang.
-      const STOP = new Set(['the', 'and', 'for', 'what', 'how', 'why', 'with', 'this', 'that', 'are', 'is', 'của', 'và', 'là', 'gì', 'cho', 'các', 'những', 'trong', 'được', 'một']);
-      const words = [...new Set(String(queryText || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => (w.length >= 3 || /[^\x00-\x7f]/.test(w)) && !STOP.has(w)))].slice(0, 12)   // từ tiếng Việt có dấu thường chỉ 2 chữ
-        .map((w) => w.replace(/[\\%_]/g, (ch) => `\\${ch}`));
+      // Chưa có embedding: tìm theo TỪ (Unicode NFC + tiếng Việt có/không dấu, bỏ từ nối EN+VI).
+      // Xếp hạng = số từ khớp trong đoạn (đoạn ~650 ký tự đã chia nhỏ khi tải lên).
+      const STOP = combinedStopWords();
+      const rawWords = String(queryText || '')
+        .normalize('NFC')
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter((w) => (w.length >= 3 || (/[^\x00-\x7f]/.test(w) && w.length >= 2)) && !STOP.has(w));
+      const wordSet = new Set();
+      for (const w of rawWords) {
+        wordSet.add(w);
+        const folded = foldVietnamese(w);
+        if (folded && folded !== w && folded.length >= 3 && !STOP.has(folded)) wordSet.add(folded);
+      }
+      const words = [...wordSet].slice(0, 14).map((w) => w.replace(/[\\%_]/g, (ch) => `\\${ch}`));
       if (!words.length) return [];
       const rows = await query(
         `SELECT dc.chunk_id, dc.document_id, d.source_id, dc.course_tag, dc.file_name, dc.page_number, dc.content_text, s.score
@@ -538,6 +550,16 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
       )]);
       const nodes = rows.map((r) => ({ ...r, mastery_score: r.metadata?.mastery_score ?? null, content: r.metadata?.content || '', tags: r.metadata?.tags || [] }));
       return { nodes, edges };
+    },
+
+    /** Single-query fetch of all graph nodes across all courses for a user (avoids N-course fan-out). */
+    async getAllGraphNodes(userId) {
+      const rows = await query(
+        `SELECT node_id AS id, node_type, title, course_tag, metadata, x, y, width, height, color, updated_at
+         FROM graph_nodes WHERE user_id = $1`,
+        [userId]
+      );
+      return rows.map((r) => ({ ...r, mastery_score: r.metadata?.mastery_score ?? null, content: r.metadata?.content || '', tags: r.metadata?.tags || [] }));
     },
 
     // ── Personal data: /api/me/preferences · /layout · /avatar (migration 001) ──
@@ -900,13 +922,15 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
             `INSERT INTO source_pages (source_id, user_id, page_number, text) VALUES ($1, $2, $3, $4)`,
             [sourceId, userId, i + 1, src.pages[i]]
           );
-          if (src.pages[i].trim()) {
-            await client.query(
-              `INSERT INTO document_chunks (document_id, user_id, course_tag, file_name, page_number, content_text)
-               VALUES ($1, $2, $3, $4, $5, $6)`,
-              [doc.rows[0].document_id, userId, tag, src.fileName, i + 1, src.pages[i]]
-            );
-          }
+        }
+        // Paragraph-aware ~650-char overlapping chunks so .txt/.md/.docx and dense PDF pages are fully searchable
+        const chunks = chunkDocumentPages(src.pages, { maxChunkChars: 650, overlapChars: 100 });
+        for (const ch of chunks) {
+          await client.query(
+            `INSERT INTO document_chunks (document_id, user_id, course_tag, file_name, page_number, content_text)
+             VALUES ($1, $2, $3, $4, $5, $6)`,
+            [doc.rows[0].document_id, userId, tag, src.fileName, ch.page_number, ch.content_text]
+          );
         }
         return sourceOut({ ...rows[0], course: src.course?.name ?? null });
       });

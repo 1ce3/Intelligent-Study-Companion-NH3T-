@@ -10,6 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_USER_PREFERENCES } from '../storage/feature_store.js';
 import { dayWindows, normalizeStudy, isValidAvailability, studyError, SESSION_CHOICES, DAILY_MIN, DAILY_MAX } from './study_prefs.js';
+import { getAllLangPacks } from '../i18n/index.js';
 
 export const PLAN_DAYS = 7;
 export const ALLOWED_SESSION_MINUTES = SESSION_CHOICES;
@@ -228,21 +229,22 @@ function createCalendarAllocator({ days, todayStr, nowMinutes, availability, max
 }
 
 /**
- * Parses lightweight explicit constraints from the optional weekly `note` field
- * (e.g. "away on Sunday", "busy Thursday").
+ * Parses lightweight explicit constraints from the optional weekly `note` field (EN + VI),
+ * e.g. "away on Sunday", "busy Thursday", "bận thứ 5", "nghỉ Chủ nhật", "không học t7".
  */
 function applyNoteBlockedDays(availability, note = '') {
-  const lower = String(note || '').toLowerCase();
+  const lower = String(note || '').normalize('NFC').toLowerCase();
   if (!lower) return availability;
-  const dayAliases = [
-    ['monday', 'mon'], ['tuesday', 'tue'], ['wednesday', 'wed'], ['thursday', 'thu'],
-    ['friday', 'fri'], ['saturday', 'sat'], ['sunday', 'sun'],
-  ];
   const next = availability.map((d) => [...d]);
-  dayAliases.forEach((aliases, idx) => {
-    const pattern = new RegExp(`(?:away|busy|off|no study|skip)\\s+(?:on\\s+)?(?:${aliases.join('|')})\\b`, 'i');
-    if (pattern.test(lower)) next[idx] = [];
-  });
+  for (const pack of getAllLangPacks()) {
+    const cfg = pack.plannerBusyDays;
+    if (!cfg || !Array.isArray(cfg.days)) continue;
+    cfg.days.forEach((aliases, idx) => {
+      const escaped = aliases.map((a) => a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+      const pattern = new RegExp(`${cfg.verbs}\\s+(?:on\\s+|vào\\s+|ngày\\s+)?(?:${escaped})(?=$|[^\\p{L}\\p{N}])`, 'iu');
+      if (pattern.test(lower)) next[idx] = [];
+    });
+  }
   return next;
 }
 

@@ -14,6 +14,7 @@
  */
 
 import { createOpenAICompatibleClient } from '../dev_adapters/openai_compatible_client.js';
+import { getAllLangPacks } from '../i18n/index.js';
 
 export const ROLE_LABELS = Object.freeze({
   default: 'Fast answers', reasoning: 'Math & deep reasoning', code: 'Code', vision: 'Images & PDFs',
@@ -22,14 +23,8 @@ export const ROLE_LABELS = Object.freeze({
 const PICKABLE = ['default', 'reasoning', 'code', 'vision', 'planning', 'quiz', 'research'];
 const CLASSIFIER_TIMEOUT_MS = 4000;
 
-// Ordered: first match wins. Kept deliberately small – the log line shows which rule fired so they can be tuned.
-const RULES = [
-  ['quiz', /\b(quiz(zes)?|flash ?cards?|practice (questions?|test)|test me|mcqs?|multiple[- ]choice)\b/i],
-  ['planning', /\b(study plan|schedule|timetable|plan (my|the|a|for)|deadline|calendar|revision plan|roadmap)\b/i],
-  ['code', /```|\b(code|coding|debug|bug|stack ?trace|compile|python|javascript|typescript|java|c\+\+|sql|regex|algorithm|function\s*\()/i],
-  ['reasoning', /[∫∑√π≤≥≠]|\\(frac|int|sum|sqrt)|\b(prove|proof|derivative|differentiate|integral|integrate|equation|solve for|theorem|matrix|eigen|probability|limit of|lemma)\b/i],
-  ['research', /\b(research|literature review|find (papers|studies|sources)|latest (news|studies|research))\b/i],
-];
+// Bilingual (EN + VI) ordered rules from src/module/i18n/ — avoids extra 1–4s LLM classifier calls on Vietnamese & common English messages!
+const RULES = getAllLangPacks().flatMap((pack) => pack.routerRules || []);
 
 /** Rule-based role, or null. */
 export function ruleRole(message) {
@@ -52,7 +47,7 @@ function clientFor(config, role) {
 }
 
 /** One non-streamed-to-user classifier step on the `router` route. → role | null */
-async function classify(config, message) {
+async function classify(config, message, { onUsage = null } = {}) {
   const c = clientFor(config, 'router');
   if (!c) return null;
   const roles = PICKABLE.filter((r) => config.routes[r]);
@@ -61,8 +56,24 @@ async function classify(config, message) {
     { role: 'user', content: message.slice(0, 2000) },
   ];
   let text = '';
-  const run = (async () => { for await (const ch of c.client.streamChatStep({ messages: prompt, tools: [] })) if (ch.type === 'text_delta') text += ch.delta; })();
-  await Promise.race([run, new Promise((_, rej) => setTimeout(() => rej(new Error('classifier timeout')), CLASSIFIER_TIMEOUT_MS))]);
+  let reportedTokens = 0;
+  const promptChars = prompt.reduce((s, m) => s + m.content.length, 0);
+  const run = (async () => {
+    for await (const ch of c.client.streamChatStep({ messages: prompt, tools: [] })) {
+      if (ch.type === 'text_delta') text += ch.delta;
+      if (ch.type === 'usage' && ch.usage) {
+        reportedTokens += Number(
+          ch.usage.total_tokens ?? (Number(ch.usage.prompt_tokens || 0) + Number(ch.usage.completion_tokens || 0))
+        );
+      }
+    }
+  })();
+  try {
+    await Promise.race([run, new Promise((_, rej) => setTimeout(() => rej(new Error('classifier timeout')), CLASSIFIER_TIMEOUT_MS))]);
+  } finally {
+    const delta = reportedTokens > 0 ? reportedTokens : (text.length > 0 ? Math.ceil((promptChars + text.length) / 4) : 0);
+    if (delta > 0 && typeof onUsage === 'function') onUsage(delta);
+  }
   const m = text.match(/"role"\s*:\s*"([a-z_]+)"/);
   return m && roles.includes(m[1]) ? m[1] : null;
 }
@@ -71,14 +82,15 @@ async function classify(config, message) {
  * @param {Object} config - runtime_config.get() result
  * @param {string} message
  * @param {string} [requested] - chat picker value: 'auto' | a role id
+ * @param {Object} [opts] - optional { onUsage } callback for metering classifier tokens
  * @returns {Promise<{role:string, reason:'picked'|'rule'|'classifier'|'default'}>}
  */
-export async function pickRole(config, message, requested = 'auto') {
+export async function pickRole(config, message, requested = 'auto', { onUsage = null } = {}) {
   if (requested && requested !== 'auto' && PICKABLE.includes(requested) && config.routes[requested]) return { role: requested, reason: 'picked' };
   const r = ruleRole(message);
   if (r && config.routes[r]) return { role: r, reason: 'rule' };
   try {
-    const c = await classify(config, message);
+    const c = await classify(config, message, { onUsage });
     if (c) return { role: c, reason: 'classifier' };
   } catch (err) {
     console.warn(`[router] classifier failed: ${err.message.slice(0, 120)}`);

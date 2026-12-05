@@ -12,6 +12,7 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { checkSubjectAnswerEquivalence } from '../study_and_gamification/quiz_and_diagnostic.js';
 import { prepareFlashcardDeck } from '../study_and_gamification/flashcard_srs.js';
+import { detectLanguage, getLangPack } from '../i18n/index.js';
 
 function deterministicShuffle(arr, seedStr) {
   const out = [...arr];
@@ -45,30 +46,70 @@ export function allocateMixCounts(count = 8, ratio = DEFAULT_MIX_RATIO) {
   return { mcq, connect, short };
 }
 
-function buildItemsFromFacts(facts, form, count, ratio) {
+function buildItemsFromFacts(facts, form, count, ratio, { language = 'auto', extraDistractors = [] } = {}) {
   const pool = facts.length
     ? facts
     : [{ title: 'Core Concept', theory: 'Key foundational principle of the course.', formula: null }];
+
+  const sampleText = pool.slice(0, 5).map((f) => `${f.title} ${f.theory}`).join(' ');
+  const langCode = detectLanguage(sampleText, language);
+  const stems = getLangPack(langCode).reviewStems;
 
   if (form === 'flashcards') {
     const cards = Array.from({ length: count }, (_, i) => {
       const f = pool[i % pool.length];
       return {
-        front: `Explain: ${f.title}`,
-        back: f.formula ? `${f.theory} (Formula: ${f.formula})` : f.theory,
+        front: langCode === 'vi' ? `Giải thích: ${f.title}` : `Explain: ${f.title}`,
+        back: f.formula ? `${f.theory} (${langCode === 'vi' ? 'Công thức' : 'Formula'}: ${f.formula})` : f.theory,
         difficulty: 'medium',
       };
     });
     return prepareFlashcardDeck({ userId: 'review', courseTag: 'GENERAL', topic: 'Review', cards });
   }
 
+  let itemSeq = 0;
+
+  const makeTrueFalse = (f, idx) => {
+    const alt = pool.find((x) => x.title !== f.title && x.theory !== f.theory);
+    const makeFalse = Boolean(alt) && idx % 2 === 1;
+    const shownTheory = makeFalse ? alt.theory.slice(0, 140) : f.theory.slice(0, 140);
+    return {
+      id: `q_tf_${++itemSeq}`,
+      type: 'truefalse',
+      concept: f.title,
+      question: stems.trueFalse(f.title, shownTheory),
+      answer: !makeFalse,
+      explanation: makeFalse
+        ? stems.trueFalseWrong(alt.title, f.title, f.theory)
+        : f.theory,
+    };
+  };
+
+  const makeShort = (f) => ({
+    id: `q_short_${++itemSeq}`,
+    type: 'short',
+    concept: f.title,
+    question: f.formula ? stems.shortFormula(f.title) : stems.shortConcept(f.title),
+    expected_answer: f.formula || f.theory,
+    explanation: f.formula ? stems.shortExpected(f.formula) : f.theory,
+  });
+
   const makeMcq = (f, idx) => {
-    const distractors = pool
-      .filter((x) => x.title !== f.title)
-      .slice(0, 3)
-      .map((x) => x.theory.slice(0, 120));
-    while (distractors.length < 3) {
-      distractors.push(`Unrelated concept definition #${distractors.length + 1}`);
+    const seen = new Set([f.theory.slice(0, 120).trim().toLowerCase()]);
+    const distractors = [];
+    for (const x of [...pool, ...extraDistractors]) {
+      if (!x || x.title === f.title) continue;
+      const cand = String(x.theory || '').trim().slice(0, 120);
+      if (cand.length < 8) continue;
+      const k = cand.toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      distractors.push(cand);
+      if (distractors.length >= 3) break;
+    }
+    // Never emit fake "Unrelated concept definition #1" options! If < 2 real distractors exist, use Short Answer instead.
+    if (distractors.length < 2) {
+      return makeShort(f);
     }
     const tagged = [
       { text: f.theory.slice(0, 120), isCorrect: true },
@@ -77,45 +118,22 @@ function buildItemsFromFacts(facts, form, count, ratio) {
     const shuffled = deterministicShuffle(tagged, `mcq:${f.title}:${idx}`);
     const answerIndex = shuffled.findIndex((o) => o.isCorrect);
     return {
-      id: `q_mcq_${idx + 1}`,
+      id: `q_mcq_${++itemSeq}`,
       type: 'mcq',
       concept: f.title,
-      question: `Which statement best describes "${f.title}"?`,
+      question: stems.mcq(f.title),
       options: shuffled.map((o) => o.text),
       answer_index: answerIndex,
       explanation: f.theory,
     };
   };
 
-  const makeTrueFalse = (f, idx) => {
-    const alt = pool.find((x) => x.title !== f.title && x.theory !== f.theory);
-    const makeFalse = Boolean(alt) && idx % 2 === 1;
-    const shownTheory = makeFalse ? alt.theory.slice(0, 140) : f.theory.slice(0, 140);
-    return {
-      id: `q_tf_${idx + 1}`,
-      type: 'truefalse',
-      concept: f.title,
-      question: `True or False: ${f.title} — ${shownTheory}`,
-      answer: !makeFalse,
-      explanation: makeFalse
-        ? `False — that statement describes "${alt.title}". "${f.title}" actually means: ${f.theory}`
-        : f.theory,
-    };
-  };
-
-  const makeShort = (f, idx) => ({
-    id: `q_short_${idx + 1}`,
-    type: 'short',
-    concept: f.title,
-    question: f.formula
-      ? `Write the formula or value for "${f.title}".`
-      : `Briefly explain "${f.title}" in your own words.`,
-    expected_answer: f.formula || f.theory,
-    explanation: f.formula ? `Expected: ${f.formula}` : f.theory,
-  });
-
   const makeConnect = (idx) => {
-    const slice = pool.slice(0, Math.min(4, Math.max(2, pool.length)));
+    if (pool.length < 2) return makeShort(pool[0]);
+    const size = Math.min(4, pool.length);
+    const offset = (idx * size) % pool.length;
+    const slice = [];
+    for (let k = 0; k < size; k += 1) slice.push(pool[(offset + k) % pool.length]);
     const terms = slice.map((f) => f.title);
     const taggedMeanings = slice.map((f, origIdx) => ({
       origIdx,
@@ -129,10 +147,10 @@ function buildItemsFromFacts(facts, form, count, ratio) {
     const meanings = shuffled.map((m) => m.text);
     const answer = terms.map((_, termIdx) => shuffled.findIndex((m) => m.origIdx === termIdx));
     return {
-      id: `q_conn_${idx + 1}`,
+      id: `q_conn_${++itemSeq}`,
       type: 'connect',
       concept: terms[0],
-      question: 'Match each concept to its correct definition.',
+      question: stems.connect(),
       terms,
       meanings,
       answer,
@@ -147,7 +165,8 @@ function buildItemsFromFacts(facts, form, count, ratio) {
   } else if (form === 'short') {
     for (let i = 0; i < count; i += 1) items.push(makeShort(pool[i % pool.length], i));
   } else if (form === 'connect') {
-    for (let i = 0; i < Math.max(1, Math.min(count, 3)); i += 1) items.push(makeConnect(i));
+    const maxConnect = Math.max(1, Math.min(count, Math.ceil(pool.length / 4), 3));
+    for (let i = 0; i < maxConnect; i += 1) items.push(makeConnect(i));
   } else {
     // Defined-ratio mixed test
     const alloc = allocateMixCounts(count, ratio);
@@ -219,6 +238,7 @@ export function buildReviewSet({
   count = 8,
   ratio = DEFAULT_MIX_RATIO,
   trigger = 'user_choice',
+  language = 'auto',
 }) {
   const facts = [];
   for (const n of notes) {
@@ -233,9 +253,12 @@ export function buildReviewSet({
       facts.push({ title: l.title, theory: l.description || l.title, formula: null });
     }
   }
+  const extraDistractors = (roadmap?.lessons || [])
+    .filter((l) => l && l.description && !facts.some((f) => f.title === l.title))
+    .map((l) => ({ title: l.title, theory: l.description }));
 
   const safeCount = Math.max(1, Math.min(25, Number(count) || 8));
-  const items = buildItemsFromFacts(facts, form, safeCount, ratio);
+  const items = buildItemsFromFacts(facts, form, safeCount, ratio, { language, extraDistractors });
   const allocation = form === 'mix' ? allocateMixCounts(safeCount, ratio) : null;
 
   return {

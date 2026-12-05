@@ -27,6 +27,7 @@ import { isAllowedExternalUrl } from '../security/guardrails.js';
 import { verifyPracticeQuizPayload } from '../security/hallucination_checker.js';
 import { buildAdaptiveLearnerProfile } from '../adaptive/learner_profile.js';
 import { groundLessons, layoutRoadmap, loadRoadmapMaterial, MIN_LESSONS } from '../roadmap/roadmap_generator.js';
+import { compressChunkForQuery } from '../rag/text_compressor.js';
 import { randomUUID } from 'node:crypto';
 
 /**
@@ -89,14 +90,20 @@ export function createCoreToolHandlers({
         });
       }
 
-      const normalizedChunks = (Array.isArray(rawChunks) ? rawChunks : []).map((c) => ({
-        chunk_id: c.chunk_id || c.id || null,
-        source_id: c.source_id || null,   // để trích dẫn mở đúng tệp (cite_sources / khung xem)
-        file: c.file || c.file_name || 'LectureNotes.pdf',
-        page: Number(c.page ?? c.page_number ?? 1),
-        // mỗi "chunk" hiện là cả một trang PDF: cắt bớt để mỗi lần tìm không gửi hàng nghìn token cho mô hình
-        excerpt: String(c.excerpt ?? c.content_text ?? '').slice(0, 1500),
-      }));
+      const normalizedChunks = (Array.isArray(rawChunks) ? rawChunks : []).map((c) => {
+        const rawText = String(c.excerpt ?? c.content_text ?? '').normalize('NFC').trim();
+        // Extractive query-focused compression (~480 chars vs 1,500 chars/page -> ~68% fewer RAG tokens!)
+        // `raw_excerpt` is kept internally for exact citation span alignment and stripped before LLM serialization.
+        const compressed = compressChunkForQuery(rawText, args.query, { maxChars: 480 });
+        return {
+          chunk_id: c.chunk_id || c.id || null,
+          source_id: c.source_id || null,   // để trích dẫn mở đúng tệp (cite_sources / khung xem)
+          file: c.file || c.file_name || 'LectureNotes.pdf',
+          page: Number(c.page ?? c.page_number ?? 1),
+          excerpt: compressed,
+          raw_excerpt: rawText.slice(0, 1500),
+        };
+      });
 
       return {
         course_tag: courseTag,

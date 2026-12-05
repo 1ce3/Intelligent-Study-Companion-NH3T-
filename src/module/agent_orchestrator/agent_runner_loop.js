@@ -22,6 +22,8 @@ import {
 import { formatSafeToolMessageContent } from './rag_delimiter_guard.js';
 import { createSSEWriter } from './sse_stream_emitter.js';
 import { verifyAssistantReply } from '../security/hallucination_checker.js';
+import { extractDeterministicCitations } from '../rag/text_compressor.js';
+import { slugifyConceptId } from '../i18n/index.js';
 
 export const MAX_ITERATIONS = 5;
 export const MAX_SEARCHES_PER_TURN = 2;
@@ -185,7 +187,9 @@ export async function runAgentChatTurn({
   adaptiveContext = null,
   resourceNames = [],
   customInstructions = null,
+  userLanguage = 'auto',
   conceptHighlighter = null,
+  knowledgeGraphEngine = null,
   ports,
   toolRegistry,
   httpResponse = null,
@@ -232,6 +236,7 @@ export async function runAgentChatTurn({
     adaptiveContext,
     resourceNames,
     customInstructions,
+    userLanguage,
   });
 
   const userMsgRecord = await appendAndCacheMessage({
@@ -248,24 +253,44 @@ export async function runAgentChatTurn({
   });
   messages.push(userMsgRecord);
 
-  // Chat ngoài notebook (General) không dùng tệp / roadmap / bản đồ: bớt các công cụ đó để mỗi bước nhẹ hơn
-  // (định nghĩa công cụ đi kèm MỌI bước; nhà cung cấp gói miễn phí giới hạn ~8k token / phút).
+  // Intent-gated tool selection (EN + VI):
+  // - Cuts ~60–75% of schema tokens on normal turns by only attaching heavy optional tools when user intent matches.
+  // - `cite_sources` and `remember_concepts` are replaced by deterministic post-turn server algorithms (0 extra LLM calls!).
   const NOTEBOOK_ONLY_TOOLS = new Set(['search_study_materials', 'cite_sources', 'generate_study_roadmap', 'complete_roadmap_lesson',
     'set_session_checklist', 'update_session_checklist', 'remember_concepts', 'record_learning_note', 'export_dot_map']);
   const LESSON_ONLY_TOOLS = new Set(['set_session_checklist', 'update_session_checklist', 'complete_roadmap_lesson']);
-  const inNotebook = courseTag && String(courseTag).toUpperCase() !== 'GENERAL';
+  const SERVER_HANDLED_TOOLS = new Set(['cite_sources', 'remember_concepts']);
+  const INTENT_GATED_TOOLS = {
+    create_flashcards: /(?:flash ?cards?|make cards?|thẻ ghi nhớ|tạo thẻ|ôn thẻ)/iu,
+    generate_practice_quiz: /(?:quiz(?:zes)?|practice (?:questions?|test)|test me|mcqs?|trắc nghiệm|câu hỏi ôn|bài kiểm tra|kiểm tra nhanh|đố vui)/iu,
+    create_visual: /(?:diagram|chart|graph|plot|draw|visual|timeline|flow ?chart|mind ?map|illustrat|sơ đồ|biểu đồ|vẽ |hình minh họa|trực quan)/iu,
+    generate_study_roadmap: /(?:roadmap|study plan|lộ trình|kế hoạch học)/iu,
+    complete_roadmap_lesson: /(?:mark.*done|finish.*lesson|complete.*lesson|đánh dấu.*xong|hoàn thành bài)/iu,
+    export_dot_map: /(?:dot ?map|knowledge map|concept map|show (?:me |my |the )?map|open (?:the |my )?map|bản đồ|sơ đồ khái niệm)/iu,
+  };
+  const msgIntentText = String(userMessage || '');
+  const inNotebook = Boolean(courseTag && String(courseTag).toUpperCase() !== 'GENERAL');
+  const hasResources = Array.isArray(resourceNames) && resourceNames.length > 0;
   const publicTools =
     (toolRegistry && typeof toolRegistry.getPublicToolSchemas === 'function'
       ? toolRegistry.getPublicToolSchemas()
-      : []).filter((t) => (inNotebook || !NOTEBOOK_ONLY_TOOLS.has(t.name))
-        // checklist buổi học / tick bài chỉ dùng khi đang học một bài (Tutor hoặc có lesson_id): chế độ Answer không cần
-        && (mode === 'tutor' || lessonId || !LESSON_ONLY_TOOLS.has(t.name)));
+      : []).filter((t) => {
+        if (SERVER_HANDLED_TOOLS.has(t.name)) return false;
+        if (!inNotebook && NOTEBOOK_ONLY_TOOLS.has(t.name)) return false;
+        if (t.name === 'search_study_materials' && !hasResources && !normalizedSourceIds?.length) return false;
+        if (LESSON_ONLY_TOOLS.has(t.name) && !(mode === 'tutor' || lessonId)) return false;
+        if (t.name === 'record_learning_note' && mode !== 'tutor') return false;
+        const gate = INTENT_GATED_TOOLS[t.name];
+        if (gate && !gate.test(msgIntentText)) return false;
+        return true;
+      });
 
   let iterations = 0;
   let searchesThisTurn = 0;
   let finishReason = 'stop';
   let finalAnswerProduced = false;
   let ragCalled = false;
+  let citedManually = false;
   const retrievedChunks = [];
   let hallucinationReport = null;
 
@@ -355,6 +380,18 @@ export async function runAgentChatTurn({
         finalAnswerProduced = true;
         finishReason = 'stop';
 
+        // Deterministic Citation Alignment (replaces extra `cite_sources` LLM round-trip: 0 tokens, < 5 ms!)
+        if (ragCalled && retrievedChunks.length > 0 && !citedManually && assistantTextBuffer.trim()) {
+          try {
+            const autoCitations = extractDeterministicCitations(assistantTextBuffer, retrievedChunks, { maxCitations: 4 });
+            if (autoCitations.length > 0) {
+              sseWriter.emitToolEnd(`auto_cite_${Date.now()}`, 'cite_sources', 'success', { citations: autoCitations }, 1);
+            }
+          } catch {
+            // Citation extraction must never fail the chat stream
+          }
+        }
+
         // Layers 2–4 Deterministic Hallucination Check (citations, RAG grounding, inline arithmetic, URL whitelist)
         if (assistantTextBuffer.trim()) {
           try {
@@ -380,6 +417,7 @@ export async function runAgentChatTurn({
         }
 
         // Aho-Corasick Concept Highlighter v2 & Coursera-style In-Lesson Quick Check
+        // Also deterministically upserts top highlighted concepts to the Knowledge Map (replaces `remember_concepts` LLM tool call!)
         if (
           conceptHighlighter &&
           typeof conceptHighlighter.analyzeReply === 'function' &&
@@ -399,6 +437,23 @@ export async function runAgentChatTurn({
                 concepts: analysis.concept_highlights,
                 known_matches: analysis.known_matches || [],
               });
+              if (inNotebook && knowledgeGraphEngine && typeof knowledgeGraphEngine.ingestNodeWithAutoLinks === 'function') {
+                const topConcepts = analysis.concept_highlights.slice(0, 3);
+                Promise.all(
+                  topConcepts.map((c) =>
+                    knowledgeGraphEngine.ingestNodeWithAutoLinks({
+                      userId,
+                      courseTag,
+                      node: {
+                        id: slugifyConceptId(c.term),
+                        title: c.term,
+                        content: c.short_explanation || '',
+                        node_type: 'concept',
+                      },
+                    }).catch(() => {})
+                  )
+                ).catch(() => {});
+              }
             }
             if (analysis?.in_lesson_quick_check) {
               sseWriter.emitUIWidget('in_lesson_quick_check', {
@@ -498,12 +553,14 @@ export async function runAgentChatTurn({
 
         const executionTimeMs = Date.now() - startTimeMs;
 
-        // Track retrieved RAG chunks for Layers 2 & 3 Hallucination Check
+        // Track retrieved RAG chunks for Layers 2 & 3 Hallucination Check & deterministic citations
         if (toolName === 'search_study_materials' && toolStatus === 'success') {
           ragCalled = true;
           if (Array.isArray(toolResultPayload?.chunks)) {
             retrievedChunks.push(...toolResultPayload.chunks);
           }
+        } else if (toolName === 'cite_sources' && toolStatus === 'success') {
+          citedManually = true;
         }
 
         // Emit tool_end SSE packet (raw excerpts for UI citation chips)

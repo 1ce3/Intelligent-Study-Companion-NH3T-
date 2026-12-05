@@ -14,10 +14,11 @@
 
 import { randomUUID } from 'node:crypto';
 import { buildRankedStudyRoadmap } from '../knowledge_graph/roadmap_ranker.js';
+import { compressMaterialForRoadmap } from '../rag/text_compressor.js';
 
 export const MIN_LESSONS = 3;
 const MAX_LESSONS = 40;
-const MAX_MATERIAL_CHARS = 24_000;   // phần tài liệu gửi cho LLM (syllabus đứng đầu)
+const MAX_MATERIAL_CHARS = 6_000;    // pre-compressed headings/TOC/salient lines (down from 24k raw prose -> -75% tokens!)
 const SYLLABUS_RE = /syllabus|outline|contents|curriculum|schedule|đề cương|mục lục|chương trình|lịch học/i;
 const KEYWORD_RE = /^\s*(?:chapter|lesson|week|unit|module|topic|lecture|session|bài|chương|tuần|phần)\s*\d+[a-z]?\b/i;
 const NUMBERED_RE = /^\s*(\d{1,2})[.)]\s+(\S.*)$/;
@@ -162,14 +163,10 @@ export function headingLessons(material = []) {
 }
 
 async function lessonsFromLLM({ aiClient, material, courseName, goal, timeframe = null, completedTitles = [] }) {
-  let budget = MAX_MATERIAL_CHARS;
-  const blocks = [];
-  for (const m of material) {
-    if (budget <= 0) break;
-    const text = String(m.text).slice(0, budget);
-    budget -= text.length;
-    blocks.push(`<doc name="${m.name.replace(/"/g, "'")}"${m.page ? ` page="${m.page}"` : ''}>\n${text}\n</doc>`);
-  }
+  const compressedMaterial = compressMaterialForRoadmap(material, { maxChars: MAX_MATERIAL_CHARS });
+  const blocks = compressedMaterial.map(
+    (m) => `<doc name="${m.name.replace(/"/g, "'")}"${m.page ? ` page="${m.page}"` : ''}>\n${m.text}\n</doc>`
+  );
   const extraRules = [];
   if (timeframe?.unit === 'days' && timeframe.days >= 1) {
     extraRules.push(`- Short-term target timeline: ${timeframe.days} days (under 3 weeks). Plan day-by-day across ${timeframe.days} days using grounded topics from the documents (do NOT invent topics outside the documents).`);
@@ -390,12 +387,35 @@ export function layoutRoadmap({ courseId, courseName, goal = '', durationWeeks =
  * material: từ loadRoadmapMaterial. aiClient: client LLM (route "planning"), null -> chỉ dò đề mục.
  * Nếu truyền `existingRoadmap`, các mốc đã `done` sẽ được giữ nguyên và chỉ dựng lại phần chưa học.
  */
-export async function generateNotebookRoadmap({ courseId, courseName, goal = '', durationWeeks = null, durationDays = null, material = [], daysPerWeek = 3, aiClient = null, existingRoadmap = null }) {
+export async function generateNotebookRoadmap({ courseId, courseName, goal = '', durationWeeks = null, durationDays = null, material = [], daysPerWeek = 3, aiClient = null, existingRoadmap = null, preferAlgorithmic = false }) {
   const chars = material.reduce((n, m) => n + String(m.text).length, 0);
   if (!chars) throw new RoadmapDeclined();   // ngưỡng thật là ≥ MIN_LESSONS bài có trích dẫn (danh sách dán vào có thể rất ngắn)
   const completedLessons = (existingRoadmap?.lessons || []).filter((l) => l && l.status === 'done');
   const completedTitles = completedLessons.map((l) => l.title).filter(Boolean);
+  const doneSet = new Set(completedTitles.map(norm));
   const timeframe = parseExplicitTimeframe(goal, durationWeeks, durationDays);
+
+  // Algorithm-first waterfall (0 LLM tokens, < 5 ms): when `preferAlgorithmic` is enabled and the files
+  // already contain clean structured syllabus/outline headings, parse deterministically without spending LLM tokens!
+  if (preferAlgorithmic) {
+    const algRaw = headingLessons(material);
+    const { kept: algKept } = groundLessons(algRaw, material);
+    const algRemaining = algKept.filter((l) => !doneSet.has(norm(l.title)));
+    const hasExplicitStructure = algKept.length >= 4 || algKept.filter((l) => KEYWORD_RE.test(l.evidence?.quote || l.title)).length >= MIN_LESSONS;
+    if (hasExplicitStructure && (algRemaining.length >= MIN_LESSONS || (completedLessons.length > 0 && algRemaining.length >= 1))) {
+      return layoutRoadmap({
+        courseId,
+        courseName,
+        goal,
+        durationWeeks,
+        durationDays,
+        lessons: algRemaining,
+        daysPerWeek,
+        origin: 'headings',
+        existingRoadmap,
+      });
+    }
+  }
 
   let proposed = null;
   if (aiClient && typeof aiClient.streamChatStep === 'function') {
@@ -407,7 +427,6 @@ export async function generateNotebookRoadmap({ courseId, courseName, goal = '',
   }
   // LLM lỗi / không có: chỉ dùng đề mục có thật trong tài liệu
   const { kept } = groundLessons(proposed || headingLessons(material), material);
-  const doneSet = new Set(completedTitles.map(norm));
   const remainingKept = kept.filter((l) => !doneSet.has(norm(l.title)));
   if (completedLessons.length === 0 && remainingKept.length < MIN_LESSONS) {
     throw new RoadmapDeclined(`Only ${remainingKept.length} lesson${remainingKept.length === 1 ? '' : 's'} could be traced to your files. ${NEEDS_MATERIAL}`);
