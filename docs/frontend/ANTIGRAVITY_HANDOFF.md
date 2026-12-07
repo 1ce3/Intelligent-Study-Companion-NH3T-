@@ -85,8 +85,8 @@ From [../ui_overhaul_handoff.md](../ui_overhaul_handoff.md) §4. When you finish
 | 5 | **Sign-up copy** | `SignInView.tsx` | `Your name` → `Display name`; inline password hint text. Strength scoring that needs new rules = `TODO(logic)`. | Done (`3ec2673`) |
 | 6 | **Roadmap cards** | `NotebookBoardPanel.tsx` | make the quality card (`Score 100/100 (Grade A)`) and `Document-Grounded` vs `Self-Study Plan` pill visually distinct. Drag-and-drop reorder = `TODO(logic)`; keep the working ↑/↓ buttons. | Done (`9390807`) |
 | 7 | **Feynman recall** | `QuizPanel.tsx` | distraction-free "blank sheet" look, word-count indicator, clear split between `Remembered Well` and `Gaps to Review`. "Retry after peeking" button = `TODO(logic)`. | Done (`030ad18`) |
-| 8 | **Empty states & onboarding** | `TodayView.tsx`, `NotebookBoardPanel.tsx` | show the two paths clearly: "Upload Class Slides/PDF" or "Self-Study Any Skill (No Files Needed)". Wire buttons only to handlers that already exist. | Done |
-| 9 | **PDF viewer controls** | `ReadingDrawer.tsx` | zoom `- / 100% / +` and `Go to page [__]` UI. Keep the `<canvas>` ref and pdfjs worker setup untouched; render/scale wiring = `TODO(logic)`. | Open |
+| 8 | **Empty states & onboarding** | `TodayView.tsx`, `NotebookBoardPanel.tsx` | show the two paths clearly: "Upload Class Slides/PDF" or "Self-Study Any Skill (No Files Needed)". Wire buttons only to handlers that already exist. | Done (`99a0f23`) |
+| 9 | **PDF viewer controls** | `ReadingDrawer.tsx` | zoom `- / 100% / +` and `Go to page [__]` UI. Keep the `<canvas>` ref and pdfjs worker setup untouched; render/scale wiring = `TODO(logic)`. | Done |
 | 10 | **Theme polish** | `aero.css`, `themeTokens.ts` | consolidate tokens; remove remaining `webcore` branches. | Open |
 
 ## 8. Logic requests
@@ -99,3 +99,4 @@ Antigravity appends here; Claude Code marks each row done.
 | 2 | `components/views/SignInView.tsx:25` | Password strength evaluator returning `{ score: 0 \| 1 \| 2 \| 3, label: string } \| null` based on backend/shared password rules | `null` placeholder (3-segment neutral bar hidden/muted until wired) | Open |
 | 3 | `components/views/NotebookBoardPanel.tsx:1383` | Drag-and-drop reorder handler for `draftLessons` in Roadmap Builder preview (pointer/HTML5 DnD + accessible keyboard announcement) | Visual grip icon (`cursor-not-allowed`) + working `↑` / `↓` buttons | Open |
 | 4 | `components/views/QuizPanel.tsx:659` | "Retry after peeking" handler in Feynman Recall results (open ReadingDrawer for topic/gaps, clear `feynmanDraft` + `feynmanResult`, track retry) | Disabled secondary button (`cursor-not-allowed`) | Open |
+| 5 | `components/views/ReadingDrawer.tsx:36` | `pdfZoom` state + zoom `-`/`+` handlers wired into `PdfPageViewer` pdfjs viewport scale render effect, plus validated `Go to page` submit handler | Placeholder `pdfZoom = 100`, local `pageJumpDraft`, disabled zoom & Go buttons | Open |

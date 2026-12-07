@@ -13,6 +13,8 @@ import {
   Eye,
   ChevronLeft,
   ChevronRight,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
 import { getThemeClasses } from '../../utils/themeTokens';
@@ -31,6 +33,9 @@ const PdfPageViewer: React.FC<{
   const [loading, setLoading] = useState(true);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const pdfDocRef = useRef<any>(null);
+  // TODO(logic): needs `pdfZoom` state + zoom handlers wired into pdfjs viewport scale render effect, plus validated `pageJump` submit handler; placeholder 100% and local draft input for now
+  const pdfZoom = 100;
+  const [pageJumpDraft, setPageJumpDraft] = useState('');
 
   useEffect(() => {
     setPageNum(Math.max(1, initialPage));
@@ -96,7 +101,9 @@ const PdfPageViewer: React.FC<{
   return (
     <div className="mt-4 rounded-2xl bg-white/90 border border-[#75c5ed] p-3.5 space-y-2.5 shadow-sm">
       <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="font-bold truncate">{fileName}</span>
+        <span className="font-bold truncate text-[#072236]" title={fileName}>
+          {fileName}
+        </span>
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
@@ -129,6 +136,68 @@ const PdfPageViewer: React.FC<{
           </button>
         </div>
       </div>
+
+      {/* Zoom (- / 100% / +) and Direct Page Jump UI controls */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#bae6fd]/70 text-xs">
+        <div
+          className="inline-flex items-center gap-1 rounded-full bg-[#eef8ff] border border-[#9ad4f2] p-0.5"
+          role="group"
+          aria-label="PDF zoom controls"
+        >
+          <button
+            type="button"
+            disabled
+            title="Zoom out — awaiting pdfjs scale wiring"
+            aria-label="Zoom out PDF"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-[#0c4a6e] opacity-55 cursor-not-allowed"
+          >
+            <ZoomOut size={13} aria-hidden="true" />
+          </button>
+          <span className="px-2 font-extrabold tabular-nums text-[#072236] select-none">
+            {pdfZoom}%
+          </span>
+          <button
+            type="button"
+            disabled
+            title="Zoom in — awaiting pdfjs scale wiring"
+            aria-label="Zoom in PDF"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-[#0c4a6e] opacity-55 cursor-not-allowed"
+          >
+            <ZoomIn size={13} aria-hidden="true" />
+          </button>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+          }}
+          className="inline-flex items-center gap-1.5"
+        >
+          <label htmlFor="pdf-jump-page" className="font-bold text-[#28506b] whitespace-nowrap">
+            Go to page
+          </label>
+          <input
+            id="pdf-jump-page"
+            type="number"
+            min={1}
+            max={numPages > 0 ? numPages : undefined}
+            value={pageJumpDraft}
+            onChange={(e) => setPageJumpDraft(e.target.value)}
+            placeholder={String(pageNum)}
+            aria-label="Go to page number"
+            className="w-16 px-2 py-1 rounded-xl bg-white border border-[#7cc6ec] text-[#072236] text-xs font-bold tabular-nums text-center"
+          />
+          <button
+            type="submit"
+            disabled
+            title="Direct page jump — awaiting logic wiring"
+            className="px-2.5 py-1 rounded-full bg-[#e0f2fe] border border-[#7cc6ec] text-[#0c4a6e] font-bold text-[11px] opacity-55 cursor-not-allowed"
+          >
+            Go
+          </button>
+        </form>
+      </div>
+
       {loading && <p className="text-xs opacity-70 py-8 text-center">Rendering PDF page…</p>}
       {errMsg && <p className="text-xs text-[#b91c1c] bg-[#fee2e2] p-2.5 rounded-lg">{errMsg}</p>}
       <div className="overflow-x-auto flex justify-center">
@@ -197,11 +266,7 @@ export const ReadingDrawer: React.FC = () => {
         <Dialog.Overlay className="fixed inset-0 z-[78] bg-black/35 backdrop-blur-[2px]" />
         <Dialog.Content
           data-modal-layer="true"
-          className={`fixed right-0 top-0 bottom-0 z-[79] w-full max-w-lg p-5 sm:p-6 overflow-y-auto overscroll-contain focus:outline-none ${
-            activeTheme === 'aero'
-              ? 'bg-[#effaff] border-l-2 border-[#75c5ed] shadow-2xl text-[#0a2538]'
-              : 'bg-[#fffdf7] border-l-[3px] border-[#1c2030] text-[#1c2030]'
-          }`}
+          className="fixed right-0 top-0 bottom-0 z-[79] w-full max-w-lg p-5 sm:p-6 overflow-y-auto overscroll-contain focus:outline-none bg-[#effaff] border-l-2 border-[#75c5ed] shadow-2xl text-[#0a2538]"
         >
           <div className="flex items-start justify-between gap-3 pb-4 border-b border-black/10">
             <div>
