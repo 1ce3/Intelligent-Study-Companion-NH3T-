@@ -158,7 +158,7 @@ export function extractLocalDefinition(term = '', text = '') {
   // 2. Explicit definition sentence containing the term + EN/VI definitional predicate
   const sentences = body
     .split(/(?<=[.!?])\s+|\n+/)
-    .map((s) => s.replace(/^[-*•#\d.)\s]+/, '').replace(/\s+/g, ' ').trim())
+    .map((s) => s.replace(/^[-*•#\d.),:;—–\s]+/, '').replace(/\s+/g, ' ').trim())
     .filter((s) => s.length >= 25 && s.length <= 320);
 
   const termRe = new RegExp(`(?:^|[^\\p{L}\\p{N}])${escTerm}(?=$|[^\\p{L}\\p{N}])`, 'iu');

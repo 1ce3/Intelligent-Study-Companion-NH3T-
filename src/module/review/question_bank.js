@@ -39,6 +39,112 @@ function normalizeKey(text) {
     .trim();
 }
 
+/** Strips leading chapter/section numbering like "1 . 3 . ", "Chapter 2: ", "Phần I - " to get core concept name. */
+function stripHeadingPrefix(title) {
+  return String(title || '')
+    .normalize('NFC')
+    .replace(/^(?:(?:chapter|chương|phần|bài|mục|section|unit|week|day|tuần|ngày)\s*[0-9ivx]+\s*[:.\-–—]?\s*)+/iu, '')
+    .replace(/^(?:\d+\s*[.)\-–—]\s*)+/u, '')
+    .trim();
+}
+
+/**
+ * Detects TOC / heading-only lines (e.g. "1 . 3 . Gia tốc" for title "1.3 Gia tốc")
+ * that add no real explanatory content and would leak the answer in MCQ stems.
+ */
+export function isHeadingOnlyText(title, text) {
+  const cleanText = String(text || '').normalize('NFC').replace(/\s+/g, ' ').trim();
+  if (cleanText.length < 24) return true;
+  if (/[\uE000-\uF8FF]/.test(cleanText)) return true;
+
+  const coreTitle = stripHeadingPrefix(title) || String(title || '').trim();
+  const normText = normalizeKey(stripHeadingPrefix(cleanText));
+  const normTitle = normalizeKey(coreTitle);
+  if (!normText || normText === normTitle) return true;
+  if (normText.length <= normTitle.length + 6 && (normText.includes(normTitle) || normTitle.includes(normText))) {
+    return true;
+  }
+
+  const titleWords = new Set(tokenizeUnicode(coreTitle, { minLen: 2 }));
+  const textWords = tokenizeUnicode(stripHeadingPrefix(cleanText), { minLen: 2 });
+  if (textWords.length < 5) return true;
+  const novelWords = textWords.filter((w) => !titleWords.has(w) && !/^\d+$/.test(w));
+  return novelWords.length < 3;
+}
+
+/** Joins soft single-newline line wraps from PDF slides while preserving bullet points & paragraph breaks. */
+function cleanSlideTextToSentences(raw) {
+  const normalized = String(raw || '')
+    .normalize('NFC')
+    .replace(/\r/g, '')
+    .replace(/(?<![.!?:\n])\n(?!\s*(?:[-•*▪◦]|\d+[.)\s]|$))/g, ' ');
+  return normalized
+    .split(/(?:\n\s*)+|(?<=[.!?])\s+/)
+    .map((s) => s.replace(/^[-•*▪◦\s]+/, '').replace(/\s+/g, ' ').trim())
+    .filter((s) => s.length >= 26 && s.length <= 280 && !/[\uE000-\uF8FF]/.test(s));
+}
+
+/**
+ * Finds the best explanatory sentence in uploaded sourceChunks for a roadmap lesson title (0 LLM tokens).
+ * Prefers clean prose sentences with definition/explanation verbs and avoids TOC lines or MathType PUA glyphs.
+ */
+function findExplanatorySentenceForLesson(title, sourceChunks = []) {
+  const coreTitle = stripHeadingPrefix(title) || String(title || '').trim();
+  const stopWords = combinedStopWords();
+  const keyWords = tokenizeUnicode(coreTitle, { minLen: 2 }).filter((w) => !stopWords.has(w) && !/^\d+$/.test(w));
+  if (!keyWords.length) return '';
+
+  const explainCueRe = /(?:là|đặc trưng|được định nghĩa|biểu diễn|cho biết|phụ thuộc|xác định|mô tả|có phương|có chiều|có độ lớn|is|are|refers to|means|measures|describes|defined as|represents|determines)/iu;
+  let bestSentence = '';
+  let bestScore = 0;
+
+  for (const ch of Array.isArray(sourceChunks) ? sourceChunks : []) {
+    const raw = String(ch?.content_text || ch?.excerpt || ch?.text || '');
+    if (!raw) continue;
+    const sentences = cleanSlideTextToSentences(raw);
+
+    for (const s of sentences) {
+      if (isHeadingOnlyText(title, s)) continue;
+      // Skip bare TOC lists (lots of dots or multiple spaced section numbers)
+      if (/\.{3,}|\b\d+\s*\.\s*\d+\s*\.\s*[\p{L}]/u.test(s) && s.length < 70) continue;
+      const sNorm = normalizeKey(s);
+      const coreNorm = normalizeKey(coreTitle);
+      let hits = 0;
+      for (const kw of keyWords) {
+        if (sNorm.includes(normalizeKey(kw))) hits += 1;
+      }
+      if (hits === 0) continue;
+      const phraseHit = coreNorm.length >= 4 && sNorm.includes(coreNorm);
+      const minRequired = keyWords.length <= 2 ? keyWords.length : Math.ceil(keyWords.length * 0.5);
+      if (!phraseHit && hits < minRequired) continue;
+      const score = (phraseHit ? 10 : 0) + hits * 3 + (explainCueRe.test(s) ? 5 : 0) + (s.length >= 40 && s.length <= 210 ? 2 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        bestSentence = s;
+      }
+    }
+  }
+  return bestSentence;
+}
+
+/**
+ * Masks the target concept name inside a reverse-recognition description stem so the stem
+ * never leaks its own answer (e.g. "Gia tốc đặc trưng cho..." -> "_____ đặc trưng cho...").
+ */
+function maskConceptInStem(title, theory) {
+  const text = String(theory || '').normalize('NFC').trim().slice(0, 165);
+  const core = stripHeadingPrefix(title) || String(title || '').trim();
+  if (!core || core.length < 3) return text;
+  const variants = [...new Set([title, core].map((v) => String(v || '').trim()).filter((v) => v.length >= 3))]
+    .sort((a, b) => b.length - a.length);
+  let masked = text;
+  for (const v of variants) {
+    const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    masked = masked.replace(new RegExp(escaped, 'giu'), '_____');
+  }
+  return masked.replace(/(?:_____\s*){2,}/g, '_____').trim();
+}
+
 /**
  * Extracts explicit "Term is/là/means/: Definition" facts from uploaded source chunk text (EN + VI, 0 LLM tokens).
  */
@@ -50,13 +156,14 @@ export function extractFactsFromSourceChunks(sourceChunks = [], maxFacts = 18) {
   // Matches e.g. "Recursion is a method...", "Đệ quy là kỹ thuật...", "Base case: the stopping condition..."
   const defLineRe = /^([A-ZÀ-Ỹ][\p{L}\p{N}\s\-\/()]{2,48}?)\s*(?::|—|–|\s+(?:is|are|refers to|means|is defined as|là|được định nghĩa là|dùng để|biểu diễn)\s+)\s*(.{22,260})$/iu;
 
+  const genericHeadings = new Set([
+    'khai niem', 'tinh chat', 'muc dich', 'dac diem', 'vi du', 'chieu', 'phuong', 'do lon', 'diem dat', 'chu y', 'nhan xet', 'ket luan',
+    'example', 'note', 'summary', 'definition', 'property', 'properties', 'purpose', 'overview', 'conclusion', 'remark',
+  ]);
   for (const ch of Array.isArray(sourceChunks) ? sourceChunks : []) {
-    const raw = String(ch?.content_text || ch?.excerpt || ch?.text || '').normalize('NFC');
+    const raw = String(ch?.content_text || ch?.excerpt || ch?.text || '');
     if (!raw) continue;
-    const sentences = raw
-      .split(/(?:\r?\n)+|(?<=[.!?])\s+/)
-      .map((s) => s.replace(/^[-•*]\s+/, '').trim())
-      .filter((s) => s.length >= 28 && s.length <= 320);
+    const sentences = cleanSlideTextToSentences(raw);
 
     for (const s of sentences) {
       if (facts.length >= maxFacts) break;
@@ -68,7 +175,7 @@ export function extractFactsFromSourceChunks(sourceChunks = [], maxFacts = 18) {
       const words = tokenizeUnicode(title, { minLen: 2 }).filter((w) => !stopWords.has(w));
       if (!words.length) continue;
       const key = normalizeKey(title);
-      if (!key || seen.has(key)) continue;
+      if (!key || genericHeadings.has(key) || seen.has(key)) continue;
       seen.add(key);
 
       // Detect inline formula like F = ma or O(n log n)
@@ -131,15 +238,24 @@ export function extractCourseStudyFacts({
     });
   }
 
-  // 2. Roadmap lessons (with evidence/description)
+  // 2. Roadmap lessons (prefer prose description, or mine real explanatory sentence from sourceChunks — never raw TOC headings!)
   for (const l of Array.isArray(roadmap?.lessons) ? roadmap.lessons : []) {
     if (!l || !l.title) continue;
-    const desc = l.description || l.evidence?.quote || '';
-    if (desc.length >= 12) {
+    const rawDesc = String(l.description || '').trim();
+    const rawQuote = String(l.evidence?.quote || '').trim();
+    let bestTheory = '';
+    if (rawDesc.length >= 16 && !isHeadingOnlyText(l.title, rawDesc)) {
+      bestTheory = rawDesc;
+    } else if (rawQuote.length >= 24 && !isHeadingOnlyText(l.title, rawQuote)) {
+      bestTheory = rawQuote;
+    } else {
+      bestTheory = findExplanatorySentenceForLesson(l.title, sourceChunks);
+    }
+    if (bestTheory.length >= 20) {
       addFact({
         concept_id: conceptNodeId(course, l.title),
         title: l.title,
-        theory: desc,
+        theory: bestTheory,
         lesson_id: l.lesson_id || l.id || null,
         origin: 'roadmap',
       });
@@ -328,31 +444,36 @@ export function buildAlgorithmicQuestionBank({
     });
 
     // 3) Medium (Difficulty 2 / Understand): Reverse Concept Recognition MCQ ("Which concept matches this mechanism?")
-    if (distractorFacts.length >= 2) {
-      const revTagged = [
-        { text: f.title, concept: f.title, isCorrect: true },
-        ...distractorFacts.map((d) => ({ text: d.title, concept: d.title, isCorrect: false })),
-      ];
-      const revShuffled = deterministicShuffle(revTagged, `bank_rev:${course}:${f.title}`);
-      const revPrompt = isVi
-        ? `Khái niệm nào tương ứng với mô tả sau: "${f.theory.slice(0, 150)}"?`
-        : `Which concept matches the following description: "${f.theory.slice(0, 150)}"?`;
-      items.push({
-        id: `qb_rev_${stableHash(`${course}:${f.title}`)}`,
-        concept: f.title,
-        concept_id: f.concept_id,
-        lesson_id: f.lesson_id || null,
-        type: 'mcq',
-        difficulty: 2,
-        bloom_level: 'understand',
-        question: revPrompt,
-        options: revShuffled.map((o) => o.text),
-        option_concepts: revShuffled.map((o) => o.concept),
-        answer_index: revShuffled.findIndex((o) => o.isCorrect),
-        hints,
-        explanation: `${f.title}: ${f.theory}`,
-        source_origin: 'algorithmic',
-      });
+    // Mask the target concept name inside the quoted description so the stem NEVER leaks its own answer!
+    if (distractorFacts.length >= 2 && !isHeadingOnlyText(f.title, f.theory)) {
+      const maskedDesc = maskConceptInStem(f.title, f.theory);
+      const nonBlankChars = maskedDesc.replace(/[_.\s,:;!?()"'-]+/g, '').length;
+      if (nonBlankChars >= 18) {
+        const revTagged = [
+          { text: f.title, concept: f.title, isCorrect: true },
+          ...distractorFacts.map((d) => ({ text: d.title, concept: d.title, isCorrect: false })),
+        ];
+        const revShuffled = deterministicShuffle(revTagged, `bank_rev:${course}:${f.title}`);
+        const revPrompt = isVi
+          ? `Khái niệm nào tương ứng với mô tả sau: "${maskedDesc}"?`
+          : `Which concept matches the following description: "${maskedDesc}"?`;
+        items.push({
+          id: `qb_rev_${stableHash(`${course}:${f.title}`)}`,
+          concept: f.title,
+          concept_id: f.concept_id,
+          lesson_id: f.lesson_id || null,
+          type: 'mcq',
+          difficulty: 2,
+          bloom_level: 'understand',
+          question: revPrompt,
+          options: revShuffled.map((o) => o.text),
+          option_concepts: revShuffled.map((o) => o.concept),
+          answer_index: revShuffled.findIndex((o) => o.isCorrect),
+          hints,
+          explanation: `${f.title}: ${f.theory}`,
+          source_origin: 'algorithmic',
+        });
+      }
     }
 
     // 4) Medium (Difficulty 2 / Understand): Cloze / Fill-in-the-blank OR Formula/Short Answer

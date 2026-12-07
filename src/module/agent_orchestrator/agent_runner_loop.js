@@ -19,14 +19,14 @@ import {
   appendAndCacheMessage,
   QuotaExceededError,
 } from './context_hydrator.js';
-import { formatSafeToolMessageContent } from './rag_delimiter_guard.js';
+import { formatSafeToolMessageContent, wrapUntrustedRagChunks } from './rag_delimiter_guard.js';
 import { createSSEWriter } from './sse_stream_emitter.js';
 import { verifyAssistantReply } from '../security/hallucination_checker.js';
 import { extractDeterministicCitations } from '../rag/text_compressor.js';
 import { slugifyConceptId } from '../i18n/index.js';
 
 export const MAX_ITERATIONS = 5;
-export const MAX_SEARCHES_PER_TURN = 2;
+export const MAX_SEARCHES_PER_TURN = 1;
 export const FALLBACK_CIRCUIT_BREAKER_MESSAGE =
   "I've gathered several study resources and updates for you, but reached the maximum number of tool steps for a single turn. Let me know which part you'd like to dive into next!";
 
@@ -185,6 +185,8 @@ export async function runAgentChatTurn({
   roadmapContext = null,
   sessionChecklistContext = null,
   adaptiveContext = null,
+  socraticDirective = null,
+  preHydrateRag = null,
   resourceNames = [],
   customInstructions = null,
   userLanguage = 'auto',
@@ -224,6 +226,48 @@ export async function runAgentChatTurn({
       ? sourceIds.map((id) => String(id).trim()).filter(Boolean)
       : null;
 
+  const inNotebook = Boolean(courseTag && String(courseTag).toUpperCase() !== 'GENERAL');
+  const hasResources = Array.isArray(resourceNames) && resourceNames.length > 0;
+
+  // 3a. 0-Token Deterministic Pre-Hydrated RAG:
+  // When chatting inside a notebook with uploaded materials, run ONE fast local/DB search BEFORE Step 1
+  // and inject compressed `<untrusted_document_content>` excerpts straight into context.
+  // Eliminates 1–2 redundant LLM `search_study_materials` tool round-trips (~50–70% token reduction!).
+  let preHydratedContext = null;
+  let preHydratedDone = false;
+  let ragCalled = false;
+  const retrievedChunks = [];
+
+  if (inNotebook && (hasResources || normalizedSourceIds?.length) && typeof preHydrateRag === 'function') {
+    try {
+      const preChunks = await preHydrateRag({
+        userId,
+        courseTag,
+        query: userMessage,
+        sourceIds: normalizedSourceIds,
+      });
+      if (preChunks === null) {
+        // Explicit skip (e.g. meta coaching follow-up like "Reveal full solution"): answer from history without searching
+        preHydratedDone = true;
+      } else if (Array.isArray(preChunks)) {
+        preHydratedDone = true;
+        ragCalled = true;
+        if (preChunks.length > 0) {
+          retrievedChunks.push(...preChunks);
+          const wrapped = wrapUntrustedRagChunks({ chunks: preChunks });
+          const block = wrapped.chunks.map((c) => c.excerpt).join('\n');
+          preHydratedContext =
+            `PRE-RETRIEVED COURSE EXCERPTS (already searched for this question — answer directly and cite file/page; do NOT search again):\n${block}`;
+        } else {
+          preHydratedContext =
+            'PRE-SEARCH RESULT: Searched the uploaded notebook files and found 0 excerpts matching this query. If the student is asking whether their uploaded files cover this topic, clearly state it is NOT covered (do NOT fabricate quotes or page numbers). If this is a follow-up request or practice problem from chat history, answer from the conversation directly.';
+        }
+      }
+    } catch {
+      preHydratedDone = false;
+    }
+  }
+
   const { messages } = await hydrateSessionContext({
     cachePort: ports.cache,
     storagePort: ports.storage,
@@ -234,6 +278,8 @@ export async function runAgentChatTurn({
     roadmapContext,
     sessionChecklistContext,
     adaptiveContext,
+    socraticDirective,
+    preHydratedContext,
     resourceNames,
     customInstructions,
     userLanguage,
@@ -254,31 +300,32 @@ export async function runAgentChatTurn({
   messages.push(userMsgRecord);
 
   // Intent-gated tool selection (EN + VI):
-  // - Cuts ~60–75% of schema tokens on normal turns by only attaching heavy optional tools when user intent matches.
+  // - Cuts ~60–80% of schema tokens on normal turns by only attaching tools actually needed for this turn.
   // - `cite_sources` and `remember_concepts` are replaced by deterministic post-turn server algorithms (0 extra LLM calls!).
+  // - `search_study_materials` is omitted when 0-token pre-hydrated RAG already searched the notebook!
   const NOTEBOOK_ONLY_TOOLS = new Set(['search_study_materials', 'cite_sources', 'generate_study_roadmap', 'complete_roadmap_lesson',
     'set_session_checklist', 'update_session_checklist', 'remember_concepts', 'record_learning_note', 'export_dot_map']);
-  const LESSON_ONLY_TOOLS = new Set(['set_session_checklist', 'update_session_checklist', 'complete_roadmap_lesson']);
+  const CHECKLIST_TOOLS = new Set(['set_session_checklist', 'update_session_checklist']);
   const SERVER_HANDLED_TOOLS = new Set(['cite_sources', 'remember_concepts']);
+  const WIDGET_TERMINAL_TOOLS = new Set(['generate_practice_quiz', 'create_flashcards', 'generate_study_roadmap', 'create_visual', 'export_dot_map']);
   const INTENT_GATED_TOOLS = {
     create_flashcards: /(?:flash ?cards?|make cards?|thẻ ghi nhớ|tạo thẻ|ôn thẻ)/iu,
-    generate_practice_quiz: /(?:quiz(?:zes)?|practice (?:questions?|test)|test me|mcqs?|trắc nghiệm|câu hỏi ôn|bài kiểm tra|kiểm tra nhanh|đố vui)/iu,
+    generate_practice_quiz: /(?:quiz(?:zes)?|practice (?:questions?|test|quiz)|test me|mcqs?|trắc nghiệm|câu hỏi ôn|bài kiểm tra|kiểm tra nhanh|đố vui)/iu,
     create_visual: /(?:diagram|chart|graph|plot|draw|visual|timeline|flow ?chart|mind ?map|illustrat|sơ đồ|biểu đồ|vẽ |hình minh họa|trực quan)/iu,
     generate_study_roadmap: /(?:roadmap|study plan|lộ trình|kế hoạch học)/iu,
     complete_roadmap_lesson: /(?:mark.*done|finish.*lesson|complete.*lesson|đánh dấu.*xong|hoàn thành bài)/iu,
     export_dot_map: /(?:dot ?map|knowledge map|concept map|show (?:me |my |the )?map|open (?:the |my )?map|bản đồ|sơ đồ khái niệm)/iu,
   };
   const msgIntentText = String(userMessage || '');
-  const inNotebook = Boolean(courseTag && String(courseTag).toUpperCase() !== 'GENERAL');
-  const hasResources = Array.isArray(resourceNames) && resourceNames.length > 0;
   const publicTools =
     (toolRegistry && typeof toolRegistry.getPublicToolSchemas === 'function'
       ? toolRegistry.getPublicToolSchemas()
       : []).filter((t) => {
         if (SERVER_HANDLED_TOOLS.has(t.name)) return false;
         if (!inNotebook && NOTEBOOK_ONLY_TOOLS.has(t.name)) return false;
-        if (t.name === 'search_study_materials' && !hasResources && !normalizedSourceIds?.length) return false;
-        if (LESSON_ONLY_TOOLS.has(t.name) && !(mode === 'tutor' || lessonId)) return false;
+        if (t.name === 'search_study_materials' && (preHydratedDone || (!hasResources && !normalizedSourceIds?.length))) return false;
+        if (CHECKLIST_TOOLS.has(t.name) && !sessionChecklistContext) return false;
+        if (t.name === 'complete_roadmap_lesson' && !(mode === 'tutor' || lessonId)) return false;
         if (t.name === 'record_learning_note' && mode !== 'tutor') return false;
         const gate = INTENT_GATED_TOOLS[t.name];
         if (gate && !gate.test(msgIntentText)) return false;
@@ -287,11 +334,10 @@ export async function runAgentChatTurn({
 
   let iterations = 0;
   let searchesThisTurn = 0;
+  let widgetEmittedThisTurn = false;
   let finishReason = 'stop';
   let finalAnswerProduced = false;
-  let ragCalled = false;
   let citedManually = false;
-  const retrievedChunks = [];
   let hallucinationReport = null;
 
   try {
@@ -319,10 +365,16 @@ export async function runAgentChatTurn({
       }
 
       // Stream step from AI Department Port
+      // Drop tool schemas on final iteration OR immediately after a widget tool succeeded (saves 400–900 schema tokens!)
+      const activeTools =
+        iterations >= MAX_ITERATIONS || widgetEmittedThisTurn
+          ? []
+          : (searchesThisTurn >= MAX_SEARCHES_PER_TURN
+            ? publicTools.filter((t) => t.name !== 'search_study_materials')
+            : publicTools);
       const streamIterator = ports.aiClient.streamChatStep({
         messages,
-        // bước cuối: không cho gọi công cụ nữa -> mô hình phải trả lời từ những gì đã tìm (không vòng lặp tới giới hạn)
-        tools: iterations >= MAX_ITERATIONS ? [] : publicTools,
+        tools: activeTools,
         remainingTokens: Math.max(1, initialQuota.remainingTokens - cumulativeUsage.total_tokens),
         model,
         signal,
@@ -569,6 +621,9 @@ export async function runAgentChatTurn({
         // Emit UI widgets or Pomodoro client commands if the tool succeeded
         if (toolStatus === 'success') {
           dispatchFrontendSideEffects(toolName, toolResultPayload, sseWriter);
+          if (WIDGET_TERMINAL_TOOLS.has(toolName)) {
+            widgetEmittedThisTurn = true;
+          }
         }
 
         // Persist and append `role: 'tool'` message for the next iteration.

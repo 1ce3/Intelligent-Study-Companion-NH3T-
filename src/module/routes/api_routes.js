@@ -11,6 +11,8 @@
 import { ingestDocument, parseMultipartFormData } from '../rag/document_ingestor.js';
 import {
   generateNotebookRoadmap,
+  generateSelfStudyRoadmap,
+  evaluateRoadmapQuality,
   loadRoadmapMaterial,
   RoadmapDeclined,
   assessRoadmapScheduleDrift,
@@ -117,8 +119,8 @@ export function createApiRouter({
       if (Array.isArray(fromFs) && fromFs.length > 0) return fromFs;
     }
     if (storage && typeof storage.listSources === 'function') {
-      const mat = await loadRoadmapMaterial(storage, uid, courseTag).catch(() => []);
-      return (mat || []).slice(0, 24).map((m, idx) => ({
+      const mat = await loadRoadmapMaterial({ storage, userId: uid, courseName: courseTag }).catch(() => []);
+      return (mat || []).slice(0, 48).map((m, idx) => ({
         chunk_id: `${m.source_id || 'src'}:${m.page || idx + 1}`,
         file_name: m.name,
         page_number: m.page || 1,
@@ -227,29 +229,51 @@ export function createApiRouter({
       const durationWeeks = body.duration_weeks ? Number(body.duration_weeks) : null;   // không ghi -> đọc từ mục tiêu ("in 10 days", "in 2 weeks", "in 11 weeks", "11 tuần")
       const durationDays = body.duration_days ? Number(body.duration_days) : null;
       const isPreview = Boolean(body.preview);
+      const isSelfStudy = body.mode === 'self_study';
+      const level = sanitizePlainText(body.level || 'beginner', { maxLength: 30 }) || 'beginner';
+      const topic = sanitizePlainText(body.topic || course.name || '', { maxLength: 120 });
       const existingRoadmap = await featureStore.getNotebookRoadmap(uid, course.id);
+      const prefs = await featureStore.getPreferences(uid).catch(() => null);
       // tài liệu = chữ trong tệp của notebook (syllabus trước) + danh sách bài người dùng dán (lesson_list)
-      const material = await loadRoadmapMaterial({
-        storage, userId: uid, courseName: course.name,
-        sourceIds: Array.isArray(body.source_ids) ? body.source_ids : null,
-        lessonListText: sanitizePlainText(body.lesson_list || '', { maxLength: 8000 }),
-      });
+      const material = isSelfStudy
+        ? []
+        : await loadRoadmapMaterial({
+            storage, userId: uid, courseName: course.name,
+            sourceIds: Array.isArray(body.source_ids) ? body.source_ids : null,
+            lessonListText: sanitizePlainText(body.lesson_list || '', { maxLength: 8000 }),
+          });
       const llm = body.use_llm === false ? null : (getAiClient ? await getAiClient('planning', { userId: uid }).catch(() => null) : aiClient);
 
       let roadmap;
       try {
-        roadmap = await generateNotebookRoadmap({
-          courseId: course.id,
-          courseName: course.name,
-          goal,
-          durationWeeks,
-          durationDays,
-          material,
-          daysPerWeek: Number(body.days_per_week || 3),
-          aiClient: llm,
-          existingRoadmap,
-          preferAlgorithmic: body.use_llm !== true,
-        });
+        if (isSelfStudy) {
+          roadmap = await generateSelfStudyRoadmap({
+            courseId: course.id,
+            courseName: course.name,
+            topic,
+            level,
+            goal,
+            durationWeeks,
+            durationDays,
+            daysPerWeek: Number(body.days_per_week || 3),
+            language: prefs?.profile?.language || 'auto',
+            aiClient: llm,
+            existingRoadmap,
+          });
+        } else {
+          roadmap = await generateNotebookRoadmap({
+            courseId: course.id,
+            courseName: course.name,
+            goal,
+            durationWeeks,
+            durationDays,
+            material,
+            daysPerWeek: Number(body.days_per_week || 3),
+            aiClient: llm,
+            existingRoadmap,
+            preferAlgorithmic: body.use_llm !== true,
+          });
+        }
       } catch (err) {
         if (err instanceof RoadmapDeclined) { fail(res, 422, err.code, err.message); return true; }
         throw err;
@@ -585,7 +609,14 @@ export function createApiRouter({
     if (sessionChecklistMatch && method === 'GET') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const plan = await featureStore.getSessionPlan(uid, decodeURIComponent(sessionChecklistMatch[1]));
-      if (!plan) { fail(res, 404, 'CHECKLIST_NOT_FOUND', 'No checklist found for this session'); return true; }
+      if (!plan) {
+        if (urlObj.searchParams.get('optional') === '1') {
+          sendJson(res, 200, { checklist: null });
+          return true;
+        }
+        fail(res, 404, 'CHECKLIST_NOT_FOUND', 'No checklist found for this session');
+        return true;
+      }
       sendJson(res, 200, plan);
       return true;
     }
@@ -1556,6 +1587,205 @@ export function createApiRouter({
       return true;
     }
 
+    // ── Feynman Blank-Sheet Active Recall Evaluator (AI rubric + 0-token local fallback + BKT update) ──
+    const feynmanMatch = path.match(/^\/api\/courses\/([^/]+)\/feynman\/evaluate$/);
+    if (feynmanMatch && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const course = await featureStore.getCourse(uid, decodeURIComponent(feynmanMatch[1]));
+      if (!course) { fail(res, 404, 'NOT_FOUND', 'Notebook not found'); return true; }
+      const body = await readJsonBody(req);
+      const topic = sanitizePlainText(body.topic || '', { maxLength: 140, allowEmpty: false });
+      const explanation = sanitizePlainText(body.explanation || '', { maxLength: 3000, allowEmpty: false });
+      const lessonId = body.lesson_id ? sanitizePlainText(body.lesson_id, { maxLength: 120 }) : null;
+      const [notes, roadmap, chunks, prefs] = await Promise.all([
+        featureStore.listNotes(uid, { courseTag: course.name }).catch(() => []),
+        featureStore.getNotebookRoadmap(uid, course.id).catch(() => null),
+        loadCourseSourceChunks(uid, course.name).catch(() => []),
+        featureStore.getPreferences(uid).catch(() => null),
+      ]);
+
+      // Gather ground-truth reference context (notes + lesson description + matching chunks)
+      const topicLower = topic.toLowerCase();
+      const matchedNotes = notes.filter((n) => String(n.title || '').toLowerCase().includes(topicLower) || String(n.main_theory || '').toLowerCase().includes(topicLower));
+      const matchedLesson = (roadmap?.lessons || []).find((l) => (lessonId && l.lesson_id === lessonId) || String(l.title || '').toLowerCase().includes(topicLower));
+      const topicWords = topicLower.split(/\s+/).filter((w) => w.length >= 3);
+      const matchedChunks = chunks
+        .filter((c) => {
+          const txt = String(c.content_text || '').toLowerCase();
+          return topicWords.some((w) => txt.includes(w));
+        })
+        .slice(0, 3);
+
+      const referenceText = [
+        matchedLesson?.description ? `Lesson goal: ${matchedLesson.description}` : '',
+        ...matchedNotes.slice(0, 3).map((n) => `Note (${n.title}): ${n.main_theory || ''}`),
+        ...matchedChunks.map((c) => `Source (p.${c.page_number || 1}): ${String(c.content_text || '').slice(0, 500)}`),
+      ].filter(Boolean).join('\n').slice(0, 2200);
+
+      const lang = prefs?.profile?.language && prefs.profile.language !== 'auto'
+        ? prefs.profile.language
+        : detectLanguage(`${topic} ${explanation}`);
+
+      const safeParseJsonWithLatex = (rawText) => {
+        const cleaned = String(rawText || '')
+          .replace(/```(?:json)?\s*/gi, '')
+          .replace(/```/g, '')
+          .trim();
+        const match = cleaned.match(/\{[\s\S]*\}/);
+        if (!match) return null;
+        const candidate = match[0];
+        try {
+          return JSON.parse(candidate);
+        } catch {
+          // Repair raw LaTeX backslashes (\vec, \alpha, \Delta, \frac, \cdot, etc.) and literal newlines inside JSON strings
+          const repaired = candidate
+            .replace(/\\(?!["\\/bfnrtu])/g, '\\\\')
+            .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, ' ');
+          try {
+            return JSON.parse(repaired);
+          } catch {
+            // Second pass: double-escape LaTeX commands starting with b/f/n/r/t (e.g. \frac, \theta, \tau, \beta, \rho)
+            const latexSafe = repaired.replace(/\\(frac|theta|tau|beta|rho|nu|nabla|neq|times|text|textbf|rightarrow|left|right)/g, '\\\\$1');
+            try {
+              return JSON.parse(latexSafe);
+            } catch {
+              return null;
+            }
+          }
+        }
+      };
+
+      let evalResult = null;
+      const llm = getAiClient ? await getAiClient('default', { userId: uid }).catch(() => null) : aiClient;
+      if (llm && typeof llm.streamChatStep === 'function') {
+        const rubricPrompt = [
+          `Evaluate a student's Feynman Blank-Sheet Active Recall explanation (written from memory without peeking).`,
+          `Topic: "${topic}" (Course: "${course.name}")`,
+          referenceText ? `Reference course material:\n${referenceText}` : `No uploaded course files (self-study topic — evaluate against accurate subject fundamentals).`,
+          `Student's memory recall:\n"${explanation}"`,
+          lang === 'vi'
+            ? 'Respond in natural Vietnamese inside the JSON string fields.'
+            : 'Respond in clear, encouraging English inside the JSON string fields.',
+          'IMPORTANT: Write formulas in plain text (e.g. a_n = v^2 / R, a_t = dv/dt) — DO NOT put raw LaTeX backslashes inside JSON strings. Keep each bullet <= 12 words and feedback <= 30 words.',
+          'Return STRICTLY valid JSON only (no markdown fences):',
+          '{"score_percent": 0-100, "covered_points": ["..."], "missing_points": ["..."], "misconception": null | "short description", "feedback": "2 encouraging sentences with 1 concrete tip"}',
+        ].join('\n');
+        let raw = '';
+        try {
+          for await (const ch of llm.streamChatStep({
+            messages: [
+              { role: 'system', content: 'You grade Feynman active recall explanations concisely and accurately. Output strict valid JSON only without backslashes or code fences.' },
+              { role: 'user', content: rubricPrompt },
+            ],
+            tools: [],
+            maxTokens: 1200,
+            remainingTokens: 1600,
+          })) {
+            if (ch?.type === 'text_delta' && typeof ch.delta === 'string') raw += ch.delta;
+          }
+          const parsed = safeParseJsonWithLatex(raw);
+          const numericScore = parsed ? Number(parsed.score_percent) : NaN;
+          if (parsed && Number.isFinite(numericScore)) {
+            evalResult = {
+              score_percent: Math.max(0, Math.min(100, Math.round(numericScore))),
+              covered_points: Array.isArray(parsed.covered_points) ? parsed.covered_points.slice(0, 5).map(String) : [],
+              missing_points: Array.isArray(parsed.missing_points) ? parsed.missing_points.slice(0, 5).map(String) : [],
+              misconception: parsed.misconception ? String(parsed.misconception).slice(0, 220) : null,
+              feedback: String(parsed.feedback || '').slice(0, 400),
+              grader: 'ai',
+            };
+          } else if (raw.trim()) {
+            console.warn('[feynman] AI output failed JSON parse:', raw.slice(0, 200));
+          }
+        } catch (err) {
+          console.warn('[feynman] AI grader fallback:', err?.message || err);
+          evalResult = null;
+        }
+      }
+
+      // 0-token fallback rubric using semantic equivalence & keyword overlap against course reference
+      if (!evalResult) {
+        const refBase = referenceText || `${topic} core concept principles examples`;
+        const eq = checkSubjectAnswerEquivalence(explanation, refBase);
+        const wordCount = explanation.split(/\s+/).filter(Boolean).length;
+        const baseScore = eq.is_correct ? 85 : Math.min(80, Math.max(25, Math.round((eq.similarity || 0) * 100 + Math.min(25, wordCount * 1.2))));
+        evalResult = {
+          score_percent: baseScore,
+          covered_points: wordCount >= 8 ? [`Recalled ${wordCount} words on "${topic}" from memory`] : [`Attempted recall on "${topic}"`],
+          missing_points: baseScore < 75 ? [`Review key definitions/examples for "${topic}" and try explaining it again in 2–3 sentences.`] : [],
+          misconception: null,
+          feedback: baseScore >= 75
+            ? (lang === 'vi' ? 'Rất tốt! Bạn đã nhớ được các ý chính. Hãy thử giải thích thêm 1 ví dụ thực tế để ghi nhớ lâu hơn.' : 'Solid recall! You captured the core idea — try adding one concrete example next time.')
+            : (lang === 'vi' ? 'Bạn đã nhớ một phần kiến thức. Hãy mở lại tài liệu xem phần còn thiếu rồi thử diễn đạt lại bằng lời của bạn.' : 'Good start from memory! Peek back at the missing details and try explaining it once more in your own words.'),
+          grader: 'local',
+        };
+      }
+
+      // Write recall outcome into BKT mastery + Knowledge Graph + Roadmap priorities + recall history
+      const passed = evalResult.score_percent >= 65;
+      const cid = conceptNodeId(course.name, topic);
+      const masteryMap = typeof featureStore.getCourseMasteryMap === 'function'
+        ? await featureStore.getCourseMasteryMap(uid, course.name).catch(() => ({}))
+        : {};
+      const courseConf = prefs?.confidence?.[course.name] ?? 3;
+      const bkt = updateBktMastery(masteryMap[cid] || null, {
+        correct: passed,
+        difficulty: 3, // Free recall = high cognitive transfer (Bloom: Explain/Apply)
+        questionType: 'short',
+        hintsUsed: 0,
+        misconception: evalResult.misconception ? { type: 'feynman_gap', detail: evalResult.misconception } : null,
+        conceptId: cid,
+        title: topic,
+        lessonId: lessonId || matchedLesson?.lesson_id || null,
+        initialPrior: confidenceToInitialPrior(courseConf),
+      });
+      masteryMap[cid] = bkt.record;
+      if (typeof featureStore.saveCourseMasteryMap === 'function') {
+        await featureStore.saveCourseMasteryMap(uid, course.name, masteryMap).catch(() => {});
+      }
+
+      const masteryRes = await applyAdaptiveMasteryUpdate({
+        userId: uid,
+        courseTag: course.name,
+        topicOutcomes: [{
+          id: cid,
+          title: topic,
+          score: bkt.after.effective_mastery,
+        }],
+        featureStore,
+        knowledgeGraphEngine,
+      }).catch(() => null);
+
+      const masteryUpdate = {
+        concept_id: cid,
+        concept: topic,
+        before: Number((bkt.before?.effective_mastery ?? 0).toFixed(2)),
+        after: Number((bkt.after?.effective_mastery ?? 0).toFixed(2)),
+        delta: Number(((bkt.after?.effective_mastery ?? 0) - (bkt.before?.effective_mastery ?? 0)).toFixed(2)),
+        status_tag: masteryRes?.updated_nodes?.[0]?.status_tag || (passed ? 'in_progress' : 'needs_focus'),
+      };
+
+      const historyEntry = typeof featureStore.recordReviewAttempt === 'function'
+        ? await featureStore.recordReviewAttempt(uid, {
+            course: course.name,
+            form: 'feynman',
+            count: 1,
+            score: passed ? 1 : 0,
+            total: 1,
+            percent: evalResult.score_percent,
+          }).catch(() => null)
+        : null;
+
+      sendJson(res, 200, {
+        topic,
+        ...evalResult,
+        passed,
+        mastery_update: masteryUpdate,
+        history_id: historyEntry?.id || null,
+      });
+      return true;
+    }
+
     const roadmapRepaceMatch = path.match(/^\/api\/courses\/([^/]+)\/roadmap\/repace$/);
     if (roadmapRepaceMatch && method === 'POST') {
       const uid = requireAuth(req, res); if (!uid) return true;
@@ -1689,7 +1919,32 @@ export function createApiRouter({
     if (path === '/api/recall/check-answer' && method === 'POST') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
-      sendJson(res, 200, checkSubjectAnswerEquivalence(body.student_answer, body.expected_answer));
+      const stu = String(body.student_answer || '').trim();
+      const exp = String(body.expected_answer || '').trim();
+      const base = checkSubjectAnswerEquivalence(stu, exp);
+      // Also accept answers matching the core phrase before parenthetical hints e.g. "Good morning (used in the morning)"
+      const coreExp = exp.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+      const coreCheck = !base.isCorrect && coreExp && coreExp.toLowerCase() !== exp.toLowerCase()
+        ? checkSubjectAnswerEquivalence(stu, coreExp)
+        : null;
+      const tok = (s) => new Set(String(s || '').toLowerCase().normalize('NFC').replace(/[^\p{L}\p{N}\s]/gu, ' ').split(/\s+/).filter((w) => w.length >= 2));
+      const sTok = tok(stu);
+      const eTok = tok(coreExp || exp);
+      let overlap = 0;
+      for (const w of sTok) if (eTok.has(w)) overlap += 1;
+      const jaccard = eTok.size ? overlap / Math.max(1, Math.min(sTok.size || 1, eTok.size)) : 0;
+      const isCorrect = Boolean(base.isCorrect || coreCheck?.isCorrect || (overlap >= 2 && overlap / Math.max(1, eTok.size) >= 0.7));
+      const similarity = isCorrect ? Math.max(0.92, jaccard || 1) : Number(Math.min(0.89, jaccard).toFixed(2));
+      const feedback = isCorrect
+        ? (coreCheck?.isCorrect ? 'Matches the core answer!' : base.details || 'Exact match.')
+        : base.details || '';
+      sendJson(res, 200, {
+        ...base,
+        isCorrect,
+        is_correct: isCorrect,
+        similarity,
+        feedback,
+      });
       return true;
     }
 
@@ -1922,6 +2177,22 @@ export function createApiRouter({
     if (path === '/api/me/preferences' && method === 'GET') {
       const uid = requireAuth(req, res); if (!uid) return true;
       sendJson(res, 200, await featureStore.getPreferences(uid));
+      return true;
+    }
+    if (path === '/api/me/quota' && method === 'GET') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const q = storage && typeof storage.getUserQuota === 'function'
+        ? await storage.getUserQuota(uid)
+        : { token_limit: 200000, tokens_used: 0 };
+      const limit = Math.max(1, Number(q?.token_limit ?? 200000));
+      const used = Math.max(0, Number(q?.tokens_used ?? 0));
+      const remaining = Math.max(0, limit - used);
+      sendJson(res, 200, {
+        token_limit: limit,
+        tokens_used: used,
+        remaining_tokens: remaining,
+        percent_used: Math.min(100, Math.round((used / limit) * 100)),
+      });
       return true;
     }
     if (path === '/api/me/preferences' && method === 'PUT') {

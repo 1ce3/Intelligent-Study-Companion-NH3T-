@@ -271,7 +271,12 @@ export function createApiRoutes({ storage, config, lessonRoadmap = null }) {
     ['POST', /^\/api\/sources$/, async (_m, ctx) => {
       const { fields, file } = parseMultipart(await readRawBody(ctx.req), ctx.req.headers['content-type']);
       if (!file || file.field !== 'file' || !file.data.length) throw bad('Choose a file to upload');
-      const fileName = file.filename.replace(/[\\/\x00-\x1f]/g, '_').trim().slice(0, 200);
+      const fileName = file.filename
+        .replace(/^.*[/\\]/, '')
+        .replace(/\.\.+/g, '.')
+        .replace(/[\\/\x00-\x1f]/g, '_')
+        .trim()
+        .slice(0, 200);
       if (!fileName) throw bad('The file needs a name');
       const type = detectType(fileName, file.data);
       const course = await courseFromName(ctx.userId, fields.course);

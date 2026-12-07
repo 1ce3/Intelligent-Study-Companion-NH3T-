@@ -66,8 +66,11 @@ export const NotebookBoardPanel: React.FC = () => {
   const [boardUploading, setBoardUploading] = useState(false);
   const [boardUploadErr, setBoardUploadErr] = useState<string | null>(null);
 
-  // A1 #2 Build Roadmap from Files modal state
+  // A1 #2 Build Roadmap modal state (Dual-mode: Document-Grounded + Self-Study Goal Plan)
   const [builderOpen, setBuilderOpen] = useState(false);
+  const [builderMode, setBuilderMode] = useState<'grounded' | 'self_study'>('grounded');
+  const [builderTopic, setBuilderTopic] = useState('');
+  const [builderLevel, setBuilderLevel] = useState<'beginner' | 'intermediate' | 'advanced'>('beginner');
   const [builderGoal, setBuilderGoal] = useState('');
   const [builderTopics, setBuilderTopics] = useState('');
   const [builderWeeks, setBuilderWeeks] = useState(4);
@@ -246,7 +249,7 @@ export const NotebookBoardPanel: React.FC = () => {
       id: 'readings',
       title: 'Class Readings',
       desc: 'Upload PDFs/notes, move files & inspect quotes',
-      badge: `${activeCourse.files.length} files`,
+      badge: `${activeCourse.files.length} ${activeCourse.files.length === 1 ? 'file' : 'files'}`,
       icon: 'reading',
       action: () => {
         playClick('click');
@@ -283,6 +286,9 @@ export const NotebookBoardPanel: React.FC = () => {
 
   const openRoadmapBuilder = () => {
     playClick('pop');
+    setBuilderMode(activeCourse.files.length > 0 ? 'grounded' : 'self_study');
+    setBuilderTopic(activeCourse.title);
+    setBuilderLevel('beginner');
     setBuilderGoal(activeCourse.goal || `Master ${activeCourse.title}`);
     setBuilderTopics('');
     setBuilderWeeks(4);
@@ -298,8 +304,11 @@ export const NotebookBoardPanel: React.FC = () => {
     setBuilderBusy(true);
     setBuilderError(null);
     const res = await previewRoadmap(activeCourse.id, {
+      mode: builderMode,
+      topic: builderMode === 'self_study' ? builderTopic.trim() || activeCourse.title : undefined,
+      level: builderMode === 'self_study' ? builderLevel : undefined,
       goal: builderGoal.trim(),
-      lesson_list: builderTopics.trim() || undefined,
+      lesson_list: builderMode === 'grounded' ? builderTopics.trim() || undefined : undefined,
       duration_weeks: builderWeeks,
       days_per_week: builderDaysPerWeek,
     });
@@ -341,7 +350,12 @@ export const NotebookBoardPanel: React.FC = () => {
       })),
     });
     setBuilderBusy(false);
-    if (ok) setBuilderOpen(false);
+    if (ok) {
+      if (draftRoadmap.origin === 'self_study_ai' || draftRoadmap.origin === 'self_study_template') {
+        refreshRecommendations(activeCourse.id).catch(() => undefined);
+      }
+      setBuilderOpen(false);
+    }
   };
 
   const roadmap = activeCourse.roadmap ?? [];
@@ -740,7 +754,7 @@ export const NotebookBoardPanel: React.FC = () => {
         <div className={`${tc.cardSoft} p-5 text-center space-y-3`}>
           <p className="font-bold text-sm">No roadmap built for {activeCourse.code} yet.</p>
           <p className={`text-xs ${tc.muted}`}>
-            Upload your syllabus or lecture handouts first, then build a step-by-step roadmap automatically.
+            Upload your syllabus for a 0-token document-grounded roadmap, or build a Self-Study Goal Plan with zero files needed.
           </p>
           <div className="flex flex-wrap justify-center gap-2">
             <button
@@ -749,7 +763,7 @@ export const NotebookBoardPanel: React.FC = () => {
               className={`${tc.btnSecondary} px-3.5 py-2 text-xs inline-flex items-center gap-1.5 cursor-pointer`}
             >
               <Upload size={13} aria-hidden="true" />
-              Upload your syllabus
+              Upload syllabus / slides
             </button>
             <button
               type="button"
@@ -757,7 +771,7 @@ export const NotebookBoardPanel: React.FC = () => {
               className={`${tc.btnPrimary} px-3.5 py-2 text-xs inline-flex items-center gap-1.5 cursor-pointer`}
             >
               <Wand2 size={13} aria-hidden="true" />
-              Build roadmap
+              {activeCourse.files.length > 0 ? 'Build roadmap' : 'Build Self-Study roadmap'}
             </button>
           </div>
         </div>
@@ -816,16 +830,30 @@ export const NotebookBoardPanel: React.FC = () => {
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCourseTab('chat' as CourseTab);
-                      sendMessage(`Walk me through "${step.title}" step by step.`, 'coach');
-                    }}
-                    className={`${tc.btnSecondary} px-3.5 py-2 text-xs shrink-0 cursor-pointer`}
-                  >
-                    Study step
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!isDone && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClick('click');
+                          setCourseTab('quiz' as CourseTab);
+                        }}
+                        className={`${tc.btnSecondary} px-3 py-2 text-xs cursor-pointer`}
+                      >
+                        Warm-up
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCourseTab('chat' as CourseTab);
+                        sendMessage(`Walk me through "${step.title}" step by step.`, 'coach');
+                      }}
+                      className={`${tc.btnPrimary} px-3.5 py-2 text-xs cursor-pointer`}
+                    >
+                      Study step
+                    </button>
+                  </div>
                 </li>
               );
             })}
@@ -1068,16 +1096,82 @@ export const NotebookBoardPanel: React.FC = () => {
 
             {!draftRoadmap ? (
               <form onSubmit={handleGeneratePreview} className="space-y-3.5">
+                <div className="grid grid-cols-2 gap-2" role="group" aria-label="Roadmap creation mode">
+                  <button
+                    type="button"
+                    aria-pressed={builderMode === 'grounded'}
+                    onClick={() => {
+                      setBuilderMode('grounded');
+                      setBuilderError(null);
+                    }}
+                    className={`px-3 py-2 text-xs font-bold rounded-xl cursor-pointer ${
+                      builderMode === 'grounded' ? tc.btnPrimary : tc.btnSecondary
+                    }`}
+                  >
+                    From Class Files (0 tokens)
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={builderMode === 'self_study'}
+                    onClick={() => {
+                      setBuilderMode('self_study');
+                      setBuilderError(null);
+                    }}
+                    className={`px-3 py-2 text-xs font-bold rounded-xl cursor-pointer ${
+                      builderMode === 'self_study' ? tc.btnGreen : tc.btnSecondary
+                    }`}
+                  >
+                    Self-Study Goal (No files)
+                  </button>
+                </div>
+
+                {builderMode === 'self_study' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label htmlFor="rm-topic" className="text-xs font-bold block">
+                        Skill / Subject to self-study
+                      </label>
+                      <input
+                        id="rm-topic"
+                        type="text"
+                        value={builderTopic}
+                        onChange={(e) => setBuilderTopic(e.target.value)}
+                        placeholder="e.g. Japanese N5, Python, Guitar"
+                        className={`${tc.input} w-full px-3 py-2 text-sm`}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label htmlFor="rm-level" className="text-xs font-bold block">
+                        Current level
+                      </label>
+                      <select
+                        id="rm-level"
+                        value={builderLevel}
+                        onChange={(e) => setBuilderLevel(e.target.value as 'beginner' | 'intermediate' | 'advanced')}
+                        className={`${tc.input} w-full px-3 py-2 text-sm`}
+                      >
+                        <option value="beginner">Beginner (starting fresh)</option>
+                        <option value="intermediate">Intermediate</option>
+                        <option value="advanced">Advanced / Mastery</option>
+                      </select>
+                    </div>
+                  </div>
+                )}
+
                 <div className="space-y-1">
                   <label htmlFor="rm-goal" className="text-xs font-bold block">
-                    Course goal
+                    {builderMode === 'self_study' ? 'Target outcome' : 'Course goal'}
                   </label>
                   <input
                     id="rm-goal"
                     type="text"
                     value={builderGoal}
                     onChange={(e) => setBuilderGoal(e.target.value)}
-                    placeholder="e.g. Ace the midterm on cell membranes"
+                    placeholder={
+                      builderMode === 'self_study'
+                        ? 'e.g. Hold basic travel conversations in 4 weeks'
+                        : 'e.g. Ace the midterm on kinematics'
+                    }
                     className={`${tc.input} w-full px-3.5 py-2 text-sm`}
                   />
                 </div>
@@ -1094,7 +1188,7 @@ export const NotebookBoardPanel: React.FC = () => {
                       max={20}
                       value={builderWeeks}
                       onChange={(e) => setBuilderWeeks(Number(e.target.value) || 4)}
-                      className={`${tc.input} w-full px-3 py-2 text-sm`}
+                      className={`${tc.input} w-full px-3.5 py-2 text-sm`}
                     />
                   </div>
                   <div className="space-y-1">
@@ -1108,40 +1202,54 @@ export const NotebookBoardPanel: React.FC = () => {
                       max={7}
                       value={builderDaysPerWeek}
                       onChange={(e) => setBuilderDaysPerWeek(Number(e.target.value) || 3)}
-                      className={`${tc.input} w-full px-3 py-2 text-sm`}
+                      className={`${tc.input} w-full px-3.5 py-2 text-sm`}
                     />
                   </div>
                 </div>
 
-                <div className="space-y-1">
-                  <label htmlFor="rm-topics" className="text-xs font-bold block">
-                    Optional syllabus / topic outline (one per line)
-                  </label>
-                  <textarea
-                    id="rm-topics"
-                    rows={4}
-                    value={builderTopics}
-                    onChange={(e) => setBuilderTopics(e.target.value)}
-                    placeholder="Leave blank to extract from your uploaded files, or paste a syllabus outline here…"
-                    className={`${tc.input} w-full px-3.5 py-2 text-sm resize-none`}
-                  />
-                </div>
+                {builderMode === 'grounded' && (
+                  <div className="space-y-1">
+                    <label htmlFor="rm-topics" className="text-xs font-bold block">
+                      Optional syllabus / topic outline (one per line)
+                    </label>
+                    <textarea
+                      id="rm-topics"
+                      rows={4}
+                      value={builderTopics}
+                      onChange={(e) => setBuilderTopics(e.target.value)}
+                      placeholder="Leave blank to extract from your uploaded files, or paste a syllabus outline here…"
+                      className={`${tc.input} w-full px-3.5 py-2 text-sm resize-none`}
+                    />
+                  </div>
+                )}
 
                 {builderError && (
                   <div role="alert" className="p-3 rounded-xl bg-[#fee2e2] text-[#7f1d1d] text-xs space-y-2">
                     <p className="font-bold">{builderError.message}</p>
                     {builderError.is422 && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setBuilderOpen(false);
-                          setReadingDrawerOpen(true);
-                        }}
-                        className={`${tc.btnPrimary} px-3 py-1.5 text-xs inline-flex items-center gap-1.5 cursor-pointer`}
-                      >
-                        <Upload size={12} aria-hidden="true" />
-                        Upload class files
-                      </button>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBuilderOpen(false);
+                            setReadingDrawerOpen(true);
+                          }}
+                          className={`${tc.btnPrimary} px-3 py-1.5 text-xs inline-flex items-center gap-1.5 cursor-pointer`}
+                        >
+                          <Upload size={12} aria-hidden="true" />
+                          Upload class files
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBuilderMode('self_study');
+                            setBuilderError(null);
+                          }}
+                          className={`${tc.btnGreen} px-3 py-1.5 text-xs cursor-pointer`}
+                        >
+                          Switch to Self-Study Goal mode
+                        </button>
+                      </div>
                     )}
                   </div>
                 )}
@@ -1164,12 +1272,43 @@ export const NotebookBoardPanel: React.FC = () => {
               </form>
             ) : (
               <div className="space-y-3.5">
+                {/* Roadmap Quality Rubric Badge & Checklist */}
+                {draftRoadmap.quality && (
+                  <div className={`${tc.cardSoft} p-3 space-y-2 text-xs border border-[#0284c7]/30`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-bold">
+                        Roadmap Quality Check ·{' '}
+                        {draftRoadmap.quality.mode === 'self_study' ? 'Self-Study Curriculum' : 'Document-Grounded'}
+                      </span>
+                      <span
+                        className={`${
+                          draftRoadmap.quality.score >= 85 ? tc.badgeSuccess : tc.badgeWarn
+                        } px-2.5 py-0.5 text-[11px] font-bold tabular-nums`}
+                      >
+                        Score {draftRoadmap.quality.score}/100 (Grade {draftRoadmap.quality.grade})
+                      </span>
+                    </div>
+                    <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1">
+                      {draftRoadmap.quality.checks.map((chk) => (
+                        <li key={chk.id} className="flex items-start gap-1.5 text-[11px]">
+                          <span className={chk.ok ? 'text-[#15803d] font-bold' : 'text-[#b45309] font-bold'}>
+                            {chk.ok ? '✓' : '△'}
+                          </span>
+                          <span>
+                            <strong>{chk.label}:</strong> <span className={tc.muted}>{chk.detail}</span>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
                 <p className="text-xs font-bold">
-                  Preview ({draftLessons.length} lessons) — rename or remove any lesson before saving:
+                  Preview ({draftLessons.length} lessons) — rename, reorder, or remove before saving:
                 </p>
                 <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                   {draftLessons.map((lesson, idx) => (
-                    <div key={lesson.id} className={`${tc.cardSoft} p-2.5 flex items-center gap-2`}>
+                    <div key={lesson.id} className={`${tc.cardSoft} p-2.5 flex items-center gap-1.5`}>
                       <span className="text-[11px] font-bold opacity-70 shrink-0">W{lesson.week_number}</span>
                       <input
                         type="text"
@@ -1182,6 +1321,38 @@ export const NotebookBoardPanel: React.FC = () => {
                         }
                         className={`${tc.input} flex-1 px-2.5 py-1 text-xs font-semibold`}
                       />
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        aria-label={`Move ${lesson.title} up`}
+                        onClick={() =>
+                          setDraftLessons((prev) => {
+                            if (idx <= 0) return prev;
+                            const next = [...prev];
+                            [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                            return next;
+                          })
+                        }
+                        className="px-1.5 py-0.5 text-xs font-bold opacity-75 hover:opacity-100 disabled:opacity-25 cursor-pointer"
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === draftLessons.length - 1}
+                        aria-label={`Move ${lesson.title} down`}
+                        onClick={() =>
+                          setDraftLessons((prev) => {
+                            if (idx >= prev.length - 1) return prev;
+                            const next = [...prev];
+                            [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+                            return next;
+                          })
+                        }
+                        className="px-1.5 py-0.5 text-xs font-bold opacity-75 hover:opacity-100 disabled:opacity-25 cursor-pointer"
+                      >
+                        ↓
+                      </button>
                       <button
                         type="button"
                         aria-label={`Remove lesson ${lesson.title}`}

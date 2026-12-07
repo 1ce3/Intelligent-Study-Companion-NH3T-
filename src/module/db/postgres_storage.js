@@ -917,19 +917,30 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
           `INSERT INTO documents (source_id, user_id, course_tag, file_name) VALUES ($1, $2, $3, $4) RETURNING document_id`,
           [sourceId, userId, tag, src.fileName]
         );
-        for (let i = 0; i < src.pages.length; i += 1) {
+        if (src.pages.length > 0) {
+          const pageNums = src.pages.map((_, i) => i + 1);
           await client.query(
-            `INSERT INTO source_pages (source_id, user_id, page_number, text) VALUES ($1, $2, $3, $4)`,
-            [sourceId, userId, i + 1, src.pages[i]]
+            `INSERT INTO source_pages (source_id, user_id, page_number, text)
+             SELECT $1, $2, p, t
+             FROM unnest($3::int[], $4::text[]) AS u(p, t)`,
+            [sourceId, userId, pageNums, src.pages]
           );
         }
         // Paragraph-aware ~650-char overlapping chunks so .txt/.md/.docx and dense PDF pages are fully searchable
         const chunks = chunkDocumentPages(src.pages, { maxChunkChars: 650, overlapChars: 100 });
-        for (const ch of chunks) {
+        if (chunks.length > 0) {
           await client.query(
             `INSERT INTO document_chunks (document_id, user_id, course_tag, file_name, page_number, content_text)
-             VALUES ($1, $2, $3, $4, $5, $6)`,
-            [doc.rows[0].document_id, userId, tag, src.fileName, ch.page_number, ch.content_text]
+             SELECT $1, $2, $3, $4, p, t
+             FROM unnest($5::int[], $6::text[]) AS u(p, t)`,
+            [
+              doc.rows[0].document_id,
+              userId,
+              tag,
+              src.fileName,
+              chunks.map((c) => c.page_number),
+              chunks.map((c) => c.content_text),
+            ]
           );
         }
         return sourceOut({ ...rows[0], course: src.course?.name ?? null });

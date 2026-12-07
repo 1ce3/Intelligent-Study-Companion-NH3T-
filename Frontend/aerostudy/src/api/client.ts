@@ -93,6 +93,19 @@ export interface BeScheduleStatus {
   next_lesson_id?: string;
   next_lesson_title?: string;
 }
+export interface BeRoadmapQualityCheck {
+  id: string;
+  label: string;
+  ok: boolean;
+  detail: string;
+}
+export interface BeRoadmapQuality {
+  score: number;
+  grade: string;
+  mode: 'self_study' | 'document_grounded';
+  checks: BeRoadmapQualityCheck[];
+  warnings: string[];
+}
 export interface BeRoadmap {
   roadmap_id?: string;
   course_id?: string;
@@ -108,10 +121,28 @@ export interface BeRoadmap {
   edges?: unknown[];
   lesson_edges?: unknown[];
   schedule_status?: BeScheduleStatus;
+  quality?: BeRoadmapQuality;
   preview?: boolean;
   has_existing_roadmap?: boolean;
   current_lesson_count?: number;
   created_at?: string;
+}
+export interface BeFeynmanResult {
+  topic: string;
+  score_percent: number;
+  covered_points: string[];
+  missing_points: string[];
+  misconception: string | null;
+  feedback: string;
+  grader: 'ai' | 'local';
+  passed: boolean;
+  mastery_update?: { concept?: string; before?: number; after?: number; delta?: number } | null;
+}
+export interface BeRecallCheckResult {
+  is_correct: boolean;
+  similarity: number;
+  method?: string;
+  feedback?: string;
 }
 export interface BeSource {
   id: string;
@@ -578,6 +609,21 @@ export interface ChatGoalReachedPacket {
   banner_message: string;
   draft_summary: BeSessionPlan['draft_summary'];
 }
+export interface ChatRouteInfo {
+  route: string;
+  model: string;
+  provider?: string;
+  fallback_used?: boolean;
+}
+export interface ChatRoadmapWidgetPacket {
+  topic?: string;
+  nodes?: { title?: string; week_number?: number; status?: string }[];
+}
+export interface ChatDotMapWidgetPacket {
+  topic?: string;
+  nodes?: { id?: string; title?: string; label?: string }[];
+  edges?: { fromNode?: string; toNode?: string }[];
+}
 export interface ChatResult {
   reply: string;
   concepts: ChatConcept[];
@@ -590,6 +636,9 @@ export interface ChatResult {
   hallucinationCheck: ChatHallucinationPacket | null;
   visuals: ChatVisualPacket[];
   lessonCompleted: ChatLessonCompletedPacket | null;
+  studyRoadmap: ChatRoadmapWidgetPacket | null;
+  dotMap: ChatDotMapWidgetPacket | null;
+  routeInfo: ChatRouteInfo | null;
 }
 
 async function chat(
@@ -598,6 +647,7 @@ async function chat(
     message: string;
     course: string | null;
     mode: 'answer' | 'tutor';
+    model?: string;
     lesson_id?: string | null;
     source_ids?: string[];
   },
@@ -613,12 +663,13 @@ async function chat(
         message: payload.message,
         course_tag: payload.course,
         mode: payload.mode,
+        ...(payload.model ? { model: payload.model } : {}),
         ...(payload.lesson_id ? { lesson_id: payload.lesson_id } : {}),
         ...(payload.source_ids?.length ? { source_ids: payload.source_ids } : {}),
       }),
     });
   } catch {
-    throw new ApiError('Can’t reach the study server. Is `npm run dev` running?', 0);
+    throw new ApiError('Can’t reach the study server. Please try again in a moment.', 0);
   }
   if (!res.ok || !res.body) {
     const j = await res.json().catch(() => null);
@@ -636,6 +687,9 @@ async function chat(
     hallucinationCheck: null,
     visuals: [],
     lessonCompleted: null,
+    studyRoadmap: null,
+    dotMap: null,
+    routeInfo: null,
   };
   let error: string | null = null;
   const handle = (pkt: { type: string; data: Record<string, any> }) => {
@@ -643,6 +697,13 @@ async function chat(
     if (pkt.type === 'text_delta') {
       out.reply += d.delta || '';
       onText?.(out.reply);
+    } else if (pkt.type === 'route') {
+      out.routeInfo = {
+        route: String(d.route || 'default'),
+        model: String(d.model || ''),
+        provider: d.provider ? String(d.provider) : undefined,
+        fallback_used: Boolean(d.fallback_used),
+      };
     } else if (pkt.type === 'status' && d.state === 'error') {
       error = d.message || 'Something went wrong';
     } else if (pkt.type === 'tool_end' && d.tool_name === 'cite_sources' && d.status === 'success') {
@@ -675,6 +736,12 @@ async function chat(
           break;
         case 'lesson_completed':
           out.lessonCompleted = d as unknown as ChatLessonCompletedPacket;
+          break;
+        case 'study_roadmap':
+          out.studyRoadmap = d as unknown as ChatRoadmapWidgetPacket;
+          break;
+        case 'dot_map_canvas':
+          out.dotMap = d as unknown as ChatDotMapWidgetPacket;
           break;
         default:
           break;
@@ -714,7 +781,9 @@ export const Api = {
     request<{ user: AuthUser }>('POST', '/api/auth/signup', { display_name, email, password }),
   logout: () => request<{ ok: boolean }>('POST', '/api/auth/logout'),
 
-  // Preferences, Layout, Avatar, Export
+  // Preferences, Layout, Avatar, Quota, Models, Export
+  models: () => request<{ id: string; label: string; description: string; default?: boolean }[]>('GET', '/api/models'),
+  quota: () => request<{ token_limit: number; tokens_used: number; remaining_tokens: number; percent_used: number }>('GET', '/api/me/quota'),
   getPrefs: () => request<any>('GET', '/api/me/preferences'),
   savePrefs: (body: unknown) => request<{ ok: boolean }>('PUT', '/api/me/preferences', body),
   getLayout: () => request<{ main: string[]; side: string[]; hidden: string[] } | null>('GET', '/api/me/layout'),
@@ -735,8 +804,29 @@ export const Api = {
   roadmap: (courseId: string) => request<BeRoadmap>('GET', `/api/courses/${enc(courseId)}/roadmap`),
   generateRoadmap: (
     courseId: string,
-    body: { goal?: string; lesson_list?: string; duration_weeks?: number; days_per_week?: number; preview?: boolean }
+    body: {
+      goal?: string;
+      lesson_list?: string;
+      duration_weeks?: number;
+      days_per_week?: number;
+      preview?: boolean;
+      mode?: 'grounded' | 'self_study';
+      level?: 'beginner' | 'intermediate' | 'advanced';
+      topic?: string;
+    }
   ) => request<BeRoadmap>('POST', `/api/courses/${enc(courseId)}/roadmap/generate`, body),
+  evaluateFeynman: (
+    courseId: string,
+    body: { topic: string; explanation: string; lesson_id?: string | null }
+  ) => request<BeFeynmanResult>('POST', `/api/courses/${enc(courseId)}/feynman/evaluate`, body),
+  checkRecallAnswer: (student_answer: string, expected_answer: string) =>
+    request<BeRecallCheckResult>('POST', '/api/recall/check-answer', { student_answer, expected_answer }),
+  discoverConcept: (term: string, course: string) =>
+    request<{ session_id: string; course_tag: string; mode: 'tutor'; initial_prompt: string }>(
+      'POST',
+      '/api/concepts/discover',
+      { term, course }
+    ),
   commitRoadmap: (courseId: string, body: Record<string, unknown>) =>
     request<BeRoadmap>('POST', `/api/courses/${enc(courseId)}/roadmap/commit`, body),
   setLessonStatus: (courseId: string, lessonId: string, status: BeLesson['status']) =>
@@ -837,8 +927,14 @@ export const Api = {
     ),
   updateChatFolder: (chatId: string, folder: string | null) =>
     request<{ ok: boolean; chat: BeChatMeta }>('PATCH', `/api/chats/${enc(chatId)}`, { folder }),
-  getSessionChecklist: (sessionId: string) =>
-    request<BeSessionPlan>('GET', `/api/sessions/${enc(sessionId)}/checklist`),
+  getSessionChecklist: async (sessionId: string): Promise<BeSessionPlan | null> => {
+    const res = await request<BeSessionPlan | { checklist: null }>(
+      'GET',
+      `/api/sessions/${enc(sessionId)}/checklist?optional=1`
+    );
+    if (!res || ('checklist' in res && res.checklist === null)) return null;
+    return res as BeSessionPlan;
+  },
   patchSessionChecklist: (sessionId: string, stepId: string, body: { action?: 'confirm' | 'reject'; done?: boolean }) =>
     request<{ ok: boolean; plan: BeSessionPlan; goal_reached_widget?: ChatGoalReachedPacket }>(
       'PATCH',

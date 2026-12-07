@@ -188,9 +188,13 @@ export async function buildAdaptiveLearnerProfile({
   const thrivingTopics = [];
   const concepts = [];
   const seenConceptIds = new Set();
+  const seenConceptTitles = new Set();
 
   const classifyConcept = ({ id, name, nodeType = 'topic', graphScore = null, statusTag = null, bktRec = null }) => {
+    const normTitle = String(name || '').trim().toLowerCase();
+    if (seenConceptIds.has(String(id)) || (normTitle && seenConceptTitles.has(normTitle))) return;
     seenConceptIds.add(String(id));
+    if (normTitle) seenConceptTitles.add(normTitle);
     const mem = bktRec ? computeMemoryRetention(bktRec, now) : null;
     const score = mem ? mem.effective_mastery : graphScore;
     const tag = bktRec ? masteryStatusTag(bktRec, now) : statusTag;
@@ -395,34 +399,34 @@ export function formatAdaptivePromptBlock(profile) {
 
   const strategyDirective =
     profile.adaptive_strategy === 'scaffold'
-      ? 'STRATEGY=SCAFFOLD: The learner needs stronger foundational support. Slow down, use concrete analogies and visual/step-by-step breakdowns, verify understanding with gentle hints, and reinforce weak topics before moving ahead.'
+      ? 'STRATEGY=SCAFFOLD: Use simple analogies, step-by-step breakdowns, and reinforce weak topics.'
       : profile.adaptive_strategy === 'accelerate'
-        ? 'STRATEGY=ACCELERATE: The learner is thriving. Avoid repetitive basics, pose deeper synthesis or edge-case challenges, and guide them toward completing the active roadmap lesson.'
-        : 'STRATEGY=BALANCED: Balance intuitive explanations with targeted recall checks.';
+        ? 'STRATEGY=ACCELERATE: Skip basics, pose synthesis/edge-case challenges, advance active lesson.'
+        : 'STRATEGY=BALANCED: Clear explanation + targeted recall check.';
 
   const parts = [
     `ADAPTIVE LEARNER PROFILE (${profile.course}, confidence=${profile.confidence}/5):`,
     strategyDirective,
     profile.weak_topics.length > 0
-      ? `Weak topics needing reinforcement (<60% effective mastery): ${profile.weak_topics.slice(0, 4).map((t) => `${t.name} (${Math.round(t.mastery_score * 100)}%)`).join(', ')}.`
+      ? `Weak(<60%): ${profile.weak_topics.slice(0, 3).map((t) => `${t.name} (${Math.round(t.mastery_score * 100)}%)`).join(', ')}.`
       : null,
     decaying.length > 0
-      ? `Decaying memory (forgetting risk high): ${decaying.slice(0, 3).map((t) => `${t.name} (${Math.round((t.retention ?? 0.5) * 100)}% retention)`).join(', ')} — weave in a brief recall refresher.`
+      ? `Decaying: ${decaying.slice(0, 2).map((t) => `${t.name} ${Math.round((t.retention ?? 0.5) * 100)}%`).join(', ')}.`
       : null,
     misconceptions.length > 0
-      ? `Active misconceptions to address directly: ${misconceptions.slice(0, 2).map((m) => `${m.concept}: ${m.detail}`).join(' | ')}.`
+      ? `Active misconceptions: ${misconceptions.slice(0, 2).map((m) => `${m.concept}: ${m.detail}`).join(' | ')}.`
       : null,
     profile.thriving_topics.length > 0
-      ? `Thriving topics (>=85% mastery): ${profile.thriving_topics.slice(0, 4).map((t) => t.name).join(', ')}.`
+      ? `Thriving topics: ${profile.thriving_topics.slice(0, 3).map((t) => t.name).join(', ')}.`
       : null,
     profile.recent_review_avg !== null
-      ? `Recent review average: ${profile.recent_review_avg}%.`
+      ? `ReviewAvg=${profile.recent_review_avg}%.`
       : null,
     profile.due_flashcards_count > 0
-      ? `Spaced repetition alert: ${profile.due_flashcards_count} flashcard(s) are currently due for review.`
+      ? `${profile.due_flashcards_count} flashcard(s) are currently due.`
       : null,
     profile.next_recommended_lesson
-      ? `Highest-priority next lesson: "${profile.next_recommended_lesson.title}" (priority #${profile.next_recommended_lesson.priority_rank}).`
+      ? `NextLesson: "${profile.next_recommended_lesson.title}" (#${profile.next_recommended_lesson.priority_rank}).`
       : null,
   ];
 

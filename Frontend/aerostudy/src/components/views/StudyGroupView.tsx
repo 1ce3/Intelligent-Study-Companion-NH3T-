@@ -6,6 +6,11 @@ import {
   Trash2,
   Search,
   X,
+  Users,
+  Trophy,
+  Copy,
+  Flame,
+  Plus,
 } from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
 import { getThemeClasses } from '../../utils/themeTokens';
@@ -19,12 +24,22 @@ export const StudyGroupView: React.FC = () => {
     saveSharedNote,
     shareOwnNote,
     deleteOwnShare,
+    groups,
+    leaderboard,
+    createStudyGroup,
+    joinStudyGroup,
   } = useStudy();
 
+  const [tab, setTab] = useState<'notes' | 'groups'>('notes');
   const [shareTitle, setShareTitle] = useState('');
   const [shareCourse, setShareCourse] = useState(courses[0]?.title || '');
   const [shareBody, setShareBody] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const [newGroupName, setNewGroupName] = useState('');
+  const [joinCode, setJoinCode] = useState('');
+  const [copiedCode, setCopiedCode] = useState<string | null>(null);
+  const [groupBusy, setGroupBusy] = useState(false);
 
   const [courseFilter, setCourseFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -70,23 +85,185 @@ export const StudyGroupView: React.FC = () => {
     }
   };
 
+  const handleCreateGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newGroupName.trim() || groupBusy) return;
+    setGroupBusy(true);
+    const ok = await createStudyGroup(newGroupName.trim(), true);
+    setGroupBusy(false);
+    if (ok) setNewGroupName('');
+  };
+
+  const handleJoinGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!joinCode.trim() || groupBusy) return;
+    setGroupBusy(true);
+    const ok = await joinStudyGroup(joinCode.trim());
+    setGroupBusy(false);
+    if (ok) setJoinCode('');
+  };
+
   return (
     <div data-tour="community-workspace" className="space-y-6">
-      {/* Clean Community Header */}
+      {/* Clean Community Header + Tabs */}
       <section className={`${tc.card} p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4`}>
         <div className="space-y-1.5">
           <div className="flex items-center gap-2">
             <ThemeIcon theme={activeTheme} name="group" size={24} />
             <span className={`${tc.badgeAccent} px-2.5 py-0.5 text-xs tabular-nums`}>
-              {sharedNotes.length} shared {sharedNotes.length === 1 ? 'note' : 'notes'}
+              {sharedNotes.length} shared {sharedNotes.length === 1 ? 'note' : 'notes'} · {groups.length} {groups.length === 1 ? 'group' : 'groups'}
             </span>
           </div>
           <h1 className={`${tc.heading} text-2xl sm:text-3xl`}>Community</h1>
           <p className={`${tc.muted} text-sm sm:text-base`}>
-            Share concise cheat sheets and study notes with classmates—and save theirs straight into your Bookmarks.
+            Share concise cheat sheets, form Study Groups with invite codes, and climb the group streak leaderboard.
           </p>
         </div>
+        <div className="flex items-center gap-1.5 shrink-0" role="tablist" aria-label="Community sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'notes'}
+            onClick={() => setTab('notes')}
+            className={`px-4 py-2 text-xs sm:text-sm font-bold cursor-pointer ${tab === 'notes' ? tc.btnPrimary : tc.btnSecondary}`}
+          >
+            Shared Notes
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'groups'}
+            onClick={() => setTab('groups')}
+            className={`px-4 py-2 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer ${tab === 'groups' ? tc.btnPrimary : tc.btnSecondary}`}
+          >
+            <Users size={14} aria-hidden="true" />
+            <span>Study Groups ({groups.length})</span>
+          </button>
+        </div>
       </section>
+
+      {tab === 'groups' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Create & Join Study Group + My Groups */}
+          <div className="lg:col-span-7 space-y-5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <form onSubmit={handleCreateGroup} className={`${tc.card} p-5 space-y-3`}>
+                <h2 className={`${tc.heading} text-base flex items-center gap-1.5`}>
+                  <Plus size={15} aria-hidden="true" />
+                  Create a study group
+                </h2>
+                <input
+                  type="text"
+                  value={newGroupName}
+                  onChange={(e) => setNewGroupName(e.target.value)}
+                  placeholder="Group name (e.g. DSA Finals Squad)"
+                  className={`${tc.input} w-full px-3 py-2 text-sm`}
+                />
+                <button
+                  type="submit"
+                  disabled={!newGroupName.trim() || groupBusy}
+                  className={`${tc.btnGreen} w-full px-4 py-2 text-xs font-bold cursor-pointer disabled:opacity-50`}
+                >
+                  {groupBusy ? 'Creating…' : 'Create group'}
+                </button>
+              </form>
+
+              <form onSubmit={handleJoinGroup} className={`${tc.card} p-5 space-y-3`}>
+                <h2 className={`${tc.heading} text-base flex items-center gap-1.5`}>
+                  <Users size={15} aria-hidden="true" />
+                  Join via invite code
+                </h2>
+                <input
+                  type="text"
+                  value={joinCode}
+                  onChange={(e) => setJoinCode(e.target.value)}
+                  placeholder="Paste invite code…"
+                  className={`${tc.input} w-full px-3 py-2 text-sm`}
+                />
+                <button
+                  type="submit"
+                  disabled={!joinCode.trim() || groupBusy}
+                  className={`${tc.btnPrimary} w-full px-4 py-2 text-xs font-bold cursor-pointer disabled:opacity-50`}
+                >
+                  {groupBusy ? 'Joining…' : 'Join group'}
+                </button>
+              </form>
+            </div>
+
+            <section className={`${tc.card} p-5 space-y-3`}>
+              <h2 className={`${tc.heading} text-lg`}>Your study groups ({groups.length})</h2>
+              {groups.length === 0 ? (
+                <p className={`text-sm ${tc.muted}`}>
+                  You haven’t joined a study group yet. Create one above and share its invite code with classmates!
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {groups.map((g) => (
+                    <div key={g.id} className={`${tc.cardSoft} p-3.5 flex flex-wrap items-center justify-between gap-3`}>
+                      <div>
+                        <p className="font-bold text-sm">{g.name}</p>
+                        <p className={`text-xs ${tc.muted}`}>
+                          {g.memberCount} {g.memberCount === 1 ? 'member' : 'members'} · Streak: {g.currentStreak}d (best {g.longestStreak}d)
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(g.inviteCode).catch(() => {});
+                          setCopiedCode(g.inviteCode);
+                          window.setTimeout(() => setCopiedCode(null), 1800);
+                        }}
+                        className={`${tc.btnSecondary} px-3 py-1.5 text-xs inline-flex items-center gap-1.5 cursor-pointer`}
+                      >
+                        {copiedCode === g.inviteCode ? <Check size={12} /> : <Copy size={12} />}
+                        <span>{copiedCode === g.inviteCode ? 'Copied!' : `Code: ${g.inviteCode}`}</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* Group Streak Leaderboard */}
+          <section className={`${tc.card} p-5 lg:col-span-5 space-y-3`}>
+            <h2 className={`${tc.heading} text-lg flex items-center gap-2`}>
+              <Trophy size={18} className="text-[#d97706]" aria-hidden="true" />
+              Group Streak Leaderboard
+            </h2>
+            {leaderboard.length === 0 ? (
+              <p className={`text-xs sm:text-sm ${tc.muted}`}>
+                No public groups on the leaderboard yet. Create a study group and complete daily goals together!
+              </p>
+            ) : (
+              <ol className="space-y-2">
+                {leaderboard.map((entry, idx) => (
+                  <li key={entry.id} className={`${tc.cardSoft} p-3 flex items-center justify-between gap-2 text-xs sm:text-sm`}>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className={`${idx === 0 ? tc.badgeWarn : tc.badge} w-6 h-6 rounded-full inline-flex items-center justify-center font-bold text-xs shrink-0`}>
+                        {idx + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="font-bold truncate">{entry.name}</p>
+                        <p className={`text-[11px] ${tc.muted}`}>
+                          {entry.memberCount} {entry.memberCount === 1 ? 'member' : 'members'}
+                        </p>
+                      </div>
+                    </div>
+                    <span className={`${tc.badgeSuccess} px-2.5 py-1 text-xs inline-flex items-center gap-1 shrink-0 tabular-nums`}>
+                      <Flame size={12} aria-hidden="true" />
+                      {entry.currentStreak}d
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </section>
+        </div>
+      )}
+
+      {tab === 'notes' && (
+        <>
 
       {/* Share Your Own Study Note */}
       <form onSubmit={handleShareNote} className={`${tc.card} p-5 sm:p-6 space-y-3.5`}>
@@ -262,6 +439,8 @@ export const StudyGroupView: React.FC = () => {
           </div>
         )}
       </section>
+        </>
+      )}
     </div>
   );
 };

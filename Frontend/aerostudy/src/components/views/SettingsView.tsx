@@ -85,7 +85,12 @@ export const SettingsView: React.FC = () => {
   } = useStudy();
 
   const [confirmSignOut, setConfirmSignOut] = useState(false);
+  const [quota, setQuota] = useState<{ token_limit: number; tokens_used: number; remaining_tokens: number; percent_used: number } | null>(null);
   const [adminJson, setAdminJson] = useState('');
+
+  useEffect(() => {
+    Api.quota().then(setQuota).catch(() => {});
+  }, []);
   const [adminStatus, setAdminStatus] = useState<string | null>(null);
   const [secretName, setSecretName] = useState('');
   const [secretValue, setSecretValue] = useState('');
@@ -680,6 +685,39 @@ export const SettingsView: React.FC = () => {
           </button>
         </section>
       </div>
+
+      {/* AI Token Quota Meter */}
+      {quota && (
+        <section className={`${tc.card} p-5 space-y-2.5`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className={`${tc.heading} text-lg`}>AI Token Quota</h2>
+              <p className={`text-xs ${tc.muted}`}>
+                If your AI quota reaches 0, roadmaps, quizzes, flashcards, and weekly planning keep working automatically at 0 tokens.
+              </p>
+            </div>
+            <span className={`${quota.percent_used >= 90 ? tc.badgeWarn : tc.badgeAccent} px-3 py-1 text-xs tabular-nums`}>
+              {quota.remaining_tokens.toLocaleString()} remaining ({100 - quota.percent_used}%)
+            </span>
+          </div>
+          <div
+            role="progressbar"
+            aria-label="AI Token Quota used"
+            aria-valuemin={0}
+            aria-valuemax={quota.token_limit}
+            aria-valuenow={quota.tokens_used}
+            className={`${tc.progressTrack} h-2.5 w-full`}
+          >
+            <div
+              className={`${tc.progressFill} h-full transition-[width] duration-300`}
+              style={{ width: `${Math.min(100, quota.percent_used)}%` }}
+            />
+          </div>
+          <p className={`text-xs tabular-nums ${tc.muted}`}>
+            Used {quota.tokens_used.toLocaleString()} of {quota.token_limit.toLocaleString()} tokens
+          </p>
+        </section>
+      )}
 
       {/* Comfort & Accessibility */}
       <section className={`${tc.card} p-5 space-y-3`}>

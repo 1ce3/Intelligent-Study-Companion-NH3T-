@@ -588,7 +588,8 @@ export const TodayView: React.FC = () => {
                     <ArrowRight size={15} aria-hidden="true" />
                   </button>
                   <span className={`text-xs font-semibold ${tc.muted} tabular-nums`}>
-                    {course.flashcards.length} cards · {course.notes.length} notes
+                    {course.flashcards.length} {course.flashcards.length === 1 ? 'card' : 'cards'} · {course.notes.length}{' '}
+                    {course.notes.length === 1 ? 'note' : 'notes'}
                   </span>
                 </div>
               </div>

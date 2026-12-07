@@ -36,10 +36,10 @@ export const VI_PACK = Object.freeze({
   definitionSignalRe: /(?:^|[^\p{L}\p{N}])(?:là|dùng để|giúp|biểu diễn|tính toán|chuyển đổi|định nghĩa|gọi là|cho phép|mô tả)(?=$|[^\p{L}\p{N}])/iu,
 
   routerRules: [
-    ['quiz', /(?:^|[^\p{L}\p{N}])(trắc nghiệm|thẻ ghi nhớ|câu hỏi ôn tập|kiểm tra kiến thức|tạo bài kiểm tra|đố vui|luyện tập nhanh)(?=$|[^\p{L}\p{N}])/iu],
-    ['planning', /(?:^|[^\p{L}\p{N}])(kế hoạch học|lịch học|lập lịch|lộ trình|thời khóa biểu|hạn nộp|ôn thi trong|lập kế hoạch)(?=$|[^\p{L}\p{N}])/iu],
-    ['code', /(?:^|[^\p{L}\p{N}])(lập trình|viết code|sửa lỗi code|gỡ lỗi|thuật toán|mã nguồn|biên dịch|hàm|vòng lặp|cấu trúc dữ liệu)(?=$|[^\p{L}\p{N}])/iu],
-    ['reasoning', /(?:^|[^\p{L}\p{N}])(chứng minh|đạo hàm|tích phân|giải phương trình|định lý|bổ đề|ma trận|xác suất|giới hạn|quy nạp|bất đẳng thức|tính giá trị)(?=$|[^\p{L}\p{N}])/iu],
+    ['quiz', /(?:^|[^\p{L}\p{N}])(trắc nghiệm|trac nghiem|thẻ ghi nhớ|the ghi nho|câu hỏi ôn tập|kiểm tra kiến thức|tạo bài kiểm tra|đố vui|luyện tập nhanh)(?=$|[^\p{L}\p{N}])/iu],
+    ['planning', /(?:^|[^\p{L}\p{N}])(kế hoạch học|ke hoach hoc|lịch học|lich hoc|lập lịch|lộ trình|lo trinh|thời khóa biểu|hạn nộp|ôn thi trong|lập kế hoạch)(?=$|[^\p{L}\p{N}])/iu],
+    ['code', /(?:^|[^\p{L}\p{N}])(lập trình|lap trinh|viết code|viet code|sửa lỗi code|gỡ lỗi|thuật toán|thuat toan|mã nguồn|biên dịch|hàm|vòng lặp|cấu trúc dữ liệu)(?=$|[^\p{L}\p{N}])/iu],
+    ['reasoning', /(?:^|[^\p{L}\p{N}])(chứng minh|chung minh|đạo hàm|dao ham|tích phân|tich phan|giải phương trình|giải bài toán|giai bai toan|bài toán|định lý|bổ đề|ma trận|xác suất|giới hạn|quy nạp|bất đẳng thức|tính giá trị|tính tầm xa|tính gia tốc|tính vận tốc|ném xiên)(?=$|[^\p{L}\p{N}])/iu],
     ['research', /(?:^|[^\p{L}\p{N}])(nghiên cứu|tìm tài liệu|tìm bài báo|tổng quan tài liệu|nguồn tham khảo mới)(?=$|[^\p{L}\p{N}])/iu],
   ],
 

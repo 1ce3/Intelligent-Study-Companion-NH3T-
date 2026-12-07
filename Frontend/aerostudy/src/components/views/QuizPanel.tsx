@@ -23,6 +23,7 @@ import {
   type BePreLessonRes,
   type BeAdaptiveQuestion,
   type BeAdaptiveQuizAnswerRes,
+  type BeFeynmanResult,
 } from '../../api/client';
 import type { RecallHistoryView, ReviewFormType, ReviewQuestionView } from '../../data/mockStudyData';
 
@@ -77,6 +78,14 @@ export const QuizPanel: React.FC = () => {
   const [catLastFeedback, setCatLastFeedback] = useState<BeAdaptiveQuizAnswerRes | null>(null);
   const [catSummary, setCatSummary] = useState<BeAdaptiveQuizAnswerRes['summary']>(null);
   const [catError, setCatError] = useState<string | null>(null);
+
+  // Feynman Blank-Sheet Active Recall state
+  const [feynmanOpen, setFeynmanOpen] = useState(false);
+  const [feynmanTopic, setFeynmanTopic] = useState('');
+  const [feynmanDraft, setFeynmanDraft] = useState('');
+  const [feynmanBusy, setFeynmanBusy] = useState(false);
+  const [feynmanResult, setFeynmanResult] = useState<BeFeynmanResult | null>(null);
+  const [feynmanError, setFeynmanError] = useState<string | null>(null);
 
   const optionRefs = useRef<Record<string, Array<HTMLButtonElement | null>>>({});
 
@@ -176,6 +185,25 @@ export const QuizPanel: React.FC = () => {
       setCatError(err instanceof Error ? err.message : 'Could not submit answer');
     } finally {
       setCatBusy(false);
+    }
+  };
+
+  const handleEvaluateFeynman = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeCourse || !feynmanTopic.trim() || !feynmanDraft.trim() || feynmanBusy) return;
+    setFeynmanBusy(true);
+    setFeynmanError(null);
+    try {
+      const res = await Api.evaluateFeynman(activeCourse.id, {
+        topic: feynmanTopic.trim(),
+        explanation: feynmanDraft.trim(),
+      });
+      setFeynmanResult(res);
+      loadRecallHistory(activeCourse.title).then(setHistory);
+    } catch (err) {
+      setFeynmanError(err instanceof Error ? err.message : 'Could not evaluate Feynman recall');
+    } finally {
+      setFeynmanBusy(false);
     }
   };
 
@@ -300,6 +328,22 @@ export const QuizPanel: React.FC = () => {
             </button>
             <button
               type="button"
+              onClick={() => {
+                playClick('click');
+                setFeynmanOpen((v) => !v);
+                if (!feynmanTopic && (activeCourse.roadmap?.length ?? 0) > 0) {
+                  setFeynmanTopic(activeCourse.roadmap![0].title);
+                } else if (!feynmanTopic) {
+                  setFeynmanTopic(activeCourse.title);
+                }
+              }}
+              className={`${feynmanOpen ? tc.btnPrimary : tc.btnSecondary} px-3 py-1.5 text-xs inline-flex items-center gap-1.5 cursor-pointer`}
+            >
+              <Sparkles size={13} aria-hidden="true" />
+              <span>Feynman Recall</span>
+            </button>
+            <button
+              type="button"
               disabled={loadingPreLesson}
               onClick={handlePreLesson}
               className={`${tc.btnSecondary} px-3 py-1.5 text-xs inline-flex items-center gap-1.5 cursor-pointer`}
@@ -414,6 +458,122 @@ export const QuizPanel: React.FC = () => {
         )}
       </section>
 
+      {/* Feynman Blank-Sheet Active Recall Card */}
+      {feynmanOpen && (
+        <section className={`${tc.card} p-5 space-y-4 border-2 border-[#16a34a]/40`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className={`${tc.heading} text-lg`}>Feynman Blank-Sheet Recall</h3>
+              <p className={`text-xs ${tc.muted}`}>
+                Explain a topic from memory in your own words (without peeking). We grade coverage, flag missing points, and update your mastery profile.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFeynmanOpen(false)}
+              className={`${tc.btnSecondary} px-3 py-1 text-xs cursor-pointer`}
+            >
+              Close
+            </button>
+          </div>
+
+          <form onSubmit={handleEvaluateFeynman} className="space-y-3">
+            <div className="space-y-1">
+              <label htmlFor="feynman-topic" className="text-xs font-bold block">
+                Topic to explain from memory
+              </label>
+              <input
+                id="feynman-topic"
+                type="text"
+                value={feynmanTopic}
+                onChange={(e) => setFeynmanTopic(e.target.value)}
+                placeholder="e.g. Tangential & normal acceleration, or Japanese particles は vs が"
+                className={`${tc.input} w-full px-3 py-2 text-sm`}
+              />
+              {(activeCourse.roadmap?.length ?? 0) > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {(activeCourse.roadmap || []).slice(0, 5).map((step) => (
+                    <button
+                      key={step.id}
+                      type="button"
+                      onClick={() => setFeynmanTopic(step.title)}
+                      className={`${tc.badge} px-2 py-0.5 text-[11px] cursor-pointer hover:opacity-80`}
+                    >
+                      {step.title}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="feynman-body" className="text-xs font-bold block">
+                Teach it as if explaining to a friend (no peeking!)
+              </label>
+              <textarea
+                id="feynman-body"
+                rows={4}
+                value={feynmanDraft}
+                onChange={(e) => setFeynmanDraft(e.target.value)}
+                placeholder="Write the core idea, how it works, any formula or rule, and an example from memory…"
+                className={`${tc.input} w-full px-3.5 py-2.5 text-sm resize-y`}
+              />
+            </div>
+
+            {feynmanError && <p role="alert" className={`${tc.badgeWarn} px-3 py-1.5 text-xs`}>{feynmanError}</p>}
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={feynmanBusy || !feynmanTopic.trim() || feynmanDraft.trim().length < 10}
+                className={`${tc.btnGreen} px-4 py-2 text-xs font-bold cursor-pointer disabled:opacity-50`}
+              >
+                {feynmanBusy ? 'Checking your recall…' : 'Grade my recall'}
+              </button>
+            </div>
+          </form>
+
+          {feynmanResult && (
+            <div className={`${tc.cardSoft} p-4 space-y-2.5 text-xs`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-extrabold text-sm">
+                  Recall score: {feynmanResult.score_percent}% ({feynmanResult.passed ? 'Solid recall' : 'Keep practicing'})
+                </span>
+                {feynmanResult.mastery_update && typeof feynmanResult.mastery_update.after === 'number' && (
+                  <span className={`${tc.badgeSuccess} px-2.5 py-0.5 tabular-nums`}>
+                    Mastery: {Math.round(feynmanResult.mastery_update.after * 100)}%
+                  </span>
+                )}
+              </div>
+              {feynmanResult.feedback && <p className="leading-relaxed">{feynmanResult.feedback}</p>}
+              {feynmanResult.covered_points.length > 0 && (
+                <div>
+                  <p className="font-bold text-[#15803d]">✓ What you remembered well:</p>
+                  <ul className="list-disc list-inside space-y-0.5">
+                    {feynmanResult.covered_points.map((pt, i) => (
+                      <li key={i}>{pt}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {feynmanResult.missing_points.length > 0 && (
+                <div>
+                  <p className="font-bold text-[#b45309]">△ Gaps to review next:</p>
+                  <ul className="list-disc list-inside space-y-0.5">
+                    {feynmanResult.missing_points.map((pt, i) => (
+                      <li key={i}>{pt}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {feynmanResult.misconception && (
+                <p className="font-semibold text-[#b91c1c]">Watch out: {feynmanResult.misconception}</p>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Live CAT Adaptive Quiz Session Card */}
       {catOpen && (
         <section className={`${tc.card} p-5 space-y-4 border-2 border-[#0ea5e9]/40`}>
@@ -424,7 +584,13 @@ export const QuizPanel: React.FC = () => {
                 <h3 className={`${tc.heading} text-lg`}>Adaptive Quiz (CAT)</h3>
                 <p className={`text-xs ${tc.muted}`}>
                   Question {catProgress.answered + (catQuestion ? 1 : 0)} of {catProgress.max_questions} · Difficulty:{' '}
-                  <strong>{catProgress.current_difficulty === 1 ? 'Easy' : catProgress.current_difficulty === 3 ? 'Hard' : 'Medium'}</strong>
+                  <strong>
+                    {(catQuestion?.difficulty ?? catProgress.current_difficulty) === 1
+                      ? 'Easy'
+                      : (catQuestion?.difficulty ?? catProgress.current_difficulty) === 3
+                        ? 'Hard'
+                        : 'Medium'}
+                  </strong>
                 </p>
               </div>
             </div>

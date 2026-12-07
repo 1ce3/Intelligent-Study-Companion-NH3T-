@@ -45,10 +45,10 @@ export const EN_PACK = Object.freeze({
   definitionSignalRe: /(?:^|[^\p{L}\p{N}])(?:is|are|refers to|means|defined as|represents|computes|measures|converts|transforms)(?=$|[^\p{L}\p{N}])/iu,
 
   routerRules: [
-    ['quiz', /(?:^|[^\p{L}\p{N}])(quiz(?:zes)?|flash ?cards?|practice (?:questions?|test)|test me|mcqs?|multiple[- ]choice)(?=$|[^\p{L}\p{N}])/iu],
+    ['quiz', /(?:^|[^\p{L}\p{N}])(quiz(?:zes)?|flash ?cards?|practice (?:questions?|test|quiz)|test me|mcqs?|multiple[- ]choice)(?=$|[^\p{L}\p{N}])/iu],
     ['planning', /(?:^|[^\p{L}\p{N}])(study plan|schedule|timetable|plan (?:my|the|a|for)|deadline|calendar|revision plan|roadmap)(?=$|[^\p{L}\p{N}])/iu],
-    ['code', /```|(?:^|[^\p{L}\p{N}])(code|coding|debug|bug|stack ?trace|compile|python|javascript|typescript|java|c\+\+|sql|regex|algorithm|function\s*\()(?=$|[^\p{L}\p{N}])/iu],
-    ['reasoning', /[∫∑√π≤≥≠]|\\(frac|int|sum|sqrt)|(?:^|[^\p{L}\p{N}])(prove|proof|derivative|differentiate|integral|integrate|equation|solve for|theorem|matrix|eigen|probability|limit of|lemma)(?=$|[^\p{L}\p{N}])/iu],
+    ['code', /```|(?:^|[^\p{L}\p{N}])(code|coding|debug|bug|stack ?trace|compile|python|javascript|typescript|java|c\+\+|sql|regex|algorithm|function\s*\(|implement|pseudocode|class\s+[A-Z])(?=$|[^\p{L}\p{N}])/iu],
+    ['reasoning', /[∫∑√π≤≥≠]|\\(frac|int|sum|sqrt)|(?:^|[^\p{L}\p{N}])(prove|proof|derivative|differentiate|integral|integrate|equation|solve (?:for|this|the)|theorem|matrix|eigen|probability|limit of|lemma|calculate the|projectile|kinematics|acceleration)(?=$|[^\p{L}\p{N}])/iu],
     ['research', /(?:^|[^\p{L}\p{N}])(research|literature review|find (?:papers|studies|sources)|latest (?:news|studies|research))(?=$|[^\p{L}\p{N}])/iu],
   ],
 

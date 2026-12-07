@@ -14,7 +14,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { createConceptMasteryRecord } from './mastery_engine.js';
-import { getOrBuildQuestionBank } from '../review/question_bank.js';
+import { getOrBuildQuestionBank, isHeadingOnlyText } from '../review/question_bank.js';
 import { gradeReviewSetWithAI } from '../review/review_generator.js';
 import { sanitizeQuestionForClient } from '../review/adaptive_quiz_engine.js';
 import { conceptNodeId } from '../knowledge_graph/node_edge_manager.js';
@@ -121,12 +121,19 @@ function pickProbeQuestionForLesson({ lesson, course, bankItems = [], language =
   const lid = String(lesson.lesson_id || lesson.id);
   const titleNorm = norm(lesson.title);
 
-  // Prefer difficulty-2 bank question linked to this lesson
-  const linked = bankItems.filter((it) =>
-    String(it.lesson_id || '') === lid ||
-    norm(it.concept) === titleNorm ||
-    titleNorm.includes(norm(it.concept))
-  );
+  // Prefer difficulty-2 bank question linked to this lesson (skipping any heading-only / title-leaking stems)
+  const linked = bankItems.filter((it) => {
+    const matchesLesson =
+      String(it.lesson_id || '') === lid ||
+      norm(it.concept) === titleNorm ||
+      titleNorm.includes(norm(it.concept));
+    if (!matchesLesson) return false;
+    const quoted = String(it.question || '').match(/"([^"]+)"/)?.[1];
+    if (quoted && it.type === 'mcq' && /tương ứng với mô tả|matches the following/iu.test(String(it.question || ''))) {
+      if (isHeadingOnlyText(it.concept || lesson.title, quoted)) return false;
+    }
+    return true;
+  });
   if (linked.length) {
     linked.sort((a, b) => Math.abs((a.difficulty || 2) - 2) - Math.abs((b.difficulty || 2) - 2));
     return { ...linked[0], lesson_id: lid };

@@ -7,7 +7,7 @@ import { MascotCharacter, MASCOT_META } from '../mascot/MascotCharacters';
 import type { GuideVariant } from '../../data/tutorialSteps';
 
 export const SignInView: React.FC = () => {
-  const { activeTheme, signIn, reducedMotion } = useStudy();
+  const { activeTheme, signIn, enterGuestMode, reducedMotion } = useStudy();
   const [accountMode, setAccountMode] = useState<'signup' | 'login'>('login');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -182,8 +182,9 @@ export const SignInView: React.FC = () => {
               </p>
             )}
 
-            {/* 2-Version Guide Selector with outline+check styling & arrow-key roving tabindex (WP3.8, WP6.4) */}
-            <fieldset className="space-y-2 pt-1">
+            {/* Walkthrough selector shown only on New Account signup (returning logins go straight in) */}
+            {accountMode === 'signup' && (
+              <fieldset className="space-y-2 pt-1">
               <legend className="text-xs font-bold">
                 Choose your guided walkthrough with {mascot.name}:
               </legend>
@@ -257,8 +258,9 @@ export const SignInView: React.FC = () => {
                 </button>
               </div>
             </fieldset>
+            )}
 
-            {/* Primary CTA + Skip Demo CTA */}
+            {/* Primary CTA + Guest Trial CTA */}
             <div className="pt-2 space-y-2.5">
               <button
                 type="submit"
@@ -267,22 +269,32 @@ export const SignInView: React.FC = () => {
               >
                 <Sparkles size={17} aria-hidden="true" />
                 <span>
-                  {accountMode === 'signup' ? 'Create account' : 'Sign in'} &amp; start{' '}
-                  {selectedGuide === 'quick' ? 'Quick Guide' : 'Detailed Guide'}
+                  {accountMode === 'signup'
+                    ? `Create account & start ${selectedGuide === 'quick' ? 'Quick Guide' : 'Detailed Guide'}`
+                    : 'Sign in to Today'}
                 </span>
                 <ArrowRight size={17} aria-hidden="true" />
               </button>
 
+              {accountMode === 'signup' && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={() => handleStart('skip')}
+                  className={`${tc.btnSecondary} hit-target w-full px-4 py-2.5 text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer`}
+                >
+                  <span>Create account without tour</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 disabled={submitting}
-                onClick={() => handleStart('skip')}
-                className={`${tc.btnSecondary} hit-target w-full px-4 py-3 text-sm inline-flex items-center justify-center gap-2 cursor-pointer`}
+                onClick={enterGuestMode}
+                className={`${tc.btnSecondary} hit-target w-full px-4 py-2.5 text-xs sm:text-sm inline-flex items-center justify-center gap-2 cursor-pointer`}
               >
-                <Compass size={16} aria-hidden="true" />
-                <span>
-                  {accountMode === 'signup' ? 'Create account without tour' : 'Sign in & go straight to Today'}
-                </span>
+                <Compass size={15} aria-hidden="true" />
+                <span>Try General AI chat as guest</span>
               </button>
             </div>
           </form>

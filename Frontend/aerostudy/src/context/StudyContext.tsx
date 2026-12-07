@@ -144,6 +144,9 @@ interface LocalUiState {
   quizSubmittedByCourse: Record<string, boolean>;
   addedShareIds: string[];
   prefsExtra: Partial<StudentPreferences>;
+  reducedMotion?: boolean;
+  largeText?: boolean;
+  soundEnabled?: boolean;
 }
 
 interface StudyContextValue {
@@ -155,6 +158,12 @@ interface StudyContextValue {
   user: AuthUser | null;
   authChecked: boolean;
   loading: boolean;
+  guestMode: boolean;
+  enterGuestMode: () => void;
+  exitGuestMode: () => void;
+  models: { id: string; label: string; description: string; default?: boolean }[];
+  selectedModel: string;
+  setSelectedModel: (modelId: string) => void;
   signIn: (req: SignInRequest, guideChoice: GuideVariant | 'skip') => Promise<string | null>;
   signOut: () => Promise<void>;
   resetConceptPrototype: () => void;
@@ -190,7 +199,15 @@ interface StudyContextValue {
   // Roadmap builder (A1 #2)
   previewRoadmap: (
     courseId: string,
-    opts: { goal?: string; lesson_list?: string; duration_weeks?: number; days_per_week?: number }
+    opts: {
+      goal?: string;
+      lesson_list?: string;
+      duration_weeks?: number;
+      days_per_week?: number;
+      mode?: 'grounded' | 'self_study';
+      level?: 'beginner' | 'intermediate' | 'advanced';
+      topic?: string;
+    }
   ) => Promise<{ roadmap?: BeRoadmap; error?: string; status?: number }>;
   commitRoadmap: (courseId: string, payload: Record<string, unknown>) => Promise<boolean>;
 
@@ -430,11 +447,10 @@ async function loadCourse(
   const mine = allBeSources.filter((s) => s.course === c.name);
   const sid = sessionIdFor(c.id);
   const shouldLoadChat = !knownChatIds || knownChatIds.has(sid);
-  const [roadmap, notes, flashcards, review, graph, memory, history, adaptive, recs, contents] = await Promise.all([
+  const [roadmap, notes, flashcards, graph, memory, history, adaptive, recs, contents] = await Promise.all([
     Api.roadmap(c.id).catch(empty<BeRoadmap>({ lessons: [] })),
     Api.notes(c.name).catch(empty([])),
     Api.flashcards(c.name).catch(empty([])),
-    Api.makeReview(c.name, { form: 'mcq', count: 4 }).catch(empty({ items: [] })),
     Api.graph(c.name).catch(empty(null)),
     Api.memory(c.id).catch(empty(null)),
     shouldLoadChat
@@ -444,7 +460,7 @@ async function loadCourse(
     Api.recommendations(c.name).catch(empty({ items: [], refreshing: false, checked_at: null })),
     Promise.all(mine.map((s) => Api.sourceContent(s.id).catch(() => null))),
   ]);
-  const mcqItems = Array.isArray(review.items) ? (review.items as BeReviewItem[]) : [];
+  const mcqItems: BeReviewItem[] = [];
   return toCourseData(c, {
     lessons: roadmap.lessons || [],
     scheduleStatus: roadmap.schedule_status ?? null,
@@ -470,6 +486,27 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [guestMode, setGuestMode] = useState(false);
+  const [models, setModels] = useState<{ id: string; label: string; description: string; default?: boolean }[]>([
+    { id: 'auto', label: 'Auto', description: 'Picks the best model for each message', default: true },
+  ]);
+  const [selectedModel, setSelectedModel] = useState<string>('auto');
+
+  useEffect(() => {
+    Api.models()
+      .then((list) => {
+        if (Array.isArray(list) && list.length > 0) setModels(list);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const enterGuestMode = useCallback(() => {
+    setGuestMode(true);
+  }, []);
+
+  const exitGuestMode = useCallback(() => {
+    setGuestMode(false);
+  }, []);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
@@ -537,10 +574,14 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const [reducedMotion, setReducedMotionState] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.matchMedia('(prefers-reduced-motion: reduce)').matches : false
+    typeof initialUi.reducedMotion === 'boolean'
+      ? initialUi.reducedMotion
+      : typeof window !== 'undefined'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        : false
   );
-  const [largeText, setLargeText] = useState<boolean>(false);
-  const [soundEnabled, setSoundEnabled] = useState<boolean>(false);
+  const [largeText, setLargeText] = useState<boolean>(() => Boolean(initialUi.largeText));
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => Boolean(initialUi.soundEnabled));
 
   const activeTheme = theme;
   const activeCourse = courses.find((c) => c.id === activeCourseId) ?? (courses.length > 0 ? courses[0] : null);
@@ -583,6 +624,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       quizSubmittedByCourse,
       addedShareIds,
       prefsExtra,
+      reducedMotion,
+      largeText,
+      soundEnabled,
     };
     try {
       localStorage.setItem(UI_STORAGE_KEY, JSON.stringify(ui));
@@ -601,6 +645,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     quizSubmittedByCourse,
     addedShareIds,
     prefsExtra,
+    reducedMotion,
+    largeText,
+    soundEnabled,
   ]);
 
   // ── loading from backend ──
@@ -766,11 +813,12 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!chatSessions.some((s) => s.id === activeSessionId)) return;
     Api.getSessionChecklist(activeSessionId)
       .then((plan) => {
+        if (!plan) return;
         const mapped = toSessionChecklist(plan);
         if (mapped) setSessionChecklists((prev) => ({ ...prev, [activeSessionId]: mapped }));
       })
       .catch(() => undefined);
-  }, [activeSessionId, chatSessions, user]);
+  }, [activeSessionId, chatSessions.length, user]);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -1390,7 +1438,15 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const previewRoadmap = useCallback(
     async (
       courseId: string,
-      opts: { goal?: string; lesson_list?: string; duration_weeks?: number; days_per_week?: number }
+      opts: {
+        goal?: string;
+        lesson_list?: string;
+        duration_weeks?: number;
+        days_per_week?: number;
+        mode?: 'grounded' | 'self_study';
+        level?: 'beginner' | 'intermediate' | 'advanced';
+        topic?: string;
+      }
     ) => {
       try {
         const roadmap = await Api.generateRoadmap(courseId, { ...opts, preview: true });
@@ -1538,6 +1594,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           message: clean,
           course: targetCourse.title,
           mode: effectiveMode === 'coach' ? 'tutor' : 'answer',
+          model: selectedModel,
           ...(enabledSourceIds.length < targetCourse.files.length ? { source_ids: enabledSourceIds } : {}),
         });
 
@@ -1545,7 +1602,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         for (const c of res.concepts) {
           newDefs[conceptKey(c.term)] = {
             term: c.term,
-            summary: c.short_explanation || '',
+            summary: String(c.short_explanation || '').replace(/^[\s,;:.—–-]+/, '').trim(),
             example: '',
             courseId: targetCourse.id,
           };
@@ -1619,6 +1676,29 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           inlineQuiz: toInlineQuiz(res.quiz),
           inlineFlashcards: toInlineFlashcards(res.flashcards),
           lessonCompleted: toLessonCompleted(res.lessonCompleted),
+          inlineRoadmap: res.studyRoadmap?.nodes?.length
+            ? {
+                topic: res.studyRoadmap.topic || targetCourse.title,
+                nodes: res.studyRoadmap.nodes.map((n, i) => ({
+                  title: n.title || `Lesson ${i + 1}`,
+                  week_number: n.week_number,
+                  status: n.status,
+                })),
+              }
+            : null,
+          inlineDotMap: res.dotMap?.nodes?.length
+            ? {
+                topic: res.dotMap.topic || targetCourse.title,
+                nodes: res.dotMap.nodes.map((n, i) => ({
+                  id: n.id || `n_${i}`,
+                  title: n.title || n.label || `Topic ${i + 1}`,
+                })),
+                edges: (res.dotMap.edges || [])
+                  .filter((e) => e.fromNode && e.toNode)
+                  .map((e) => ({ fromNode: e.fromNode!, toNode: e.toNode! })),
+              }
+            : null,
+          routeInfo: res.routeInfo,
         });
 
         // Refresh chat history list in background
@@ -1796,13 +1876,26 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const walkThroughConcept = useCallback(
-    (key: string) => {
+    async (key: string) => {
       const def = concepts[key];
       if (!def) return;
       setChatMode('coach');
+      if (activeCourse) {
+        try {
+          const discovered = await Api.discoverConcept(def.term, activeCourse.title);
+          setActiveSessionIdByCourse((prev) => ({ ...prev, [activeCourse.id]: discovered.session_id }));
+          setCourses((prev) =>
+            prev.map((c) => (c.id === activeCourse.id ? { ...c, messages: [] } : c))
+          );
+          await sendMessage(discovered.initial_prompt, 'coach');
+          return;
+        } catch {
+          // Fall back cleanly to current thread
+        }
+      }
       sendMessage(`Walk me through "${def.term}" step by step with a simple example.`, 'coach');
     },
-    [concepts, sendMessage]
+    [activeCourse, concepts, sendMessage]
   );
 
   const addCustomNote = useCallback(
@@ -2467,6 +2560,12 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         user,
         authChecked,
         loading,
+        guestMode,
+        enterGuestMode,
+        exitGuestMode,
+        models,
+        selectedModel,
+        setSelectedModel,
         signIn,
         signOut,
         resetConceptPrototype,

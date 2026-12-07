@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import {
   X,
@@ -10,10 +10,133 @@ import {
   ExternalLink,
   Bookmark,
   FolderInput,
+  Eye,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
 import { getThemeClasses } from '../../utils/themeTokens';
 import { Api } from '../../api/client';
+
+/** Lazy-loaded visual PDF page renderer using pdfjs-dist (code-split out of main bundle). */
+const PdfPageViewer: React.FC<{
+  sourceId: string;
+  fileName: string;
+  initialPage?: number;
+  onClose: () => void;
+}> = ({ sourceId, fileName, initialPage = 1, onClose }) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [pageNum, setPageNum] = useState(Math.max(1, initialPage));
+  const [numPages, setNumPages] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+  const pdfDocRef = useRef<any>(null);
+
+  useEffect(() => {
+    setPageNum(Math.max(1, initialPage));
+  }, [initialPage, sourceId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setErrMsg(null);
+    (async () => {
+      try {
+        const pdfjs = await import('pdfjs-dist');
+        const workerMod = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
+        pdfjs.GlobalWorkerOptions.workerSrc = workerMod.default;
+        const resp = await fetch(Api.sourceFileUrl(sourceId), { credentials: 'include' });
+        if (!resp.ok) throw new Error(`Unable to load PDF (${resp.status})`);
+        const buf = await resp.arrayBuffer();
+        const doc = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise;
+        if (cancelled) return;
+        pdfDocRef.current = doc;
+        setNumPages(doc.numPages || 1);
+        setLoading(false);
+      } catch (err) {
+        if (!cancelled) {
+          setErrMsg(err instanceof Error ? err.message : 'Unable to render PDF');
+          setLoading(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [sourceId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const doc = pdfDocRef.current;
+    const canvas = canvasRef.current;
+    if (!doc || !canvas || loading) return;
+    (async () => {
+      try {
+        const safePage = Math.max(1, Math.min(doc.numPages || 1, pageNum));
+        const page = await doc.getPage(safePage);
+        if (cancelled) return;
+        const baseViewport = page.getViewport({ scale: 1 });
+        const targetWidth = Math.min(440, canvas.parentElement?.clientWidth || 420);
+        const scale = targetWidth / baseViewport.width;
+        const viewport = page.getViewport({ scale });
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        await page.render({ canvasContext: ctx, viewport }).promise;
+      } catch (err) {
+        if (!cancelled) setErrMsg(err instanceof Error ? err.message : 'Failed to render page');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pageNum, loading, numPages]);
+
+  return (
+    <div className="mt-4 rounded-2xl bg-white/90 border border-[#75c5ed] p-3.5 space-y-2.5 shadow-sm">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="font-bold truncate">{fileName}</span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            disabled={pageNum <= 1}
+            onClick={() => setPageNum((p) => Math.max(1, p - 1))}
+            aria-label="Previous PDF page"
+            className="px-2 py-1 rounded-lg bg-[#e0f2fe] text-[#0c4a6e] disabled:opacity-40 cursor-pointer"
+          >
+            <ChevronLeft size={14} />
+          </button>
+          <span className="font-bold tabular-nums">
+            Page {pageNum}{numPages > 0 ? ` / ${numPages}` : ''}
+          </span>
+          <button
+            type="button"
+            disabled={numPages > 0 ? pageNum >= numPages : true}
+            onClick={() => setPageNum((p) => (numPages > 0 ? Math.min(numPages, p + 1) : p))}
+            aria-label="Next PDF page"
+            className="px-2 py-1 rounded-lg bg-[#e0f2fe] text-[#0c4a6e] disabled:opacity-40 cursor-pointer"
+          >
+            <ChevronRight size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close PDF viewer"
+            className="px-2 py-1 rounded-lg bg-black/5 hover:bg-black/10 cursor-pointer"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      </div>
+      {loading && <p className="text-xs opacity-70 py-8 text-center">Rendering PDF page…</p>}
+      {errMsg && <p className="text-xs text-[#b91c1c] bg-[#fee2e2] p-2.5 rounded-lg">{errMsg}</p>}
+      <div className="overflow-x-auto flex justify-center">
+        <canvas ref={canvasRef} className="rounded-lg border border-black/10 max-w-full" />
+      </div>
+    </div>
+  );
+};
 
 export const ReadingDrawer: React.FC = () => {
   const {
@@ -35,10 +158,24 @@ export const ReadingDrawer: React.FC = () => {
 
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [viewerTarget, setViewerTarget] = useState<{ id: string; title: string; page: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const tc = getThemeClasses(activeTheme);
   const activeCitation = activeCitationId ? citations[activeCitationId] : null;
+
+  useEffect(() => {
+    if (!activeCitation || !activeCourse) return;
+    const match = activeCourse.files.find(
+      (f) =>
+        f.type === 'pdf' &&
+        (f.id === activeCitation.fileId || f.title.toLowerCase().includes(activeCitation.fileName.toLowerCase()))
+    );
+    if (match) {
+      setViewerTarget({ id: match.id, title: match.title, page: activeCitation.page || 1 });
+    }
+  }, [activeCitation, activeCourse]);
+
   if (!activeCourse) return null;
 
   const generalSources = allSources.filter((s) => !s.course);
@@ -118,6 +255,16 @@ export const ReadingDrawer: React.FC = () => {
             )}
           </div>
 
+          {/* Visual PDF Page Viewer (when viewing a PDF or jumping from a citation) */}
+          {viewerTarget && (
+            <PdfPageViewer
+              sourceId={viewerTarget.id}
+              fileName={viewerTarget.title}
+              initialPage={viewerTarget.page}
+              onClose={() => setViewerTarget(null)}
+            />
+          )}
+
           {/* Active files list + Empty State (A0) */}
           <div className="mt-5 space-y-2.5">
             <h3 className="text-sm font-bold">
@@ -192,6 +339,16 @@ export const ReadingDrawer: React.FC = () => {
                       </label>
 
                       <div className="flex items-center gap-1.5">
+                        {file.type === 'pdf' && (
+                          <button
+                            type="button"
+                            onClick={() => setViewerTarget({ id: file.id, title: file.title, page: 1 })}
+                            className={`${tc.btnPrimary} px-2.5 py-1 text-xs inline-flex items-center gap-1 cursor-pointer`}
+                          >
+                            <Eye size={12} aria-hidden="true" />
+                            <span>View PDF</span>
+                          </button>
+                        )}
                         <a
                           href={Api.sourceFileUrl(file.id)}
                           target="_blank"

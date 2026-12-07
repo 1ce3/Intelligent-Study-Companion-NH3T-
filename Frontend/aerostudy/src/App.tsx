@@ -5,6 +5,7 @@ import { ArrowLeft, Compass } from 'lucide-react';
 import { StudyProvider, useStudy } from './context/StudyContext';
 import { AeroShell } from './shells/AeroShell';
 import { SignInView } from './components/views/SignInView';
+import { GuestChatView } from './components/views/GuestChatView';
 import { TodayView } from './components/views/TodayView';
 import { CoursesOverviewView } from './components/views/CoursesOverviewView';
 import { CourseWorkspaceView } from './components/views/CourseWorkspaceView';
@@ -13,9 +14,9 @@ import { StudyGroupView } from './components/views/StudyGroupView';
 import { SettingsView } from './components/views/SettingsView';
 
 const ActiveStudyContent: React.FC = () => {
-  const { nav, user, authChecked } = useStudy();
+  const { nav, user, authChecked, guestMode } = useStudy();
   if (!authChecked) return <p role="status" className="p-10 text-center text-sm opacity-70">Loading your study space…</p>;
-  if (!user) return <SignInView />;
+  if (!user) return guestMode ? <GuestChatView /> : <SignInView />;
   if (nav === 'courses') return <CoursesOverviewView />;
   if (nav === 'course') return <CourseWorkspaceView />;
   if (nav === 'plan') return <WeeklyPlanView />;

@@ -230,20 +230,30 @@ function createCalendarAllocator({ days, todayStr, nowMinutes, availability, max
 
 /**
  * Parses lightweight explicit constraints from the optional weekly `note` field (EN + VI),
- * e.g. "away on Sunday", "busy Thursday", "bận thứ 5", "nghỉ Chủ nhật", "không học t7".
+ * including comma/conjunction-chained busy days:
+ * e.g. "away on Sunday", "busy Tue, Thu and Sat", "bận thứ 3, thứ 5, nghỉ Chủ nhật", "không học t7, cn".
  */
 function applyNoteBlockedDays(availability, note = '') {
   const lower = String(note || '').normalize('NFC').toLowerCase();
   if (!lower) return availability;
   const next = availability.map((d) => [...d]);
+  // Split into independent clauses on strong separators / positive-availability pivots
+  const clauses = lower.split(/(?:[.;!\n]|\b(?:but|however|except|free|available|nhưng|trừ|còn|rảnh)\b)/iu);
   for (const pack of getAllLangPacks()) {
     const cfg = pack.plannerBusyDays;
     if (!cfg || !Array.isArray(cfg.days)) continue;
-    cfg.days.forEach((aliases, idx) => {
-      const escaped = aliases.map((a) => a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
-      const pattern = new RegExp(`${cfg.verbs}\\s+(?:on\\s+|vào\\s+|ngày\\s+)?(?:${escaped})(?=$|[^\\p{L}\\p{N}])`, 'iu');
-      if (pattern.test(lower)) next[idx] = [];
-    });
+    const verbRe = new RegExp(`(?:^|[^\\p{L}\\p{N}])${cfg.verbs}(?=$|[^\\p{L}\\p{N}])`, 'iu');
+    for (const clause of clauses) {
+      const m = verbRe.exec(clause);
+      if (!m) continue;
+      // Everything following the busy verb inside this clause applies to any listed weekday(s)
+      const tail = clause.slice(m.index + m[0].length);
+      cfg.days.forEach((aliases, idx) => {
+        const escaped = aliases.map((a) => a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+        const dayRe = new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:${escaped})(?=$|[^\\p{L}\\p{N}])`, 'iu');
+        if (dayRe.test(tail)) next[idx] = [];
+      });
+    }
   }
   return next;
 }

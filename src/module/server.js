@@ -30,6 +30,7 @@ import { formatSSEPacket } from './agent_orchestrator/sse_stream_emitter.js';
 import { createToolRegistry } from './tool_registry/core_tool_handlers.js';
 import { createKnowledgeGraphEngine } from './knowledge_graph/auto_linker.js';
 import { createConceptHighlighter } from './knowledge_graph/concept_highlighter.js';
+import { compressChunkForQuery } from './rag/text_compressor.js';
 import { formatRoadmapForSystemPrompt, assessRoadmapScheduleDrift } from './roadmap/roadmap_generator.js';
 import {
   buildAdaptiveLearnerProfile,
@@ -243,9 +244,11 @@ export function createAppServer({
           for await (const ch of rawClient.streamChatStep(args)) {
             if (ch?.type === 'text_delta' && typeof ch.delta === 'string') outChars += ch.delta.length;
             if (ch?.type === 'usage' && ch.usage) {
-              reportedTokens += Number(
+              // Providers like Gemini emit cumulative usage on every SSE chunk; keep the max/final per step, never +=.
+              const stepTotal = Number(
                 ch.usage.total_tokens ?? (Number(ch.usage.prompt_tokens || 0) + Number(ch.usage.completion_tokens || 0))
               );
+              if (stepTotal > reportedTokens) reportedTokens = stepTotal;
             }
             yield ch;
           }
@@ -357,6 +360,133 @@ export function createAppServer({
     return signIn(user);
   }
 
+  const socraticStateMap = new Map();
+  const REVEAL_SOLUTION_RE = /(?:reveal full solution|show full solution|give me the full answer|cho tôi xem lời giải|xem lời giải đầy đủ|đáp án đầy đủ|giải hết đi)/iu;
+  const HINT_REQUEST_RE = /(?:give me a hint|another hint|next hint|gợi ý|goi y|cho tôi gợi ý)/iu;
+  const ATTEMPT_CHECK_RE = /(?:check my try|check my answer|is this right|kiểm tra bài làm|đúng chưa|mình làm thế này)/iu;
+
+  function computeSocraticDirective(uid, sid, userMsg, activeMode) {
+    if (activeMode !== 'tutor') return null;
+    const key = `${uid}:${sid}`;
+    const prev = socraticStateMap.get(key) || { hintLevel: 0, turnCount: 0 };
+    const text = String(userMsg || '').trim();
+    let nextLevel = prev.hintLevel;
+    let action = 'STRICT_TURN_1';
+
+    if (REVEAL_SOLUTION_RE.test(text)) {
+      nextLevel = 3;
+      action = 'REVEAL_UNLOCKED';
+    } else if (HINT_REQUEST_RE.test(text)) {
+      nextLevel = Math.min(2, Math.max(1, prev.hintLevel + 1));
+      action = nextLevel === 1 ? 'FORMULA_CUE' : 'WORKED_SUBSTEP';
+    } else if (ATTEMPT_CHECK_RE.test(text) || (prev.turnCount > 0 && text.length <= 160)) {
+      nextLevel = Math.max(1, Math.min(2, prev.hintLevel || 1));
+      action = 'CHECK_ATTEMPT';
+    } else {
+      nextLevel = 0;
+      action = 'STRICT_TURN_1';
+    }
+
+    if (socraticStateMap.size > 2000) {
+      const firstKey = socraticStateMap.keys().next().value;
+      if (firstKey) socraticStateMap.delete(firstKey);
+    }
+    socraticStateMap.set(key, { hintLevel: nextLevel, turnCount: prev.turnCount + 1, updatedAt: Date.now() });
+
+    if (nextLevel === 3) {
+      return 'SOCRATIC STATE (hint_level=3, REVEAL_UNLOCKED): The student explicitly requested the full worked solution. Give the complete, clear step-by-step calculation and final numeric/code answer now.';
+    }
+    if (nextLevel === 2) {
+      return 'SOCRATIC STATE (hint_level=2, WORKED_SUBSTEP): Show the formula setup and first substitution step ONLY — do NOT reveal the final numeric/code result. End your last sentence with a literal "?" question asking the student to compute the next step.';
+    }
+    if (action === 'CHECK_ATTEMPT') {
+      return 'SOCRATIC STATE (hint_level=1, CHECK_ATTEMPT): Praise what is correct in the student attempt, gently point out the exact gap, do NOT dump the full final answer, and end your last sentence with a literal "?" question for the next step.';
+    }
+    if (nextLevel === 1) {
+      return 'SOCRATIC STATE (hint_level=1, FORMULA_CUE): Give ONE short concept or formula cue without computing the final answer, and end your last sentence with a literal "?" question asking the student to try the next step.';
+    }
+    return 'SOCRATIC STATE (hint_level=0, STRICT_TURN_1): DO NOT solve, calculate, or reveal the final numeric/code answer. Give 1 brief intuition/formula nudge only, and you MUST end your reply with a single clear stepping question containing a literal question mark "?".';
+  }
+
+  const META_FOLLOWUP_RE = /^\s*(?:reveal full solution|show full solution|give me a hint|another hint|check my try|next step|continue|explain more|try again|cho tôi xem lời giải|xem lời giải đầy đủ|gợi ý|tiếp tục)[\s.!?a-zA-Z0-9]*$/iu;
+
+  /**
+   * 0-Token Deterministic Pre-Hydrated RAG:
+   * Searches uploaded notebook chunks before LLM Step 1, splitting multi-topic comparisons
+   * (e.g. "Compare Raft and MVCC") into balanced sub-queries and compressing to <= 360 chars/chunk.
+   */
+  async function preHydrateNotebookRag({ userId: uid, courseTag: cTag, query, sourceIds: sIds }) {
+    const cleanQ = String(query || '').trim();
+    if (!cleanQ) return [];
+    // Skip RAG pre-search on short meta/coaching follow-ups ("Reveal full solution step by step now.")
+    // so conversation history stays front and center without irrelevant chunk noise!
+    if (META_FOLLOWUP_RE.test(cleanQ) && cleanQ.length <= 60) return null;
+
+    // Split multi-topic comparison queries into up to 2 sub-queries for balanced multi-chapter coverage
+    const parts = cleanQ
+      .split(/\s+(?:and|vs\.?|versus|và|với)\s+/iu)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 6);
+    const subQueries = parts.length >= 2 ? [parts[0], parts[1]] : [cleanQ];
+
+    const runSearch = async (q, topK) => {
+      let rows = [];
+      if (typeof featureStore.searchSourceChunks === 'function') {
+        rows = await featureStore.searchSourceChunks({
+          userId: uid,
+          courseTag: cTag,
+          queryText: q,
+          sourceIds: sIds,
+          topK,
+        });
+      }
+      if ((!rows || rows.length === 0) && typeof storage.searchDocumentChunks === 'function') {
+        rows = await storage.searchDocumentChunks({
+          userId: uid,
+          courseTag: cTag,
+          queryText: q,
+          sourceIds: sIds,
+          topK,
+        });
+      }
+      return Array.isArray(rows) ? rows : [];
+    };
+
+    const rawCollected = [];
+    const seenKeys = new Set();
+    const pushRows = (rows, matchQuery) => {
+      for (const c of rows) {
+        const key = String(c.chunk_id || c.id || `${c.file || c.file_name}:${c.page ?? c.page_number}:${String(c.excerpt || c.content_text || '').slice(0, 40)}`);
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        const rawText = String(c.excerpt ?? c.content_text ?? '').normalize('NFC').trim();
+        if (!rawText) continue;
+        rawCollected.push({
+          chunk_id: c.chunk_id || c.id || null,
+          source_id: c.source_id || null,
+          file: c.file || c.file_name || 'LectureNotes.pdf',
+          page: Number(c.page ?? c.page_number ?? 1),
+          excerpt: compressChunkForQuery(rawText, matchQuery, { maxChars: 360 }),
+          raw_excerpt: rawText.slice(0, 1500),
+        });
+        if (rawCollected.length >= 4) break;
+      }
+    };
+
+    if (subQueries.length === 2) {
+      const [r1, r2] = await Promise.all([runSearch(subQueries[0], 2), runSearch(subQueries[1], 2)]);
+      pushRows(r1, subQueries[0]);
+      pushRows(r2, subQueries[1]);
+      if (rawCollected.length < 4) {
+        pushRows(await runSearch(cleanQ, 4), cleanQ);
+      }
+    } else {
+      pushRows(await runSearch(cleanQ, 4), cleanQ);
+    }
+
+    return rawCollected.slice(0, 4);
+  }
+
   async function handleChat(req, res, sessionId) {
     if (!SESSION_ID_RE.test(sessionId)) return fail(res, 400, 'BAD_SESSION_ID', 'Invalid chat session id');
     let body;
@@ -442,35 +572,39 @@ export function createAppServer({
         });
       }
 
-      if (courseTag && chatType !== 'fast') {
+      if (courseTag && mode === 'tutor' && chatType !== 'fast') {
         const d = new Date();
         const todayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
         const todayEvent = (userEvents || []).find(
           (e) => e.date === todayStr && e.status !== 'done' && e.kind === 'study' && e.course === courseTag
         );
-        const targetLesson =
-          (lessonId && roadmap?.lessons?.find((l) => l.lesson_id === lessonId)) ||
-          (todayEvent?.lesson_id && roadmap?.lessons?.find((l) => l.lesson_id === todayEvent.lesson_id)) ||
-          roadmap?.lessons?.find((l) => l.status !== 'done') ||
-          null;
-        const goalTitle = todayEvent?.title || targetLesson?.title || `${courseTag} study session`;
+        if (lessonId || todayEvent || sessionPlan) {
+          const targetLesson =
+            (lessonId && roadmap?.lessons?.find((l) => l.lesson_id === lessonId)) ||
+            (todayEvent?.lesson_id && roadmap?.lessons?.find((l) => l.lesson_id === todayEvent.lesson_id)) ||
+            roadmap?.lessons?.find((l) => l.status !== 'done') ||
+            null;
+          const goalTitle = todayEvent?.title || targetLesson?.title || `${courseTag} study session`;
 
-        if (!sessionPlan) {
-          sessionChecklistContext =
-            `SESSION PLAN PROTOCOL: Today's goal for ${courseTag} is "${goalTitle}"` +
-            `${targetLesson ? ` (lesson_id: ${targetLesson.lesson_id})` : ''}. ` +
-            `Before diving into teaching, FIRST call \`set_session_checklist\` to create an ordered 3–5 step checklist for this session, then guide the student starting with Step 1. ` +
-            `NEVER assume the student understands a step automatically: only call \`update_session_checklist\` after checking their understanding — it marks the step as pending student confirmation so the student can click "Got it" or "Not yet" themselves. On the final step include \`draft_summary\` (main_theory, formulas, ref_links, subject tags).`;
-        } else {
-          const itemsStr = sessionPlan.items
-            .map((i) => `[${i.done ? 'x' : i.pending_confirm ? 'pending confirm' : ' '}] ${i.id}: ${i.title}`)
-            .join('; ');
-          sessionChecklistContext =
-            `ACTIVE SESSION CHECKLIST for "${sessionPlan.goal_title}": ${itemsStr}. ` +
-            `Continue teaching the next unchecked step. Only call \`update_session_checklist\` after the student demonstrates understanding (the student will confirm with a button before it is ticked off; attach \`draft_summary\` on the last unchecked step).`;
+          if (!sessionPlan) {
+            sessionChecklistContext =
+              `SESSION PLAN PROTOCOL: Today's goal for ${courseTag} is "${goalTitle}"` +
+              `${targetLesson ? ` (lesson_id: ${targetLesson.lesson_id})` : ''}. ` +
+              `Call \`set_session_checklist\` for a 3–5 step checklist, then start Step 1. ` +
+              `Only call \`update_session_checklist\` after verifying student understanding (pending student confirmation; include \`draft_summary\` on final step).`;
+          } else {
+            const itemsStr = sessionPlan.items
+              .map((i) => `[${i.done ? 'x' : i.pending_confirm ? 'pending' : ' '}] ${i.id}: ${i.title}`)
+              .join('; ');
+            sessionChecklistContext =
+              `SESSION CHECKLIST ("${sessionPlan.goal_title}"): ${itemsStr}. ` +
+              `Continue next unchecked step; only call \`update_session_checklist\` after student demonstrates understanding.`;
+          }
         }
       }
     }
+
+    const socraticDirective = computeSocraticDirective(turnUserId, sessionId, message, mode);
 
     try {
       const result = await runAgentChatTurn({
@@ -478,11 +612,15 @@ export function createAppServer({
         userId: turnUserId,
         userMessage: message,
         courseTag,
+        lessonId,
+        chatType,
         mode,
         sourceIds,
         roadmapContext,
         sessionChecklistContext,
         adaptiveContext,
+        socraticDirective,
+        preHydrateRag: signedInId && courseTag && resourceNames.length > 0 ? preHydrateNotebookRag : null,
         resourceNames,
         customInstructions,
         userLanguage,

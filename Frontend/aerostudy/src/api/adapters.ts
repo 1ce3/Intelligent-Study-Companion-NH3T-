@@ -502,23 +502,42 @@ export function toGraphNodes(graph: BeGraph | null): ConceptNode[] {
   });
 }
 
-/** Plain assistant text -> segments, marking every known concept term as a tappable chip. */
+/** Plain assistant text -> segments, marking known concept terms outside LaTeX math spans. */
 export function toSegments(text: string, terms: string[]): ChatSegment[] {
   const sorted = [...new Set(terms)].filter(Boolean).sort((a, b) => b.length - a.length);
   if (!sorted.length) return [{ type: 'text', content: text }];
-  const re = new RegExp(`\\b(${sorted.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`, 'gi');
+  // Protect LaTeX display/inline math spans so concept chips never split inside $...$, $$...$$, \(...\), \[...\]
+  const mathRe = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([^)\n]+\\\)|\$(?!\s)[^$\n]+?(?<!\s)\$)/g;
+  const termRe = new RegExp(
+    `(?:\\*\\*)?\\b(${sorted.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b(?:\\*\\*)?`,
+    'gi'
+  );
   const out: ChatSegment[] = [];
-  let last = 0;
   const seen = new Set<string>();
-  for (const m of text.matchAll(re)) {
-    const key = conceptKey(m[0]);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    if (m.index! > last) out.push({ type: 'text', content: text.slice(last, m.index) });
-    out.push({ type: 'concept', content: m[0], conceptKey: key });
-    last = m.index! + m[0].length;
+  const parts = text.split(mathRe);
+  for (const part of parts) {
+    if (!part) continue;
+    if (
+      (part.startsWith('$$') && part.endsWith('$$')) ||
+      (part.startsWith('\\[') && part.endsWith('\\]')) ||
+      (part.startsWith('\\(') && part.endsWith('\\)')) ||
+      (part.startsWith('$') && part.endsWith('$') && part.length > 2)
+    ) {
+      out.push({ type: 'text', content: part });
+      continue;
+    }
+    let last = 0;
+    for (const m of part.matchAll(termRe)) {
+      const label = m[1] || m[0];
+      const key = conceptKey(label);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (m.index! > last) out.push({ type: 'text', content: part.slice(last, m.index) });
+      out.push({ type: 'concept', content: label, conceptKey: key });
+      last = m.index! + m[0].length;
+    }
+    if (last < part.length) out.push({ type: 'text', content: part.slice(last) });
   }
-  if (last < text.length) out.push({ type: 'text', content: text.slice(last) });
   return out;
 }
 
@@ -567,7 +586,13 @@ export function toCourseData(c: BeCourse, p: CourseParts): CourseData {
     recommendations: toRecommendations(p.recommendations || []),
     recommendationsRefreshing: Boolean(p.recommendationsRefreshing),
     progress: roadmap.length ? Math.round((done / roadmap.length) * 100) : 0,
-    nextLesson: roadmap.find((s) => s.status !== 'done')?.title || 'Add a file to build a roadmap',
+    nextLesson:
+      roadmap.find((s) => s.status !== 'done')?.title ||
+      (roadmap.length > 0
+        ? 'All lessons complete — ready for review'
+        : p.files.length > 0
+          ? 'Ready to build your roadmap'
+          : 'Add a file to build a roadmap'),
     accentHue: deco.accentHue,
     starterPrompts: deco.starterPrompts,
     files: p.files,

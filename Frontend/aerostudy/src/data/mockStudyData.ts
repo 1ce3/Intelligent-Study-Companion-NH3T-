@@ -120,6 +120,9 @@ export interface ChatMessage {
   inlineQuiz?: ChatInlineQuiz | null;
   inlineFlashcards?: ChatInlineFlashcards | null;
   lessonCompleted?: ChatLessonCompleted | null;
+  inlineRoadmap?: { topic: string; nodes: { title: string; week_number?: number; status?: string }[] } | null;
+  inlineDotMap?: { topic: string; nodes: { id: string; title: string }[]; edges: { fromNode: string; toNode: string }[] } | null;
+  routeInfo?: { route: string; model: string; fallback_used?: boolean } | null;
 }
 
 export interface CourseFile {

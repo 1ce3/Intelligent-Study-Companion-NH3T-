@@ -8,6 +8,7 @@ import {
   CalendarClock,
 } from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
+import { Api, type BeRecallCheckResult } from '../../api/client';
 import { getThemeClasses } from '../../utils/themeTokens';
 import type { Flashcard } from '../../data/mockStudyData';
 
@@ -40,6 +41,10 @@ export const FlashcardsPanel: React.FC = () => {
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [ratingBusy, setRatingBusy] = useState(false);
+  const [typedMode, setTypedMode] = useState(false);
+  const [typedDraft, setTypedDraft] = useState('');
+  const [typedCheck, setTypedCheck] = useState<BeRecallCheckResult | null>(null);
+  const [checkingTyped, setCheckingTyped] = useState(false);
 
   useEffect(() => {
     setIndex(0);
@@ -88,10 +93,27 @@ export const FlashcardsPanel: React.FC = () => {
     setFlipped((f) => !f);
   };
 
+  const handleCheckTypedAnswer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!card || !typedDraft.trim() || checkingTyped) return;
+    setCheckingTyped(true);
+    try {
+      const res = await Api.checkRecallAnswer(typedDraft.trim(), card.back);
+      setTypedCheck(res);
+      setFlipped(true);
+    } catch {
+      setFlipped(true);
+    } finally {
+      setCheckingTyped(false);
+    }
+  };
+
   const step = (dir: -1 | 1) => {
     if (!cards.length) return;
     playClick('click');
     setFlipped(false);
+    setTypedDraft('');
+    setTypedCheck(null);
     setIndex((prev) => (prev + dir + cards.length) % cards.length);
   };
 
@@ -107,6 +129,8 @@ export const FlashcardsPanel: React.FC = () => {
       celebrate();
     }
     setFlipped(false);
+    setTypedDraft('');
+    setTypedCheck(null);
     window.setTimeout(() => {
       if (deckMode === 'due') {
         setIndex(0);
@@ -150,6 +174,21 @@ export const FlashcardsPanel: React.FC = () => {
             }`}
           >
             All cards ({allCards.length})
+          </button>
+          <button
+            type="button"
+            aria-pressed={typedMode}
+            onClick={() => {
+              playClick('click');
+              setTypedMode((v) => !v);
+              setTypedDraft('');
+              setTypedCheck(null);
+            }}
+            className={`px-3 py-1.5 text-xs font-bold cursor-pointer ${
+              typedMode ? tc.btnGreen : tc.btnSecondary
+            }`}
+          >
+            {typedMode ? 'Typed recall: ON' : 'Type answer'}
           </button>
         </div>
 
@@ -212,6 +251,42 @@ export const FlashcardsPanel: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {/* Typed Active Recall Input (0-token /api/recall/check-answer) */}
+          {typedMode && !flipped && (
+            <form onSubmit={handleCheckTypedAnswer} className={`${tc.cardSoft} p-3.5 flex flex-wrap gap-2 items-center`}>
+              <input
+                type="text"
+                value={typedDraft}
+                onChange={(e) => setTypedDraft(e.target.value)}
+                placeholder="Type what you remember before flipping (0 tokens)…"
+                aria-label="Type your flashcard recall answer"
+                className={`${tc.input} flex-1 min-w-[200px] px-3 py-2 text-sm`}
+              />
+              <button
+                type="submit"
+                disabled={!typedDraft.trim() || checkingTyped}
+                className={`${tc.btnPrimary} px-4 py-2 text-xs cursor-pointer disabled:opacity-50`}
+              >
+                {checkingTyped ? 'Checking…' : 'Check & flip'}
+              </button>
+            </form>
+          )}
+          {typedMode && typedCheck && flipped && (
+            <div
+              className={`rounded-2xl px-4 py-2.5 text-xs font-semibold flex flex-wrap items-center justify-between gap-2 ${
+                typedCheck.is_correct ? 'bg-[#dcfce7] text-[#14532d]' : 'bg-[#fef3c7] text-[#78350f]'
+              }`}
+            >
+              <span>
+                {typedCheck.is_correct ? '✓ Strong recall match!' : 'Close — compare your answer with the card above.'}{' '}
+                {typedCheck.feedback || ''}
+              </span>
+              <span className="tabular-nums opacity-80">
+                Match: {Math.round((typedCheck.similarity || 0) * 100)}%
+              </span>
+            </div>
+          )}
 
           {/* 3D Flip Card */}
           <div className="flip-scene">

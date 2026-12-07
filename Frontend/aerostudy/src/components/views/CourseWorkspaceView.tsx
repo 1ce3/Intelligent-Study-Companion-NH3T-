@@ -117,7 +117,7 @@ export const CourseWorkspaceView: React.FC = () => {
     bookmarks.filter((b) => !b.course || b.course.toLowerCase() === activeCourse.title.toLowerCase()).length;
 
   const activePanel = (
-    <div role="tabpanel" className="min-w-0 flex-1">
+    <div role="tabpanel" className="min-w-0 flex-1 pb-16">
       {courseTab === 'board' && <NotebookBoardPanel />}
       {courseTab === 'chat' && <StudyChatPanel />}
       {courseTab === 'cards' && <FlashcardsPanel />}
@@ -305,7 +305,7 @@ export const CourseWorkspaceView: React.FC = () => {
                 role="tablist"
                 aria-label="Switch study tool"
                 data-tour="course-module-tabs"
-                className="aero-glass p-2 flex lg:flex-col gap-1.5 overflow-x-auto"
+                className="aero-glass p-2 flex flex-wrap lg:flex-col lg:flex-nowrap gap-1.5"
               >
                 <button
                   type="button"

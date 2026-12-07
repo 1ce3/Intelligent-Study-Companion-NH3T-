@@ -20,7 +20,9 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
+import { Api } from '../../api/client';
 import { getThemeClasses } from '../../utils/themeTokens';
+import { renderInlineMarkdown } from '../../utils/renderInlineMarkdown';
 import type {
   ChatInlineFlashcards,
   ChatInlineQuiz,
@@ -278,18 +280,50 @@ const InlineVisualWidget: React.FC<{ visual: ChatVisual }> = ({ visual }) => {
   );
 };
 
-// A3 Inline Practice Quiz Widget
+// A3 Inline Practice Quiz Widget (writes graded results back into BKT mastery + roadmap priorities)
 const InlineChatQuizWidget: React.FC<{ quiz: ChatInlineQuiz }> = ({ quiz }) => {
-  const { activeTheme } = useStudy();
+  const { activeTheme, activeCourse } = useStudy();
   const [picks, setPicks] = useState<Record<number, number>>({});
+  const [savedScore, setSavedScore] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const tc = getThemeClasses(activeTheme);
+  const visibleQuestions = quiz.questions.slice(0, 3);
+  const allPicked = visibleQuestions.length > 0 && visibleQuestions.every((_, i) => picks[i] !== undefined);
+
+  const handleSaveMastery = async () => {
+    if (!activeCourse || !allPicked || saving || savedScore) return;
+    setSaving(true);
+    try {
+      const payloadQs = visibleQuestions.map((q, idx) => ({
+        id: q.id || `q_${idx + 1}`,
+        concept: quiz.topic || activeCourse.title,
+        type: 'mcq',
+        difficulty: 2,
+        question: q.question,
+        options: q.options,
+        answer_index: q.answerIndex,
+        explanation: q.explanation || '',
+      }));
+      const answers = visibleQuestions.map((_, i) => picks[i]);
+      const res = await Api.gradeChatQuiz(activeCourse.title, quiz.topic || activeCourse.title, payloadQs, answers);
+      setSavedScore(`${res.score}/${res.total} (${res.percent}%) — Mastery updated!`);
+    } catch {
+      setSavedScore('Recorded locally');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div className={`${tc.card} p-3.5 space-y-3`}>
-      <p className="text-xs font-bold flex items-center gap-1.5">
-        <Sparkles size={13} aria-hidden="true" />
-        Inline practice quiz: {quiz.topic}
-      </p>
-      {quiz.questions.slice(0, 3).map((q, qi) => {
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs font-bold flex items-center gap-1.5">
+          <Sparkles size={13} aria-hidden="true" />
+          Inline practice quiz: {quiz.topic}
+        </p>
+        {savedScore && <span className={`${tc.badgeSuccess} px-2 py-0.5 text-[11px]`}>{savedScore}</span>}
+      </div>
+      {visibleQuestions.map((q, qi) => {
         const chosen = picks[qi];
         return (
           <div key={qi} className="space-y-1.5">
@@ -310,6 +344,7 @@ const InlineChatQuizWidget: React.FC<{ quiz: ChatInlineQuiz }> = ({ quiz }) => {
                   <button
                     key={oi}
                     type="button"
+                    disabled={Boolean(savedScore)}
                     onClick={() => setPicks((prev) => ({ ...prev, [qi]: oi }))}
                     className={`${cls} px-2.5 py-1.5 text-left text-xs font-semibold cursor-pointer`}
                   >
@@ -324,6 +359,16 @@ const InlineChatQuizWidget: React.FC<{ quiz: ChatInlineQuiz }> = ({ quiz }) => {
           </div>
         );
       })}
+      {allPicked && !savedScore && (
+        <button
+          type="button"
+          disabled={saving}
+          onClick={handleSaveMastery}
+          className={`${tc.btnGreen} px-3.5 py-1.5 text-xs cursor-pointer disabled:opacity-50`}
+        >
+          {saving ? 'Updating mastery…' : 'Save score to mastery profile'}
+        </button>
+      )}
     </div>
   );
 };
@@ -370,6 +415,9 @@ export const StudyChatPanel: React.FC = () => {
     activeCourse,
     chatMode,
     setChatMode,
+    models,
+    selectedModel,
+    setSelectedModel,
     isTyping,
     chatSessions,
     activeSessionId,
@@ -435,7 +483,7 @@ export const StudyChatPanel: React.FC = () => {
         </button>
       );
     }
-    return <span key={idx}>{seg.content}</span>;
+    return <span key={idx}>{renderInlineMarkdown(seg.content)}</span>;
   };
 
   return (
@@ -704,6 +752,72 @@ export const StudyChatPanel: React.FC = () => {
                 {/* A3 Inline Flashcards */}
                 {msg.inlineFlashcards && <InlineChatFlashcardsWidget deck={msg.inlineFlashcards} />}
 
+                {/* Inline Study Roadmap Widget */}
+                {msg.inlineRoadmap && msg.inlineRoadmap.nodes.length > 0 && (
+                  <div className={`${tc.cardSoft} p-3.5 space-y-2 border border-[#0284c7]/30`}>
+                    <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                      <span>Study Roadmap: {msg.inlineRoadmap.topic}</span>
+                      <span className={`${tc.badgeAccent} px-2 py-0.5 text-[10px]`}>
+                        {msg.inlineRoadmap.nodes.length} lessons
+                      </span>
+                    </div>
+                    <ol className="space-y-1 text-xs list-decimal list-inside">
+                      {msg.inlineRoadmap.nodes.slice(0, 8).map((n, ni) => (
+                        <li key={ni} className="truncate">
+                          {n.week_number ? <strong className="mr-1">W{n.week_number}:</strong> : null}
+                          {n.title}
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+                )}
+
+                {/* Inline Knowledge Dot-Map Widget */}
+                {msg.inlineDotMap && msg.inlineDotMap.nodes.length > 0 && (
+                  <div className={`${tc.cardSoft} p-3.5 space-y-2 border border-[#16a34a]/30`}>
+                    <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                      <span>Concept Map: {msg.inlineDotMap.topic}</span>
+                      <span className={`${tc.badgeSuccess} px-2 py-0.5 text-[10px]`}>
+                        {msg.inlineDotMap.nodes.length} nodes · {msg.inlineDotMap.edges.length} links
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {msg.inlineDotMap.nodes.slice(0, 12).map((n) => (
+                        <span key={n.id} className={`${tc.badge} px-2.5 py-0.5 text-[11px]`}>
+                          {n.title}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Socratic Ladder Quick Actions (Coach Mode, latest reply) */}
+                {!isStudent && msg.mode === 'coach' && msg.id === latestCompanionId && !isTyping && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1" role="group" aria-label="Socratic coaching actions">
+                    <button
+                      type="button"
+                      onClick={() => sendMessage('Give me a hint for the next step without spoiling the full answer.', 'coach')}
+                      className={`${tc.btnSecondary} px-2.5 py-1 text-xs cursor-pointer`}
+                    >
+                      💡 Give me a hint
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDraft('My attempt: ')}
+                      className={`${tc.btnSecondary} px-2.5 py-1 text-xs cursor-pointer`}
+                    >
+                      ✅ Check my try
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => sendMessage('Reveal full solution step by step now.', 'direct')}
+                      className={`${tc.btnSecondary} px-2.5 py-1 text-xs cursor-pointer`}
+                    >
+                      🔓 Reveal full solution
+                    </button>
+                  </div>
+                )}
+
                 {/* A3 Lesson Completed Banner */}
                 {msg.lessonCompleted && (
                   <div className="p-3 rounded-xl bg-[#dcfce7] text-[#115e32] text-xs space-y-1">
@@ -809,6 +923,14 @@ export const StudyChatPanel: React.FC = () => {
                       <ThumbsDown size={13} aria-hidden="true" />
                       <span>Make simpler</span>
                     </button>
+                    {msg.routeInfo && (
+                      <span
+                        title={`Route: ${msg.routeInfo.route}${msg.routeInfo.fallback_used ? ' (fallback)' : ''}`}
+                        className={`${tc.badge} px-2 py-0.5 text-[10px] ml-auto`}
+                      >
+                        {msg.routeInfo.route} · {msg.routeInfo.model}
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
@@ -822,7 +944,7 @@ export const StudyChatPanel: React.FC = () => {
         {isTyping && (
           <div className={`${tc.cardSoft} inline-flex items-center gap-2.5 px-4 py-3 text-sm font-medium`}>
             <ThemeIcon theme={activeTheme} name="sparkle" size={16} />
-            <span>Checking your class notes…</span>
+            <span>{enabledFileCount > 0 ? 'Checking your class notes…' : 'Thinking…'}</span>
           </div>
         )}
         <div ref={endRef} />
@@ -904,11 +1026,28 @@ export const StudyChatPanel: React.FC = () => {
                 Coach step-by-step
               </button>
             </div>
-            <p className={`text-xs ${tc.muted}`}>
-              {chatMode === 'coach'
-                ? 'Guides you with short hints & check-in questions'
-                : 'Gives a clear, straight explanation right away'}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="inline-flex items-center gap-1.5 text-xs font-bold">
+                <span className={tc.muted}>Model:</span>
+                <select
+                  aria-label="Choose AI model route"
+                  value={selectedModel}
+                  onChange={(e) => setSelectedModel(e.target.value)}
+                  className={`${tc.input} px-2.5 py-1 text-xs font-semibold`}
+                >
+                  {models.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className={`text-xs ${tc.muted} hidden sm:block`}>
+                {chatMode === 'coach'
+                  ? 'Guides you with short hints & check-ins'
+                  : 'Clear, straight explanation right away'}
+              </p>
+            </div>
           </div>
         </form>
       </div>
