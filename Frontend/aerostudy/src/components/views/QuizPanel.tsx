@@ -13,6 +13,8 @@ import {
   Lightbulb,
   Zap,
   ArrowRight,
+  FilePenLine,
+  BookOpen,
 } from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
 import { getThemeClasses } from '../../utils/themeTokens';
@@ -459,120 +461,217 @@ export const QuizPanel: React.FC = () => {
       </section>
 
       {/* Feynman Blank-Sheet Active Recall Card */}
-      {feynmanOpen && (
-        <section className={`${tc.card} p-5 space-y-4 border-2 border-[#16a34a]/40`}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className={`${tc.heading} text-lg`}>Feynman Blank-Sheet Recall</h3>
-              <p className={`text-xs ${tc.muted}`}>
-                Explain a topic from memory in your own words (without peeking). We grade coverage, flag missing points, and update your mastery profile.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setFeynmanOpen(false)}
-              className={`${tc.btnSecondary} px-3 py-1 text-xs cursor-pointer`}
-            >
-              Close
-            </button>
-          </div>
-
-          <form onSubmit={handleEvaluateFeynman} className="space-y-3">
-            <div className="space-y-1">
-              <label htmlFor="feynman-topic" className="text-xs font-bold block">
-                Topic to explain from memory
-              </label>
-              <input
-                id="feynman-topic"
-                type="text"
-                value={feynmanTopic}
-                onChange={(e) => setFeynmanTopic(e.target.value)}
-                placeholder="e.g. Tangential & normal acceleration, or Japanese particles は vs が"
-                className={`${tc.input} w-full px-3 py-2 text-sm`}
-              />
-              {(activeCourse.roadmap?.length ?? 0) > 0 && (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {(activeCourse.roadmap || []).slice(0, 5).map((step) => (
-                    <button
-                      key={step.id}
-                      type="button"
-                      onClick={() => setFeynmanTopic(step.title)}
-                      className={`${tc.badge} px-2 py-0.5 text-[11px] cursor-pointer hover:opacity-80`}
-                    >
-                      {step.title}
-                    </button>
-                  ))}
+      {feynmanOpen && (() => {
+        const feynmanWordCount = feynmanDraft.trim() ? feynmanDraft.trim().split(/\s+/).length : 0;
+        return (
+          <section
+            aria-label="Feynman Blank-Sheet Recall"
+            className="rounded-3xl bg-gradient-to-b from-[#fffefb] to-[#f4fbff] border-2 border-[#86efac]/70 shadow-lg p-5 sm:p-7 space-y-5"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#bae6fd]/70">
+              <div className="space-y-1 max-w-2xl">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`${tc.badgeSuccess} px-2.5 py-0.5 text-[11px] inline-flex items-center gap-1`}>
+                    <FilePenLine size={12} aria-hidden="true" />
+                    Blank Sheet · No Peeking
+                  </span>
                 </div>
-              )}
-            </div>
-
-            <div className="space-y-1">
-              <label htmlFor="feynman-body" className="text-xs font-bold block">
-                Teach it as if explaining to a friend (no peeking!)
-              </label>
-              <textarea
-                id="feynman-body"
-                rows={4}
-                value={feynmanDraft}
-                onChange={(e) => setFeynmanDraft(e.target.value)}
-                placeholder="Write the core idea, how it works, any formula or rule, and an example from memory…"
-                className={`${tc.input} w-full px-3.5 py-2.5 text-sm resize-y`}
-              />
-            </div>
-
-            {feynmanError && <p role="alert" className={`${tc.badgeWarn} px-3 py-1.5 text-xs`}>{feynmanError}</p>}
-
-            <div className="flex justify-end">
+                <h3 className={`${tc.heading} text-xl`}>Feynman Blank-Sheet Recall</h3>
+                <p className={`text-xs sm:text-sm ${tc.muted} leading-relaxed`}>
+                  Close your notes and teach this topic in plain words. We’ll highlight what stuck and pinpoint exact gaps to review.
+                </p>
+              </div>
               <button
-                type="submit"
-                disabled={feynmanBusy || !feynmanTopic.trim() || feynmanDraft.trim().length < 10}
-                className={`${tc.btnGreen} px-4 py-2 text-xs font-bold cursor-pointer disabled:opacity-50`}
+                type="button"
+                onClick={() => setFeynmanOpen(false)}
+                className={`${tc.btnSecondary} px-3.5 py-1.5 text-xs cursor-pointer shrink-0`}
               >
-                {feynmanBusy ? 'Checking your recall…' : 'Grade my recall'}
+                Close
               </button>
             </div>
-          </form>
 
-          {feynmanResult && (
-            <div className={`${tc.cardSoft} p-4 space-y-2.5 text-xs`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-extrabold text-sm">
-                  Recall score: {feynmanResult.score_percent}% ({feynmanResult.passed ? 'Solid recall' : 'Keep practicing'})
-                </span>
-                {feynmanResult.mastery_update && typeof feynmanResult.mastery_update.after === 'number' && (
-                  <span className={`${tc.badgeSuccess} px-2.5 py-0.5 tabular-nums`}>
-                    Mastery: {Math.round(feynmanResult.mastery_update.after * 100)}%
-                  </span>
+            <form onSubmit={handleEvaluateFeynman} className="space-y-4">
+              <div className="space-y-1.5">
+                <label htmlFor="feynman-topic" className="text-xs font-bold block text-[#072236]">
+                  Topic to explain from memory
+                </label>
+                <input
+                  id="feynman-topic"
+                  type="text"
+                  value={feynmanTopic}
+                  onChange={(e) => setFeynmanTopic(e.target.value)}
+                  placeholder="e.g. Tangential & normal acceleration, or Japanese particles は vs が"
+                  className={`${tc.input} w-full px-3.5 py-2.5 text-sm`}
+                />
+                {(activeCourse.roadmap?.length ?? 0) > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <span className={`text-[11px] font-bold ${tc.muted}`}>Quick pick:</span>
+                    {(activeCourse.roadmap || []).slice(0, 5).map((step) => (
+                      <button
+                        key={step.id}
+                        type="button"
+                        onClick={() => setFeynmanTopic(step.title)}
+                        className={`${
+                          feynmanTopic === step.title ? tc.badgeSuccess : tc.badge
+                        } px-2.5 py-0.5 text-[11px] cursor-pointer hover:opacity-85 transition`}
+                      >
+                        {step.title}
+                      </button>
+                    ))}
+                  </div>
                 )}
               </div>
-              {feynmanResult.feedback && <p className="leading-relaxed">{feynmanResult.feedback}</p>}
-              {feynmanResult.covered_points.length > 0 && (
-                <div>
-                  <p className="font-bold text-[#15803d]">✓ What you remembered well:</p>
-                  <ul className="list-disc list-inside space-y-0.5">
-                    {feynmanResult.covered_points.map((pt, i) => (
-                      <li key={i}>{pt}</li>
-                    ))}
-                  </ul>
+
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label htmlFor="feynman-body" className="text-xs font-bold text-[#072236]">
+                    Your blank-sheet explanation
+                  </label>
+                  <div className="flex items-center gap-2 text-xs tabular-nums">
+                    <span
+                      className={`px-2.5 py-0.5 rounded-full font-bold ${
+                        feynmanWordCount >= 30
+                          ? 'bg-[#dcfce7] text-[#115e32] border border-[#86efac]'
+                          : 'bg-[#e3f4ff] text-[#054573] border border-[#9ad4f2]'
+                      }`}
+                      aria-live="polite"
+                    >
+                      {feynmanWordCount} {feynmanWordCount === 1 ? 'word' : 'words'}
+                    </span>
+                    <span className={`text-[11px] ${tc.muted} hidden sm:inline`}>
+                      {feynmanWordCount >= 30 ? 'Great detail!' : 'Aim for 30+ words from memory'}
+                    </span>
+                  </div>
                 </div>
+                <textarea
+                  id="feynman-body"
+                  rows={6}
+                  value={feynmanDraft}
+                  onChange={(e) => setFeynmanDraft(e.target.value)}
+                  placeholder="Write the core idea, how it works step by step, any key formula or rule, and one concrete example from memory…"
+                  className="aero-feynman-paper w-full px-4 py-2 text-sm sm:text-base resize-y min-h-[192px]"
+                />
+              </div>
+
+              {feynmanError && (
+                <p role="alert" className={`${tc.badgeWarn} px-3 py-1.5 text-xs`}>
+                  {feynmanError}
+                </p>
               )}
-              {feynmanResult.missing_points.length > 0 && (
-                <div>
-                  <p className="font-bold text-[#b45309]">△ Gaps to review next:</p>
-                  <ul className="list-disc list-inside space-y-0.5">
-                    {feynmanResult.missing_points.map((pt, i) => (
-                      <li key={i}>{pt}</li>
-                    ))}
-                  </ul>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span className={`text-[11px] ${tc.muted}`}>
+                  Tip: Simple everyday language reveals real understanding faster than memorized jargon.
+                </span>
+                <button
+                  type="submit"
+                  disabled={feynmanBusy || !feynmanTopic.trim() || feynmanDraft.trim().length < 10}
+                  className={`${tc.btnGreen} hit-target px-5 py-2.5 text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-50`}
+                >
+                  {feynmanBusy ? 'Checking your recall…' : 'Grade my recall'}
+                </button>
+              </div>
+            </form>
+
+            {feynmanResult && (
+              <div className="space-y-4 pt-4 border-t border-[#bae6fd]/70">
+                <div className={`${tc.cardSoft} p-4 flex flex-wrap items-center justify-between gap-3`}>
+                  <div className="space-y-0.5">
+                    <span className="font-extrabold text-base text-[#072236] tabular-nums">
+                      Recall score: {feynmanResult.score_percent}%{' '}
+                      <span className={feynmanResult.passed ? 'text-[#15803d]' : 'text-[#b45309]'}>
+                        ({feynmanResult.passed ? 'Solid recall' : 'Keep practicing'})
+                      </span>
+                    </span>
+                    {feynmanResult.feedback && (
+                      <p className={`text-xs sm:text-sm ${tc.muted} leading-relaxed`}>
+                        {feynmanResult.feedback}
+                      </p>
+                    )}
+                  </div>
+                  {feynmanResult.mastery_update && typeof feynmanResult.mastery_update.after === 'number' && (
+                    <span className={`${tc.badgeSuccess} px-3 py-1 text-xs tabular-nums shrink-0`}>
+                      Mastery: {Math.round(feynmanResult.mastery_update.after * 100)}%
+                    </span>
+                  )}
                 </div>
-              )}
-              {feynmanResult.misconception && (
-                <p className="font-semibold text-[#b91c1c]">Watch out: {feynmanResult.misconception}</p>
-              )}
-            </div>
-          )}
-        </section>
-      )}
+
+                {/* Clear 2-Column Split: Remembered Well vs Gaps to Review */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  <div className="rounded-2xl bg-[#f0fdf4] border border-[#86efac] p-4 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="font-extrabold text-sm text-[#115e32] inline-flex items-center gap-1.5">
+                        <CheckCircle2 size={16} aria-hidden="true" />
+                        Remembered Well
+                      </h4>
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#dcfce7] text-[#115e32] tabular-nums">
+                        {feynmanResult.covered_points.length}
+                      </span>
+                    </div>
+                    {feynmanResult.covered_points.length > 0 ? (
+                      <ul className="space-y-1.5 text-xs sm:text-sm text-[#14532d] list-disc pl-4">
+                        {feynmanResult.covered_points.map((pt, i) => (
+                          <li key={i} className="leading-snug">
+                            {pt}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-xs text-[#15803d]/80">
+                        Keep building from the core definition and try another pass.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="rounded-2xl bg-[#fffbeb] border border-[#fcd34d] p-4 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="font-extrabold text-sm text-[#92400e] inline-flex items-center gap-1.5">
+                        <Lightbulb size={16} aria-hidden="true" />
+                        Gaps to Review
+                      </h4>
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-[#fef3c7] text-[#92400e] tabular-nums">
+                        {feynmanResult.missing_points.length}
+                      </span>
+                    </div>
+                    {feynmanResult.missing_points.length > 0 ? (
+                      <ul className="space-y-1.5 text-xs sm:text-sm text-[#78350f] list-disc pl-4">
+                        {feynmanResult.missing_points.map((pt, i) => (
+                          <li key={i} className="leading-snug">
+                            {pt}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="text-xs text-[#92400e]/85">
+                        No major gaps flagged — nice work!
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {feynmanResult.misconception && (
+                  <div className="rounded-2xl bg-[#fef2f2] border border-[#fca5a5] px-4 py-3 text-xs sm:text-sm font-semibold text-[#991b1b]">
+                    Watch out: {feynmanResult.misconception}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  {/* TODO(logic): needs "Retry after peeking" handler (open ReadingDrawer on topic/gaps, clear feynmanDraft + feynmanResult, and optionally log retry attempt); disabled placeholder for now */}
+                  <button
+                    type="button"
+                    disabled
+                    title="Retry after peeking — awaiting logic wiring"
+                    className={`${tc.btnSecondary} px-3.5 py-2 text-xs inline-flex items-center gap-1.5 opacity-60 cursor-not-allowed`}
+                  >
+                    <BookOpen size={13} aria-hidden="true" />
+                    <span>Retry after peeking</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+        );
+      })()}
 
       {/* Live CAT Adaptive Quiz Session Card */}
       {catOpen && (
@@ -865,10 +964,7 @@ export const QuizPanel: React.FC = () => {
                       } else if (gradeResult && isChosen && !isCorrect) {
                         stateClass = 'bg-[#fee2e2] border-2 border-[#dc2626] text-[#7f1d1d] rounded-xl font-semibold';
                       } else if (isChosen) {
-                        stateClass =
-                          activeTheme === 'webcore'
-                            ? 'bg-[#dbe7ff] border-2 border-[#1c2030] rounded-lg shadow-[2px_2px_0_#1c2030] font-bold'
-                            : 'bg-[#d8f1ff] border-2 border-[#0b7cc8] rounded-2xl font-bold';
+                        stateClass = 'bg-[#d8f1ff] border-2 border-[#0b7cc8] rounded-2xl font-bold';
                       }
 
                       return (
