@@ -51,6 +51,7 @@ export const QuizPanel: React.FC = () => {
     isBookmarked,
     playClick,
     reducedMotion,
+    setReadingDrawerOpen,
   } = useStudy();
 
   const [form, setForm] = useState<ReviewFormType>('mcq');
@@ -656,12 +657,18 @@ export const QuizPanel: React.FC = () => {
                 )}
 
                 <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
-                  {/* TODO(logic): needs "Retry after peeking" handler (open ReadingDrawer on topic/gaps, clear feynmanDraft + feynmanResult, and optionally log retry attempt); disabled placeholder for now */}
                   <button
                     type="button"
-                    disabled
-                    title="Retry after peeking — awaiting logic wiring"
-                    className={`${tc.btnSecondary} px-3.5 py-2 text-xs inline-flex items-center gap-1.5 opacity-60 cursor-not-allowed`}
+                    onClick={() => {
+                      playClick('click');
+                      // Keep the topic; clear the attempt so the student re-explains after reading.
+                      setFeynmanDraft('');
+                      setFeynmanResult(null);
+                      setFeynmanError(null);
+                      setReadingDrawerOpen(true);
+                    }}
+                    title="Open your class readings, then try the explanation again"
+                    className={`${tc.btnSecondary} px-3.5 py-2 text-xs inline-flex items-center gap-1.5`}
                   >
                     <BookOpen size={13} aria-hidden="true" />
                     <span>Retry after peeking</span>

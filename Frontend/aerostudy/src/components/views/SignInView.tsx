@@ -6,6 +6,16 @@ import { getThemeClasses } from '../../utils/themeTokens';
 import { MascotCharacter, MASCOT_META } from '../mascot/MascotCharacters';
 import type { GuideVariant } from '../../data/tutorialSteps';
 
+// Server only enforces >= 8 chars (server.js WEAK_PASSWORD); the rest is guidance, not a rule.
+export function scorePassword(pw: string): { score: 0 | 1 | 2 | 3; label: string } {
+  if (pw.length < 8) return { score: 0, label: `Too short: ${8 - pw.length} more character${pw.length === 7 ? '' : 's'} needed` };
+  const kinds = [/[a-zA-Z]/, /\d/, /[^a-zA-Z\d]/].filter((re) => re.test(pw)).length;
+  const points = kinds + (pw.length >= 12 ? 1 : 0);
+  if (points <= 1) return { score: 1, label: 'Weak: add numbers or a symbol' };
+  if (points === 2) return { score: 2, label: 'Okay: a symbol or more length makes it stronger' };
+  return { score: 3, label: 'Strong password' };
+}
+
 export const SignInView: React.FC = () => {
   const { activeTheme, signIn, enterGuestMode, reducedMotion } = useStudy();
   const [accountMode, setAccountMode] = useState<'signup' | 'login'>('login');
@@ -22,8 +32,7 @@ export const SignInView: React.FC = () => {
   const tc = getThemeClasses(activeTheme);
   const mascot = MASCOT_META.aero;
 
-  // TODO(logic): needs password strength evaluator ({ score: 0..3, label: string }) from shared auth/validation rules; placeholder null for now
-  const passwordStrength = null as { score: 0 | 1 | 2 | 3; label: string } | null;
+  const passwordStrength = password ? scorePassword(password) : null;
 
   const switchMode = (next: 'signup' | 'login') => {
     setAccountMode(next);

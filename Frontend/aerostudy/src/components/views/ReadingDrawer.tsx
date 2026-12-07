@@ -20,6 +20,10 @@ import { useStudy } from '../../context/StudyContext';
 import { getThemeClasses } from '../../utils/themeTokens';
 import { Api } from '../../api/client';
 
+const PDF_ZOOM_MIN = 50;
+const PDF_ZOOM_MAX = 200;
+const PDF_ZOOM_STEP = 25;
+
 /** Lazy-loaded visual PDF page renderer using pdfjs-dist (code-split out of main bundle). */
 const PdfPageViewer: React.FC<{
   sourceId: string;
@@ -33,9 +37,10 @@ const PdfPageViewer: React.FC<{
   const [loading, setLoading] = useState(true);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const pdfDocRef = useRef<any>(null);
-  // TODO(logic): needs `pdfZoom` state + zoom handlers wired into pdfjs viewport scale render effect, plus validated `pageJump` submit handler; placeholder 100% and local draft input for now
-  const pdfZoom = 100;
+  const [pdfZoom, setPdfZoom] = useState(100);
   const [pageJumpDraft, setPageJumpDraft] = useState('');
+  const jumpTarget = Number.parseInt(pageJumpDraft, 10);
+  const jumpValid = Number.isInteger(jumpTarget) && jumpTarget >= 1 && (numPages === 0 || jumpTarget <= numPages);
 
   useEffect(() => {
     setPageNum(Math.max(1, initialPage));
@@ -82,7 +87,7 @@ const PdfPageViewer: React.FC<{
         if (cancelled) return;
         const baseViewport = page.getViewport({ scale: 1 });
         const targetWidth = Math.min(440, canvas.parentElement?.clientWidth || 420);
-        const scale = targetWidth / baseViewport.width;
+        const scale = (targetWidth / baseViewport.width) * (pdfZoom / 100);
         const viewport = page.getViewport({ scale });
         canvas.width = viewport.width;
         canvas.height = viewport.height;
@@ -96,7 +101,7 @@ const PdfPageViewer: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [pageNum, loading, numPages]);
+  }, [pageNum, loading, numPages, pdfZoom]);
 
   return (
     <div className="mt-4 rounded-2xl bg-white/90 border border-[#75c5ed] p-3.5 space-y-2.5 shadow-sm">
@@ -146,22 +151,30 @@ const PdfPageViewer: React.FC<{
         >
           <button
             type="button"
-            disabled
-            title="Zoom out — awaiting pdfjs scale wiring"
+            disabled={pdfZoom <= PDF_ZOOM_MIN}
+            onClick={() => setPdfZoom((z) => Math.max(PDF_ZOOM_MIN, z - PDF_ZOOM_STEP))}
+            title="Zoom out"
             aria-label="Zoom out PDF"
-            className="w-7 h-7 rounded-full flex items-center justify-center text-[#0c4a6e] opacity-55 cursor-not-allowed"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-[#0c4a6e] hover:bg-white disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
           >
             <ZoomOut size={13} aria-hidden="true" />
           </button>
-          <span className="px-2 font-extrabold tabular-nums text-[#072236] select-none">
-            {pdfZoom}%
-          </span>
           <button
             type="button"
-            disabled
-            title="Zoom in — awaiting pdfjs scale wiring"
+            onClick={() => setPdfZoom(100)}
+            title="Reset zoom to 100%"
+            aria-label={`PDF zoom ${pdfZoom}%, reset to 100%`}
+            className="px-2 font-extrabold tabular-nums text-[#072236] cursor-pointer"
+          >
+            {pdfZoom}%
+          </button>
+          <button
+            type="button"
+            disabled={pdfZoom >= PDF_ZOOM_MAX}
+            onClick={() => setPdfZoom((z) => Math.min(PDF_ZOOM_MAX, z + PDF_ZOOM_STEP))}
+            title="Zoom in"
             aria-label="Zoom in PDF"
-            className="w-7 h-7 rounded-full flex items-center justify-center text-[#0c4a6e] opacity-55 cursor-not-allowed"
+            className="w-7 h-7 rounded-full flex items-center justify-center text-[#0c4a6e] hover:bg-white disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
           >
             <ZoomIn size={13} aria-hidden="true" />
           </button>
@@ -170,6 +183,9 @@ const PdfPageViewer: React.FC<{
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (!jumpValid) return;
+            setPageNum(jumpTarget);
+            setPageJumpDraft('');
           }}
           className="inline-flex items-center gap-1.5"
         >
@@ -189,9 +205,9 @@ const PdfPageViewer: React.FC<{
           />
           <button
             type="submit"
-            disabled
-            title="Direct page jump — awaiting logic wiring"
-            className="px-2.5 py-1 rounded-full bg-[#e0f2fe] border border-[#7cc6ec] text-[#0c4a6e] font-bold text-[11px] opacity-55 cursor-not-allowed"
+            disabled={!jumpValid}
+            title={numPages > 0 ? `Jump to a page from 1 to ${numPages}` : 'Jump to page'}
+            className="px-2.5 py-1 rounded-full bg-[#e0f2fe] border border-[#7cc6ec] text-[#0c4a6e] font-bold text-[11px] disabled:opacity-55 cursor-pointer disabled:cursor-not-allowed"
           >
             Go
           </button>
@@ -200,8 +216,9 @@ const PdfPageViewer: React.FC<{
 
       {loading && <p className="text-xs opacity-70 py-8 text-center">Rendering PDF page…</p>}
       {errMsg && <p className="text-xs text-[#b91c1c] bg-[#fee2e2] p-2.5 rounded-lg">{errMsg}</p>}
-      <div className="overflow-x-auto flex justify-center">
-        <canvas ref={canvasRef} className="rounded-lg border border-black/10 max-w-full" />
+      {/* Not flex-centered: a centered overflowing canvas clips its left edge out of scroll reach when zoomed. */}
+      <div className="overflow-x-auto">
+        <canvas ref={canvasRef} className={`block mx-auto rounded-lg border border-black/10 ${pdfZoom <= 100 ? 'max-w-full' : 'max-w-none'}`} />
       </div>
     </div>
   );

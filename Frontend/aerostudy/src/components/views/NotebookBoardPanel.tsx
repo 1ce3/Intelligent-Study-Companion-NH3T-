@@ -85,6 +85,7 @@ export const NotebookBoardPanel: React.FC = () => {
   const [draftLessons, setDraftLessons] = useState<
     { id: string; title: string; description: string; week_number: number }[]
   >([]);
+  const [dragLessonIdx, setDragLessonIdx] = useState<number | null>(null);
 
   // Adaptive DAG Diagnostic Placement & Algorithmic Catch-Up Re-Pacer state
   const [diagOpen, setDiagOpen] = useState(false);
@@ -1410,15 +1411,42 @@ export const NotebookBoardPanel: React.FC = () => {
                   <p className="text-xs font-bold">
                     Preview ({draftLessons.length} lessons) — rename, reorder, or remove before saving:
                   </p>
-                  <span className={`text-[11px] ${tc.muted}`}>Use ↑ / ↓ to reorder</span>
+                  <span className={`text-[11px] ${tc.muted}`}>Drag the grip or use ↑ / ↓ to reorder</span>
                 </div>
                 <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
-                  {/* TODO(logic): needs drag-and-drop reorder handler for `draftLessons` (HTML5 DnD or pointer reorder + keyboard announce); keeping working ↑/↓ buttons below */}
                   {draftLessons.map((lesson, idx) => (
-                    <div key={lesson.id} className={`${tc.cardSoft} p-2.5 flex items-center gap-1.5`}>
+                    <div
+                      key={lesson.id}
+                      onDragOver={(e) => {
+                        if (dragLessonIdx !== null) e.preventDefault();
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const from = dragLessonIdx;
+                        setDragLessonIdx(null);
+                        if (from === null || from === idx) return;
+                        setDraftLessons((prev) => {
+                          const next = [...prev];
+                          const [moved] = next.splice(from, 1);
+                          next.splice(idx, 0, moved);
+                          return next;
+                        });
+                      }}
+                      className={`${tc.cardSoft} p-2.5 flex items-center gap-1.5 ${
+                        dragLessonIdx === idx ? 'opacity-50' : ''
+                      }`}
+                    >
+                      {/* Keyboard users reorder with the ↑ / ↓ buttons; the grip is a pointer-only shortcut. */}
                       <span
-                        title="Drag-and-drop reorder coming soon — use ↑ / ↓ buttons"
-                        className="opacity-35 shrink-0 cursor-not-allowed"
+                        draggable
+                        onDragStart={(e) => {
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', String(idx));
+                          setDragLessonIdx(idx);
+                        }}
+                        onDragEnd={() => setDragLessonIdx(null)}
+                        title="Drag to reorder"
+                        className="opacity-60 hover:opacity-100 shrink-0 cursor-grab active:cursor-grabbing"
                         aria-hidden="true"
                       >
                         <GripVertical size={14} />
