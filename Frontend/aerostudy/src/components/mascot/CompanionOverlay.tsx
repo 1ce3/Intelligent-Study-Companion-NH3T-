@@ -351,13 +351,13 @@ export const CompanionOverlay: React.FC = () => {
     reminders,
     reducedMotion,
     playClick,
+    companionTucked: tucked,
+    setCompanionTucked: setTucked,
   } = useStudy();
 
   const [rects, setRects] = useState<SpotlightRect[]>([]);
   const [avoidRects, setAvoidRects] = useState<SpotlightRect[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
-  // TODO(logic): needs persisted `companionTucked` boolean + setter from useStudy() (localStorage `study_companion_ui_v3`) so tucked state survives page reload; local UI state defaults to false for now
-  const [tucked, setTucked] = useState(false);
   const [hasOpenModal, setHasOpenModal] = useState(false);
   const [confirmLeaveTour, setConfirmLeaveTour] = useState(false);
   const [nudgeActive, setNudgeActive] = useState(false);
@@ -1010,7 +1010,7 @@ export const CompanionOverlay: React.FC = () => {
             <CompanionPopoverBody
               onClose={() => setMenuOpen(false)}
               tucked={tucked}
-              onToggleTuck={() => setTucked((prev) => !prev)}
+              onToggleTuck={() => setTucked(!tucked)}
             />
           </Popover.Content>
         </Popover.Portal>

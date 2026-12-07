@@ -74,18 +74,20 @@ The full end-to-end flows (upload, chat, Feynman, etc.) need the live backend an
 
 ## 7. Backlog (work in this order)
 
-From [../ui_overhaul_handoff.md](../ui_overhaul_handoff.md) §4:
+From [../ui_overhaul_handoff.md](../ui_overhaul_handoff.md) §4. When you finish an item, set its **Status** to `Done (<commit sha>)` in the same commit. Take the first `Open` row.
 
-1. **Aqua Buddy overlap** (`CompanionOverlay.tsx`) — **done**: bottom-right button covers controls on small viewports/modals. Dock on mobile, collapsible, or more safe-area spacing.
-2. **Course sub-tab bar** (`CourseWorkspaceView.tsx`): wraps to 2 rows at 768–1024px and crowds the sticky nav. Compact sticky icon+label bar.
-3. **Weekly plan desktop grid** (`WeeklyPlanView.tsx`): use a 7-column calendar grid at ≥1280px instead of stacked daily tabs.
-4. **Chat rhythm & KaTeX** (`StudyChatPanel.tsx` + CSS): style lists and fenced code blocks (monospace card + copy button); clean spacing and horizontal scroll for display math on narrow screens. Copy-button click logic is UI-only and allowed (`navigator.clipboard`).
-5. **Sign-up copy** (`SignInView.tsx`): `Your name` → `Display name`; inline password hint text. Strength scoring that needs new rules = `TODO(logic)`.
-6. **Roadmap cards** (`NotebookBoardPanel.tsx`): make the quality card (`Score 100/100 (Grade A)`) and `Document-Grounded` vs `Self-Study Plan` pill visually distinct. Drag-and-drop reorder = `TODO(logic)`; keep the working ↑/↓ buttons.
-7. **Feynman recall** (`QuizPanel.tsx`): distraction-free "blank sheet" look, word-count indicator, clear split between `Remembered Well` and `Gaps to Review`. "Retry after peeking" button = `TODO(logic)`.
-8. **Empty states & onboarding** (`TodayView.tsx`, `NotebookBoardPanel.tsx`): show the two paths clearly: "Upload Class Slides/PDF" or "Self-Study Any Skill (No Files Needed)". Wire buttons only to handlers that already exist.
-9. **PDF viewer controls** (`ReadingDrawer.tsx`): zoom `- / 100% / +` and `Go to page [__]` UI. Keep the `<canvas>` ref and pdfjs worker setup untouched; render/scale wiring = `TODO(logic)`.
-10. **Theme polish** (`aero.css`, `themeTokens.ts`): consolidate tokens; remove remaining `webcore` branches.
+| # | Item | Files | Spec | Status |
+|---|---|---|---|---|
+| 1 | **Aqua Buddy overlap** | `CompanionOverlay.tsx` | bottom-right button covers controls on small viewports/modals. Dock on mobile, collapsible, or more safe-area spacing. | Done (`fdf2608`) |
+| 2 | **Course sub-tab bar** | `CourseWorkspaceView.tsx` | wraps to 2 rows at 768–1024px and crowds the sticky nav. Compact sticky icon+label bar. | Open |
+| 3 | **Weekly plan desktop grid** | `WeeklyPlanView.tsx` | use a 7-column calendar grid at ≥1280px instead of stacked daily tabs. | Open |
+| 4 | **Chat rhythm & KaTeX** | `StudyChatPanel.tsx` + CSS | style lists and fenced code blocks (monospace card + copy button); clean spacing and horizontal scroll for display math on narrow screens. Copy-button click logic is UI-only and allowed (`navigator.clipboard`). | Open |
+| 5 | **Sign-up copy** | `SignInView.tsx` | `Your name` → `Display name`; inline password hint text. Strength scoring that needs new rules = `TODO(logic)`. | Open |
+| 6 | **Roadmap cards** | `NotebookBoardPanel.tsx` | make the quality card (`Score 100/100 (Grade A)`) and `Document-Grounded` vs `Self-Study Plan` pill visually distinct. Drag-and-drop reorder = `TODO(logic)`; keep the working ↑/↓ buttons. | Open |
+| 7 | **Feynman recall** | `QuizPanel.tsx` | distraction-free "blank sheet" look, word-count indicator, clear split between `Remembered Well` and `Gaps to Review`. "Retry after peeking" button = `TODO(logic)`. | Open |
+| 8 | **Empty states & onboarding** | `TodayView.tsx`, `NotebookBoardPanel.tsx` | show the two paths clearly: "Upload Class Slides/PDF" or "Self-Study Any Skill (No Files Needed)". Wire buttons only to handlers that already exist. | Open |
+| 9 | **PDF viewer controls** | `ReadingDrawer.tsx` | zoom `- / 100% / +` and `Go to page [__]` UI. Keep the `<canvas>` ref and pdfjs worker setup untouched; render/scale wiring = `TODO(logic)`. | Open |
+| 10 | **Theme polish** | `aero.css`, `themeTokens.ts` | consolidate tokens; remove remaining `webcore` branches. | Open |
 
 ## 8. Logic requests
 
@@ -93,4 +95,4 @@ Antigravity appends here; Claude Code marks each row done.
 
 | # | View / file:line | What the UI needs | Placeholder used | Status |
 |---|---|---|---|---|
-| 1 | `components/mascot/CompanionOverlay.tsx:359` | Persisted `companionTucked` boolean + `setCompanionTucked` from `useStudy()` (stored in `study_companion_ui_v3`) so desktop tucked state survives page reload | Local `useState(false)` (session-only) | Open |
+| 1 | `components/mascot/CompanionOverlay.tsx:359` | Persisted `companionTucked` boolean + `setCompanionTucked` from `useStudy()` (stored in `study_companion_ui_v3`) so desktop tucked state survives page reload | Local `useState(false)` (session-only) | Done (Claude Code): `companionTucked` / `setCompanionTucked` in `StudyContext`, persisted in `study_companion_ui_v3`; TODO stub removed |
