@@ -19,11 +19,6 @@ const TOOL_TABS: { id: Exclude<CourseTab, 'board'>; label: string; icon: IconNam
   { id: 'bookmarks', label: 'Bookmarks', icon: 'notes' },
 ];
 
-const WEBCORE_FOLDER_TABS: { id: CourseTab; label: string; icon: IconName }[] = [
-  { id: 'board', label: 'Board', icon: 'today' },
-  ...TOOL_TABS,
-];
-
 export const CourseWorkspaceView: React.FC = () => {
   const {
     activeTheme,
@@ -133,26 +128,9 @@ export const CourseWorkspaceView: React.FC = () => {
         <Dialog.Overlay className="fixed inset-0 z-[78] bg-black/40 backdrop-blur-[2px]" />
         <Dialog.Content
           data-modal-layer="true"
-          className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[79] w-[calc(100vw-2rem)] max-w-md focus:outline-none ${
-            activeTheme === 'webcore' ? 'webcore-window' : `${tc.card} p-6`
-          }`}
+          className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[79] w-[calc(100vw-2rem)] max-w-md focus:outline-none ${tc.card} p-6`}
         >
-          {activeTheme === 'webcore' && (
-            <div className="webcore-titlebar px-4 py-1.5 flex items-center justify-between">
-              <span className="webcore-pixel text-xs">NOTEBOOK_SETTINGS.APP</span>
-              <Dialog.Close asChild>
-                <button
-                  type="button"
-                  aria-label="Close notebook editor"
-                  className="min-w-10 min-h-10 -my-1 -mr-1.5 rounded-sm bg-[#f5efe0] border-2 border-[#1c2030] text-[#1c2030] flex items-center justify-center cursor-pointer"
-                >
-                  <X size={15} />
-                </button>
-              </Dialog.Close>
-            </div>
-          )}
-
-          <form onSubmit={handleSaveMeta} className={activeTheme === 'webcore' ? 'p-5 space-y-4' : 'space-y-4'}>
+          <form onSubmit={handleSaveMeta} className="space-y-4">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <Dialog.Title className={`${tc.heading} text-xl`}>Edit notebook</Dialog.Title>
@@ -160,17 +138,15 @@ export const CourseWorkspaceView: React.FC = () => {
                   Rename this notebook, update your goal, or delete it.
                 </Dialog.Description>
               </div>
-              {activeTheme !== 'webcore' && (
-                <Dialog.Close asChild>
-                  <button
-                    type="button"
-                    aria-label="Close notebook editor"
-                    className={`${tc.btnSecondary} w-10 h-10 flex items-center justify-center cursor-pointer`}
-                  >
-                    <X size={16} />
-                  </button>
-                </Dialog.Close>
-              )}
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  aria-label="Close notebook editor"
+                  className={`${tc.btnSecondary} w-10 h-10 flex items-center justify-center cursor-pointer`}
+                >
+                  <X size={16} />
+                </button>
+              </Dialog.Close>
             </div>
 
             <div className="space-y-1">
@@ -257,130 +233,20 @@ export const CourseWorkspaceView: React.FC = () => {
     </Dialog.Root>
   );
 
-  // =========================================================================
-  // THEME 1: AURA STUDY (Frutiger Aero)
-  // =========================================================================
-  if (activeTheme === 'aero') {
-    return (
-      <div className="space-y-5">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-          <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                playClick('click');
-                setNav('courses');
-              }}
-              className={`${tc.btnSecondary} px-3.5 py-1.5 text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer shrink-0`}
-            >
-              <ArrowLeft size={14} aria-hidden="true" />
-              <span>All Courses</span>
-            </button>
-            <h1 className={`${tc.heading} text-xl sm:text-2xl truncate`} title={activeCourse.title}>
-              {activeCourse.title}
-            </h1>
-            <span className={`${tc.badge} px-2.5 py-0.5 text-xs shrink-0`}>{activeCourse.code}</span>
-            <span className={`${tc.badgeSuccess} px-2.5 py-0.5 text-xs tabular-nums shrink-0`}>
-              {activeCourse.progress}% ready
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={openEdit}
-            aria-label={`Edit ${activeCourse.title} notebook settings`}
-            className={`${tc.btnSecondary} px-3 py-1.5 text-xs inline-flex items-center gap-1.5 cursor-pointer shrink-0`}
-          >
-            <Pencil size={13} aria-hidden="true" />
-            <span>Edit notebook</span>
-          </button>
-        </div>
-
-        {courseTab === 'board' ? (
-          activePanel
-        ) : (
-          <div className="flex flex-col lg:flex-row gap-5 items-start">
-            <aside aria-label="Notebook study tools" className="w-full lg:w-52 shrink-0 lg:sticky lg:top-22">
-              <div
-                role="tablist"
-                aria-label="Switch study tool"
-                data-tour="course-module-tabs"
-                className="aero-glass p-2 flex flex-wrap lg:flex-col lg:flex-nowrap gap-1.5"
-              >
-                <button
-                  type="button"
-                  onClick={() => setCourseTab('board')}
-                  className="px-3.5 py-2 rounded-full text-xs sm:text-sm font-bold text-[#0b3c5d] hover:bg-white/75 inline-flex items-center gap-2 shrink-0 cursor-pointer"
-                >
-                  <LayoutGrid size={15} aria-hidden="true" />
-                  <span>Board Home</span>
-                </button>
-                <div className="hidden lg:block h-px bg-[#89cef0]/60 my-1" aria-hidden="true" />
-                {TOOL_TABS.map((tab, idx) => {
-                  const isActive = courseTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      ref={(el) => {
-                        tabRefs.current[idx] = el;
-                      }}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      tabIndex={isActive ? 0 : -1}
-                      data-tour={
-                        tab.id === 'map'
-                          ? 'graph-tab'
-                          : tab.id === 'quiz'
-                          ? 'quiz-cards-tabs'
-                          : tab.id === 'bookmarks'
-                          ? 'bookmarks-tab'
-                          : undefined
-                      }
-                      onClick={() => setCourseTab(tab.id)}
-                      onKeyDown={(e) => handleKeyDownForList(e, idx, TOOL_TABS)}
-                      className={`px-3.5 py-2.5 rounded-full text-xs sm:text-sm font-bold inline-flex items-center justify-between gap-2 shrink-0 cursor-pointer transition ${
-                        isActive ? 'aero-btn-primary' : 'text-[#0b3c5d] hover:bg-white/70'
-                      }`}
-                    >
-                      <span className="inline-flex items-center gap-2">
-                        <ThemeIcon theme="aero" name={tab.icon} size={16} />
-                        <span>{tab.label}</span>
-                      </span>
-                      {tab.id === 'bookmarks' && (
-                        <span className="text-[11px] opacity-80 tabular-nums">{courseBookmarkCount}</span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </aside>
-
-            {activePanel}
-          </div>
-        )}
-        {editDialog}
-      </div>
-    );
-  }
-
-  // =========================================================================
-  // THEME 2: STUDYOS '99 (Webcore Retro)
-  // =========================================================================
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+    <div className="space-y-4 sm:space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 min-w-0">
           <button
             type="button"
             onClick={() => {
               playClick('click');
               setNav('courses');
             }}
-            className={`${tc.btnSecondary} px-3 py-1.5 text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer shrink-0`}
+            className={`${tc.btnSecondary} px-3.5 py-1.5 text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer shrink-0`}
           >
             <ArrowLeft size={14} aria-hidden="true" />
-            <span>All Binders</span>
+            <span>All Courses</span>
           </button>
           <h1 className={`${tc.heading} text-xl sm:text-2xl truncate`} title={activeCourse.title}>
             {activeCourse.title}
@@ -394,62 +260,89 @@ export const CourseWorkspaceView: React.FC = () => {
         <button
           type="button"
           onClick={openEdit}
-          aria-label={`Edit ${activeCourse.title} binder settings`}
+          aria-label={`Edit ${activeCourse.title} notebook settings`}
           className={`${tc.btnSecondary} px-3 py-1.5 text-xs inline-flex items-center gap-1.5 cursor-pointer shrink-0`}
         >
           <Pencil size={13} aria-hidden="true" />
-          <span>Edit binder</span>
+          <span>Edit notebook</span>
         </button>
       </div>
 
-      <div>
-        <div
-          role="tablist"
-          aria-label="Binder sections"
-          data-tour="course-module-tabs"
-          className="flex flex-wrap items-end gap-1.5 px-1"
-        >
-          {WEBCORE_FOLDER_TABS.map((tab, idx) => {
-            const isActive = courseTab === tab.id;
-            return (
+      {courseTab === 'board' ? (
+        activePanel
+      ) : (
+        <div className="flex flex-col lg:flex-row gap-4 lg:gap-5 items-start">
+          <aside
+            aria-label="Notebook study tools"
+            className="sticky top-[5.15rem] lg:top-24 z-20 w-full lg:w-52 shrink-0"
+          >
+            <div
+              role="tablist"
+              aria-label="Switch study tool"
+              data-tour="course-module-tabs"
+              className="aero-dock rounded-full lg:rounded-3xl p-1.5 flex flex-nowrap items-center lg:items-stretch lg:flex-col gap-1 overflow-x-auto no-scrollbar"
+            >
               <button
-                key={tab.id}
-                ref={(el) => {
-                  tabRefs.current[idx] = el;
-                }}
                 type="button"
-                role="tab"
-                aria-selected={isActive}
-                tabIndex={isActive ? 0 : -1}
-                data-tour={
-                  tab.id === 'map'
-                    ? 'graph-tab'
-                    : tab.id === 'quiz'
-                    ? 'quiz-cards-tabs'
-                    : tab.id === 'bookmarks'
-                    ? 'bookmarks-tab'
-                    : undefined
-                }
-                onClick={() => setCourseTab(tab.id)}
-                onKeyDown={(e) => handleKeyDownForList(e, idx, WEBCORE_FOLDER_TABS)}
-                className={`webcore-tab px-3.5 py-2 text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer -mb-[2px] relative ${
-                  isActive ? 'webcore-tab-active pb-2.5 z-10' : 'hover:bg-[#f7f2e4]'
-                }`}
+                onClick={() => setCourseTab('board')}
+                className="px-2.5 sm:px-3 lg:px-3.5 py-1.5 sm:py-2 rounded-full text-xs lg:text-sm font-bold text-[#0b3c5d] hover:bg-white/75 inline-flex items-center gap-1.5 lg:gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
-                <ThemeIcon theme="webcore" name={tab.icon} size={15} />
-                <span>{tab.label}</span>
-                {tab.id === 'bookmarks' && (
-                  <span className="text-[11px] opacity-75 tabular-nums">({courseBookmarkCount})</span>
-                )}
+                <LayoutGrid size={15} aria-hidden="true" />
+                <span>
+                  Board<span className="hidden lg:inline"> Home</span>
+                </span>
               </button>
-            );
-          })}
-        </div>
+              <div
+                className="w-px h-5 bg-[#89cef0]/65 shrink-0 mx-0.5 lg:hidden"
+                aria-hidden="true"
+              />
+              <div
+                className="hidden lg:block h-px bg-[#89cef0]/60 my-1"
+                aria-hidden="true"
+              />
+              {TOOL_TABS.map((tab, idx) => {
+                const isActive = courseTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    ref={(el) => {
+                      tabRefs.current[idx] = el;
+                    }}
+                    type="button"
+                    role="tab"
+                    aria-selected={isActive}
+                    tabIndex={isActive ? 0 : -1}
+                    data-tour={
+                      tab.id === 'map'
+                        ? 'graph-tab'
+                        : tab.id === 'quiz'
+                        ? 'quiz-cards-tabs'
+                        : tab.id === 'bookmarks'
+                        ? 'bookmarks-tab'
+                        : undefined
+                    }
+                    onClick={() => setCourseTab(tab.id)}
+                    onKeyDown={(e) => handleKeyDownForList(e, idx, TOOL_TABS)}
+                    className={`px-2.5 sm:px-3 lg:px-3.5 py-1.5 sm:py-2 lg:py-2.5 rounded-full text-xs lg:text-sm font-bold inline-flex items-center justify-between gap-1.5 lg:gap-2 whitespace-nowrap shrink-0 cursor-pointer transition ${
+                      isActive ? 'aero-btn-primary' : 'text-[#0b3c5d] hover:bg-white/70'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5 lg:gap-2">
+                      <ThemeIcon theme="aero" name={tab.icon} size={15} />
+                      <span>{tab.label}</span>
+                    </span>
+                    {tab.id === 'bookmarks' && (
+                      <span className="text-[11px] opacity-80 tabular-nums">{courseBookmarkCount}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </aside>
 
-        <div className="border-2 border-[#1c2030] rounded-b-xl rounded-tr-xl bg-[#fffdf7] p-4 sm:p-5">
           {activePanel}
         </div>
-      </div>
+      )}
       {editDialog}
     </div>
   );

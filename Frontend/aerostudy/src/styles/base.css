@@ -206,3 +206,12 @@ html.a11y-reduced-motion * {
     padding-bottom: calc(6.75rem + env(safe-area-inset-bottom, 0px));
   }
 }
+
+/* Hide scrollbars on horizontal pill bars while keeping touch/wheel scrolling */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
