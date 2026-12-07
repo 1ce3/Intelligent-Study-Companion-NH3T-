@@ -5,7 +5,10 @@ import { useStudy, type NavDestination } from '../context/StudyContext';
 import { ThemeIcon, type IconName } from '../components/icons/ThemeIcons';
 import { ReadingDrawer } from '../components/views/ReadingDrawer';
 import { NewNotebookModal } from '../components/views/NewNotebookModal';
-import { CompanionOverlay } from '../components/mascot/CompanionOverlay';
+import {
+  CompanionOverlay,
+  CompanionHeaderTrigger,
+} from '../components/mascot/CompanionOverlay';
 
 const NAV_ITEMS: { id: NavDestination; label: string; icon: IconName }[] = [
   { id: 'today', label: 'Today', icon: 'today' },
@@ -49,7 +52,7 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
     nav === itemId || (itemId === 'courses' && nav === 'course');
 
   return (
-    <div className="theme-aero relative min-h-screen overflow-x-clip pb-16">
+    <div className="theme-aero relative min-h-screen overflow-x-clip aero-shell-safe-bottom">
       <a href="#main-content" className="skip-link">
         Skip to main content
       </a>
@@ -91,7 +94,7 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
                   }}
                   aria-expanded={mobileMenuOpen}
                   aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-                  className="md:hidden w-9 h-9 rounded-full bg-white/80 text-[#062a42] flex items-center justify-center cursor-pointer"
+                  className="lg:hidden w-9 h-9 rounded-full bg-white/80 text-[#062a42] flex items-center justify-center cursor-pointer"
                 >
                   {mobileMenuOpen ? <X size={18} /> : <Menu size={18} />}
                 </button>
@@ -122,8 +125,8 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
                 </button>
               </div>
 
-              {/* Center Single-Row Navigation Pills (Desktop >= 768px) */}
-              <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-1">
+              {/* Center Single-Row Navigation Pills (Desktop >= 1024px) */}
+              <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-1">
                 {NAV_ITEMS.map((item) => {
                   const active = isNavActive(item.id);
                   return (
@@ -144,8 +147,8 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
                 })}
               </nav>
 
-              {/* Right Quick-Create + Student Avatar */}
-              <div className="flex items-center gap-2 shrink-0">
+              {/* Right Quick-Create + Mobile Aqua Buddy + Student Avatar */}
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 <button
                   type="button"
                   data-tour="sidebar-new-notebook-btn"
@@ -155,6 +158,7 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
                   <Plus size={14} aria-hidden="true" />
                   <span>New</span>
                 </button>
+                <CompanionHeaderTrigger />
                 <div
                   title={`${displayName} · ${streak.current}-day streak`}
                   className="hidden sm:flex w-9 h-9 rounded-full bg-gradient-to-b from-[#45d980] to-[#138544] border border-white text-white font-extrabold text-xs items-center justify-center shadow-sm shrink-0"
@@ -164,11 +168,11 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
               </div>
             </div>
 
-            {/* Mobile Glass Dropdown (< 768px) */}
+            {/* Mobile & Tablet Glass Dropdown (< 1024px) */}
             {mobileMenuOpen && (
               <nav
                 aria-label="Mobile navigation"
-                className="md:hidden mt-2 aero-glass p-3 space-y-1.5 shadow-xl"
+                className="lg:hidden mt-2 aero-glass p-3 space-y-1.5 shadow-xl"
               >
                 {NAV_ITEMS.map((item) => {
                   const active = isNavActive(item.id);

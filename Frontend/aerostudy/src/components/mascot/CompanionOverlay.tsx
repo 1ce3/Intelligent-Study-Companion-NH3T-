@@ -8,6 +8,7 @@ import {
   X,
   ArrowRight,
   ChevronLeft,
+  ChevronRight,
   Zap,
   Map,
   Compass,
@@ -48,27 +49,303 @@ const HELP_MENU_ITEMS: { id: HelpTopicId; label: string; desc: string }[] = [
   { id: 'community', label: 'Community note sharing', desc: 'Share cheat sheets & save classmates’ notes' },
 ];
 
+interface CompanionPopoverBodyProps {
+  onClose: () => void;
+  tucked?: boolean;
+  onToggleTuck?: () => void;
+}
+
+const CompanionPopoverBody: React.FC<CompanionPopoverBodyProps> = ({
+  onClose,
+  tucked,
+  onToggleTuck,
+}) => {
+  const {
+    activeTheme,
+    savedTutorial,
+    startTutorial,
+    resumeTutorial,
+    startHelpSpotlight,
+    signOut,
+    setNav,
+    courses,
+    dueFlashcardsCount,
+    reminders,
+    reducedMotion,
+    playClick,
+  } = useStudy();
+
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+
+  const tc = getThemeClasses(activeTheme);
+  const meta = MASCOT_META.aero;
+
+  const liveReminderText =
+    courses.length === 0
+      ? 'Ready to add your first course notebook?'
+      : reminders[0]
+      ? `${reminders[0].title} — ${reminders[0].message || reminders[0].date}`
+      : dueFlashcardsCount > 0
+      ? `${dueFlashcardsCount} SM-2 flashcards are due for a quick review!`
+      : 'Everything looks calm—tap any topic below for a guided spotlight.';
+
+  return (
+    <>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <MascotCharacter
+            theme="aero"
+            mood="talking"
+            size={46}
+            reducedMotion={reducedMotion}
+          />
+          <div className="min-w-0">
+            <h3 className="font-bold text-base leading-tight truncate">{meta.name}</h3>
+            <p className={`text-xs ${tc.muted} truncate`}>{meta.role}</p>
+          </div>
+        </div>
+        {onToggleTuck && (
+          <button
+            type="button"
+            onClick={() => {
+              playClick('click');
+              onToggleTuck();
+            }}
+            className={`${tc.btnSecondary} px-2.5 py-1 text-[11px] inline-flex items-center gap-1 shrink-0 cursor-pointer`}
+            title={tucked ? 'Show floating Aqua Buddy badge' : 'Tuck Aqua Buddy to right edge'}
+          >
+            {tucked ? (
+              <>
+                <ChevronLeft size={12} aria-hidden="true" />
+                <span>Pin badge</span>
+              </>
+            ) : (
+              <>
+                <span>Tuck away</span>
+                <ChevronRight size={12} aria-hidden="true" />
+              </>
+            )}
+          </button>
+        )}
+      </div>
+
+      {savedTutorial && (
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            resumeTutorial();
+          }}
+          className={`${tc.btnPrimary} w-full px-3 py-2.5 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer`}
+        >
+          <Play size={13} aria-hidden="true" />
+          Resume {savedTutorial.variant === 'quick' ? 'Quick' : 'Detailed'} Guide (Step{' '}
+          {savedTutorial.stepIndex + 1})
+        </button>
+      )}
+
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            startTutorial('quick');
+          }}
+          className={`${tc.btnPrimary} px-3 py-2 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer`}
+        >
+          <Zap size={13} aria-hidden="true" />
+          Quick Guide
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            startTutorial('detailed');
+          }}
+          className={`${tc.btnGreen} px-3 py-2 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer`}
+        >
+          <Map size={13} aria-hidden="true" />
+          Detailed Guide
+        </button>
+      </div>
+
+      <div className={`${tc.cardSoft} p-3 space-y-2`}>
+        <p className="text-xs font-bold flex items-center gap-1.5">
+          <Bell size={13} aria-hidden="true" />
+          Gentle reminder
+        </p>
+        <p className="text-xs leading-snug">{liveReminderText}</p>
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            if (courses.length === 0) startHelpSpotlight('notebook');
+            else if (dueFlashcardsCount > 0) setNav('course', 'cards');
+            else setNav('plan');
+          }}
+          className={`${tc.btnSecondary} px-3 py-1.5 text-xs cursor-pointer`}
+        >
+          {courses.length === 0
+            ? 'Show me how'
+            : dueFlashcardsCount > 0
+            ? 'Jump to due flashcards'
+            : 'Open Weekly Plan'}
+        </button>
+      </div>
+
+      {/* All A1 + A2 Single-Topic Spotlight Help Menu */}
+      <div className="space-y-1.5">
+        <p className="text-xs font-bold flex items-center gap-1.5">
+          <HelpCircle size={13} aria-hidden="true" />
+          Point out a feature ({HELP_MENU_ITEMS.length}):
+        </p>
+        <div className="space-y-1.5">
+          {HELP_MENU_ITEMS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                onClose();
+                startHelpSpotlight(item.id);
+              }}
+              className={`${tc.cardSoft} w-full px-3 py-2 text-left hover:brightness-97 transition cursor-pointer`}
+            >
+              <p className="text-xs font-bold">{item.label}</p>
+              <p className={`text-[11px] ${tc.muted}`}>{item.desc}</p>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="pt-2 border-t border-black/10">
+        {confirmSignOut ? (
+          <div className={`${tc.cardSoft} p-2.5 space-y-2`}>
+            <p className="text-xs font-bold">Return to the sign-in screen?</p>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmSignOut(false)}
+                className={`${tc.btnSecondary} flex-1 py-1.5 text-xs cursor-pointer`}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmSignOut(false);
+                  onClose();
+                  signOut();
+                }}
+                className={`${tc.btnPrimary} flex-1 py-1.5 text-xs cursor-pointer`}
+              >
+                Yes, sign out
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConfirmSignOut(true)}
+            className={`${tc.btnSecondary} w-full px-3 py-2 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer`}
+          >
+            <LogOut size={13} aria-hidden="true" />
+            Sign out
+          </button>
+        )}
+      </div>
+    </>
+  );
+};
+
+/** Compact mobile top-bar Aqua Buddy launcher (< 768px) — prevents bottom-right overlap on narrow screens */
+export const CompanionHeaderTrigger: React.FC = () => {
+  const {
+    activeTheme,
+    user,
+    tutorialActive,
+    savedTutorial,
+    mascotMood,
+    courses,
+    dueFlashcardsCount,
+    reminders,
+    reducedMotion,
+    playClick,
+  } = useStudy();
+
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  if (!user) return null;
+
+  const tc = getThemeClasses(activeTheme);
+  const meta = MASCOT_META.aero;
+  const hasAttention = Boolean(
+    savedTutorial || reminders.length > 0 || dueFlashcardsCount > 0 || courses.length === 0
+  );
+
+  return (
+    <div className="md:hidden shrink-0">
+      <Popover.Root
+        open={menuOpen && !tutorialActive}
+        onOpenChange={(o) => {
+          setMenuOpen(o);
+          if (o) playClick('pop');
+        }}
+      >
+        <Popover.Trigger asChild>
+          <button
+            type="button"
+            disabled={tutorialActive}
+            aria-label={`Open ${meta.name} companion help and reminders`}
+            className="aero-companion-header-btn relative w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95 disabled:opacity-45 disabled:pointer-events-none"
+          >
+            {hasAttention && (
+              <span
+                className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#f59e0b] border-2 border-white"
+                aria-hidden="true"
+              />
+            )}
+            <MascotCharacter
+              theme="aero"
+              mood={mascotMood}
+              size={28}
+              reducedMotion={reducedMotion}
+            />
+          </button>
+        </Popover.Trigger>
+
+        <Popover.Portal>
+          <Popover.Content
+            side="bottom"
+            align="end"
+            sideOffset={10}
+            collisionPadding={12}
+            className={`radix-popover-content z-50 w-80 max-w-[calc(100vw-1.5rem)] max-h-[74vh] overflow-y-auto overscroll-contain p-4 space-y-3.5 ${tc.popover}`}
+          >
+            <CompanionPopoverBody onClose={() => setMenuOpen(false)} />
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+    </div>
+  );
+};
+
 export const CompanionOverlay: React.FC = () => {
   const {
     activeTheme,
     user,
     tutorialActive,
-    guideVariant,
     currentTutorialStep,
     tutorialStepIndex,
     tutorialSteps,
     savedTutorial,
     tutorialLeaveReason,
     mascotMood,
-    startTutorial,
-    resumeTutorial,
-    startHelpSpotlight,
     recoverCurrentStep,
     nextTutorialStep,
     prevTutorialStep,
     endTutorial,
-    signOut,
-    setNav,
+    readingDrawerOpen,
+    newNotebookOpen,
     courses,
     dueFlashcardsCount,
     reminders,
@@ -79,7 +356,9 @@ export const CompanionOverlay: React.FC = () => {
   const [rects, setRects] = useState<SpotlightRect[]>([]);
   const [avoidRects, setAvoidRects] = useState<SpotlightRect[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  // TODO(logic): needs persisted `companionTucked` boolean + setter from useStudy() (localStorage `study_companion_ui_v3`) so tucked state survives page reload; local UI state defaults to false for now
+  const [tucked, setTucked] = useState(false);
+  const [hasOpenModal, setHasOpenModal] = useState(false);
   const [confirmLeaveTour, setConfirmLeaveTour] = useState(false);
   const [nudgeActive, setNudgeActive] = useState(false);
   const [popoverHeight, setPopoverHeight] = useState(250);
@@ -89,7 +368,7 @@ export const CompanionOverlay: React.FC = () => {
   const nudgeTimerRef = useRef<number | null>(null);
 
   const tc = getThemeClasses(activeTheme);
-  const meta = MASCOT_META[activeTheme];
+  const meta = MASCOT_META.aero;
 
   const findActiveElements = useCallback((): { key: string; el: HTMLElement }[] => {
     if (!currentTutorialStep) return [];
@@ -297,6 +576,42 @@ export const CompanionOverlay: React.FC = () => {
     };
   }, []);
 
+  // Auto-yield floating desktop badge when any modal dialog or drawer is open
+  useEffect(() => {
+    if (typeof document === 'undefined' || tutorialActive) {
+      setHasOpenModal(false);
+      return;
+    }
+    const checkOpenDialog = () => {
+      const dialogs = document.querySelectorAll('[role="dialog"][data-state="open"]');
+      let modalOpen = false;
+      dialogs.forEach((el) => {
+        // Ignore Radix Popovers (which also use role="dialog" inside a popper wrapper)
+        if (!el.closest('[data-radix-popper-content-wrapper]')) {
+          modalOpen = true;
+        }
+      });
+      setHasOpenModal(modalOpen);
+    };
+    checkOpenDialog();
+    const mo = new MutationObserver(checkOpenDialog);
+    mo.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-state', 'role'],
+    });
+    return () => mo.disconnect();
+  }, [tutorialActive]);
+
+  const shouldYield = readingDrawerOpen || newNotebookOpen || hasOpenModal;
+
+  useEffect(() => {
+    if (shouldYield && menuOpen) {
+      setMenuOpen(false);
+    }
+  }, [shouldYield, menuOpen]);
+
   if (!user) return null;
 
   const getTesterBarHeight = (): number => {
@@ -414,8 +729,8 @@ export const CompanionOverlay: React.FC = () => {
                         y={Math.max(0, r.top)}
                         width={Math.max(1, r.width)}
                         height={Math.max(1, r.height)}
-                        rx={activeTheme === 'webcore' ? 10 : 20}
-                        ry={activeTheme === 'webcore' ? 10 : 20}
+                        rx={20}
+                        ry={20}
                         fill="black"
                       />
                     ))}
@@ -436,11 +751,7 @@ export const CompanionOverlay: React.FC = () => {
                 key={r.key}
                 className={`fixed pointer-events-none transition-all duration-200 ${
                   nudgeActive ? 'spotlight-nudge' : ''
-                } ${
-                  activeTheme === 'webcore'
-                    ? 'rounded-xl border-[3px] border-[#ffe156] shadow-[0_0_0_4px_rgba(28,32,48,0.85),0_0_24px_rgba(255,225,86,0.75)]'
-                    : 'rounded-3xl border-[3px] border-[#66d9ff] shadow-[0_0_0_4px_rgba(255,255,255,0.65),0_0_32px_rgba(56,189,248,0.85)]'
-                }`}
+                } rounded-3xl border-[3px] border-[#66d9ff] shadow-[0_0_0_4px_rgba(255,255,255,0.65),0_0_32px_rgba(56,189,248,0.85)]`}
                 style={{ top: r.top, left: r.left, width: r.width, height: r.height }}
                 aria-hidden="true"
               />
@@ -461,34 +772,12 @@ export const CompanionOverlay: React.FC = () => {
             nudgeActive ? 'spotlight-nudge' : ''
           }`}
         >
-          <div
-            className={
-              activeTheme === 'webcore'
-                ? 'webcore-window bg-[#fffbe6]'
-                : 'aero-glass p-4 sm:p-5 shadow-2xl'
-            }
-          >
-            {activeTheme === 'webcore' && (
-              <div className="webcore-titlebar px-3 py-1 flex items-center justify-between">
-                <span className="webcore-pixel text-[10px]">
-                  CLIPPY ({guideVariant.toUpperCase()}) · {tutorialStepIndex + 1}/{tutorialSteps.length}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => endTutorial(false)}
-                  aria-label="Close guided tour"
-                  className="min-w-10 min-h-10 -my-1 -mr-1.5 rounded-sm bg-[#f5efe0] border-2 border-[#1c2030] text-[#1c2030] flex items-center justify-center cursor-pointer"
-                >
-                  <X size={15} />
-                </button>
-              </div>
-            )}
-
-            <div className={activeTheme === 'webcore' ? 'p-4 space-y-3' : 'space-y-3'}>
+          <div className="aero-glass p-4 sm:p-5 shadow-2xl">
+            <div className="space-y-3">
               <div className="flex items-start gap-3">
                 <div className="shrink-0 -mt-1">
                   <MascotCharacter
-                    theme={activeTheme}
+                    theme="aero"
                     mood={mascotMood}
                     size={72}
                     reducedMotion={reducedMotion}
@@ -500,16 +789,14 @@ export const CompanionOverlay: React.FC = () => {
                     <span className={`${tc.badgeAccent} px-2.5 py-0.5 text-[11px]`}>
                       {meta.name} · Step {tutorialStepIndex + 1} of {tutorialSteps.length}
                     </span>
-                    {activeTheme !== 'webcore' && (
-                      <button
-                        type="button"
-                        onClick={() => endTutorial(false)}
-                        aria-label="Close guided tour"
-                        className="w-8 h-8 rounded-full hover:bg-black/8 flex items-center justify-center cursor-pointer shrink-0"
-                      >
-                        <X size={16} />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => endTutorial(false)}
+                      aria-label="Close guided tour"
+                      className="w-8 h-8 rounded-full hover:bg-black/8 flex items-center justify-center cursor-pointer shrink-0"
+                    >
+                      <X size={16} />
+                    </button>
                   </div>
                   <h3
                     ref={stepHeadingRef}
@@ -611,57 +898,106 @@ export const CompanionOverlay: React.FC = () => {
     );
   }
 
-  // Persistent Corner Companion Mascot
-  const liveReminderText =
-    courses.length === 0
-      ? 'Ready to add your first course notebook?'
-      : reminders[0]
-      ? `${reminders[0].title} — ${reminders[0].message || reminders[0].date}`
-      : dueFlashcardsCount > 0
-      ? `${dueFlashcardsCount} SM-2 flashcards are due for a quick review!`
-      : 'Everything looks calm—tap any topic below for a guided spotlight.';
+  // Tablet & Desktop Persistent Companion Mascot (>= 768px; mobile is docked in AeroShell header)
+  const hasAttention = Boolean(
+    savedTutorial || reminders.length > 0 || dueFlashcardsCount > 0 || courses.length === 0
+  );
+
+  const yieldClasses = shouldYield
+    ? `opacity-0 pointer-events-none ${reducedMotion ? '' : 'translate-y-2'}`
+    : 'opacity-100 translate-y-0';
 
   return (
     <div
-      className="fixed right-3 sm:right-5 bottom-4 z-40 flex flex-col items-end gap-2"
+      aria-hidden={shouldYield || undefined}
+      className={`fixed z-40 hidden md:flex items-center aero-companion-transition ${
+        tucked ? 'right-0 bottom-5' : 'right-4 lg:right-5 bottom-4 lg:bottom-5'
+      } ${yieldClasses}`}
     >
       <Popover.Root
-        open={menuOpen}
+        open={menuOpen && !shouldYield}
         onOpenChange={(o) => {
           setMenuOpen(o);
-          if (!o) setConfirmSignOut(false);
           if (o) playClick('pop');
         }}
       >
-        <Popover.Trigger asChild>
-          <button
-            type="button"
-            aria-label={`Open ${meta.name} companion help and reminders`}
-            className={`group relative flex items-center gap-2 p-1.5 cursor-pointer transition-transform active:scale-96 ${
-              activeTheme === 'aero'
-                ? 'aero-dock rounded-full pr-4'
-                : 'webcore-window-soft rounded-2xl bg-[#fffbe6] pr-3.5'
-            }`}
-          >
-            <span
-              className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-[#f59e0b] border-2 border-white"
-              title="Study companion help & reminders"
-              aria-hidden="true"
-            />
-            <MascotCharacter
-              theme={activeTheme}
-              mood={mascotMood}
-              size={52}
-              reducedMotion={reducedMotion}
-            />
-            <div className="text-left hidden sm:block">
-              <p className="text-xs font-extrabold leading-tight">{meta.name}</p>
-              <p className={`text-[11px] leading-tight ${tc.muted}`}>
-                {savedTutorial ? `Resume · Step ${savedTutorial.stepIndex + 1}` : 'Guides & Help'}
-              </p>
-            </div>
-          </button>
-        </Popover.Trigger>
+        {tucked ? (
+          <Popover.Trigger asChild>
+            <button
+              type="button"
+              tabIndex={shouldYield ? -1 : undefined}
+              aria-label={`Open ${meta.name} companion help and reminders (tucked)`}
+              title={`${meta.name} — Click to open guides & reminders`}
+              className="aero-companion-edge-tab group relative flex items-center gap-1 pl-2 pr-1.5 py-1.5 cursor-pointer transition-transform active:scale-96"
+            >
+              {hasAttention && (
+                <span
+                  className="absolute -top-1 left-1.5 w-3 h-3 rounded-full bg-[#f59e0b] border-2 border-white"
+                  aria-hidden="true"
+                />
+              )}
+              <ChevronLeft
+                size={14}
+                className="text-[#09507d] shrink-0"
+                aria-hidden="true"
+              />
+              <MascotCharacter
+                theme="aero"
+                mood={mascotMood}
+                size={32}
+                reducedMotion={reducedMotion}
+              />
+            </button>
+          </Popover.Trigger>
+        ) : (
+          <div className="aero-dock rounded-full p-1 flex items-center gap-0.5">
+            <Popover.Trigger asChild>
+              <button
+                type="button"
+                tabIndex={shouldYield ? -1 : undefined}
+                aria-label={`Open ${meta.name} companion help and reminders`}
+                className="group relative flex items-center gap-2 p-0.5 lg:pr-2.5 rounded-full cursor-pointer transition-transform active:scale-96"
+              >
+                {hasAttention && (
+                  <span
+                    className="absolute -top-0.5 -right-0.5 lg:right-auto lg:left-7 w-3 h-3 rounded-full bg-[#f59e0b] border-2 border-white z-20"
+                    title="Study companion help & reminders"
+                    aria-hidden="true"
+                  />
+                )}
+                <MascotCharacter
+                  theme="aero"
+                  mood={mascotMood}
+                  size={38}
+                  reducedMotion={reducedMotion}
+                />
+                <div className="text-left hidden lg:block">
+                  <p className="text-xs font-extrabold leading-tight">{meta.name}</p>
+                  <p className={`text-[11px] leading-tight ${tc.muted}`}>
+                    {savedTutorial ? `Resume · Step ${savedTutorial.stepIndex + 1}` : 'Guides & Help'}
+                  </p>
+                </div>
+              </button>
+            </Popover.Trigger>
+
+            <span className="w-px h-5 bg-[#6ec2ee]/50 shrink-0" aria-hidden="true" />
+
+            <button
+              type="button"
+              tabIndex={shouldYield ? -1 : undefined}
+              onClick={() => {
+                playClick('click');
+                setMenuOpen(false);
+                setTucked(true);
+              }}
+              aria-label={`Tuck ${meta.name} to right edge`}
+              title="Tuck to right edge"
+              className="w-7 h-7 rounded-full hover:bg-white/75 text-[#175072] flex items-center justify-center cursor-pointer transition-colors shrink-0"
+            >
+              <ChevronRight size={15} aria-hidden="true" />
+            </button>
+          </div>
+        )}
 
         <Popover.Portal>
           <Popover.Content
@@ -671,143 +1007,11 @@ export const CompanionOverlay: React.FC = () => {
             collisionPadding={16}
             className={`radix-popover-content z-50 w-84 max-w-[calc(100vw-1.5rem)] max-h-[72vh] overflow-y-auto overscroll-contain p-4 space-y-3.5 ${tc.popover}`}
           >
-            <div className="flex items-center gap-3">
-              <MascotCharacter
-                theme={activeTheme}
-                mood="talking"
-                size={50}
-                reducedMotion={reducedMotion}
-              />
-              <div>
-                <h3 className="font-bold text-base leading-tight">{meta.name}</h3>
-                <p className={`text-xs ${tc.muted}`}>{meta.role}</p>
-              </div>
-            </div>
-
-            {savedTutorial && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  resumeTutorial();
-                }}
-                className={`${tc.btnPrimary} w-full px-3 py-2.5 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer`}
-              >
-                <Play size={13} aria-hidden="true" />
-                Resume {savedTutorial.variant === 'quick' ? 'Quick' : 'Detailed'} Guide (Step{' '}
-                {savedTutorial.stepIndex + 1})
-              </button>
-            )}
-
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  startTutorial('quick');
-                }}
-                className={`${tc.btnPrimary} px-3 py-2 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer`}
-              >
-                <Zap size={13} aria-hidden="true" />
-                Quick Guide
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  startTutorial('detailed');
-                }}
-                className={`${tc.btnGreen} px-3 py-2 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer`}
-              >
-                <Map size={13} aria-hidden="true" />
-                Detailed Guide
-              </button>
-            </div>
-
-            <div className={`${tc.cardSoft} p-3 space-y-2`}>
-              <p className="text-xs font-bold flex items-center gap-1.5">
-                <Bell size={13} aria-hidden="true" />
-                Gentle reminder
-              </p>
-              <p className="text-xs leading-snug">{liveReminderText}</p>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  if (courses.length === 0) startHelpSpotlight('notebook');
-                  else if (dueFlashcardsCount > 0) setNav('course', 'cards');
-                  else setNav('plan');
-                }}
-                className={`${tc.btnSecondary} px-3 py-1.5 text-xs cursor-pointer`}
-              >
-                {courses.length === 0
-                  ? 'Show me how'
-                  : dueFlashcardsCount > 0
-                  ? 'Jump to due flashcards'
-                  : 'Open Weekly Plan'}
-              </button>
-            </div>
-
-            {/* All A1 + A2 Single-Topic Spotlight Help Menu */}
-            <div className="space-y-1.5">
-              <p className="text-xs font-bold flex items-center gap-1.5">
-                <HelpCircle size={13} aria-hidden="true" />
-                Point out a feature ({HELP_MENU_ITEMS.length}):
-              </p>
-              <div className="space-y-1.5">
-                {HELP_MENU_ITEMS.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      startHelpSpotlight(item.id);
-                    }}
-                    className={`${tc.cardSoft} w-full px-3 py-2 text-left hover:brightness-97 transition cursor-pointer`}
-                  >
-                    <p className="text-xs font-bold">{item.label}</p>
-                    <p className={`text-[11px] ${tc.muted}`}>{item.desc}</p>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="pt-2 border-t border-black/10">
-              {confirmSignOut ? (
-                <div className={`${tc.cardSoft} p-2.5 space-y-2`}>
-                  <p className="text-xs font-bold">Return to the sign-in screen?</p>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setConfirmSignOut(false)}
-                      className={`${tc.btnSecondary} flex-1 py-1.5 text-xs cursor-pointer`}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConfirmSignOut(false);
-                        setMenuOpen(false);
-                        signOut();
-                      }}
-                      className={`${tc.btnPrimary} flex-1 py-1.5 text-xs cursor-pointer`}
-                    >
-                      Yes, sign out
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setConfirmSignOut(true)}
-                  className={`${tc.btnSecondary} w-full px-3 py-2 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer`}
-                >
-                  <LogOut size={13} aria-hidden="true" />
-                  Sign out
-                </button>
-              )}
-            </div>
+            <CompanionPopoverBody
+              onClose={() => setMenuOpen(false)}
+              tucked={tucked}
+              onToggleTuck={() => setTucked((prev) => !prev)}
+            />
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>

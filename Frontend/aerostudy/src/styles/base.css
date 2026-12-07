@@ -24,7 +24,7 @@ html {
   font-size: 16px;
   scroll-behavior: smooth;
   scroll-padding-top: 108px;
-  scroll-padding-bottom: 104px;
+  scroll-padding-bottom: 120px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -175,6 +175,9 @@ body {
   .citation-highlight-active {
     animation: none !important;
   }
+  .aero-companion-transition {
+    transition: none !important;
+  }
 }
 
 html.a11y-reduced-motion .ambient-motion {
@@ -185,6 +188,21 @@ html.a11y-reduced-motion .flip-card-inner {
   transition: transform 120ms ease !important;
 }
 
+html.a11y-reduced-motion .aero-companion-transition {
+  transition: none !important;
+}
+
 html.a11y-reduced-motion * {
   scroll-behavior: auto !important;
+}
+
+/* Safe-area bottom clearance so scrolled bottom-right controls clear Aqua Buddy */
+.aero-shell-safe-bottom {
+  padding-bottom: calc(2.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 768px) {
+  .aero-shell-safe-bottom {
+    padding-bottom: calc(6.75rem + env(safe-area-inset-bottom, 0px));
+  }
 }
