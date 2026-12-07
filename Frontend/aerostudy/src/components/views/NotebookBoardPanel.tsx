@@ -21,6 +21,10 @@ import {
   AlertTriangle,
   X,
   TrendingUp,
+  FileText,
+  Compass,
+  Award,
+  GripVertical,
 } from 'lucide-react';
 import { useStudy, type CourseTab } from '../../context/StudyContext';
 import { getThemeClasses } from '../../utils/themeTokens';
@@ -791,7 +795,13 @@ export const NotebookBoardPanel: React.FC = () => {
               return (
                 <li
                   key={step.id}
-                  className={`${tc.cardSoft} p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3`}
+                  className={`${tc.cardSoft} p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-l-4 ${
+                    isDone
+                      ? 'border-l-[#16a34a] bg-[#f0fdf4]/85'
+                      : isInProgress
+                      ? 'border-l-[#0284c7] bg-[#f0f9ff]/90'
+                      : 'border-l-[#93c5fd]'
+                  }`}
                 >
                   <div className="flex items-start gap-3 min-w-0">
                     <button
@@ -1054,49 +1064,30 @@ export const NotebookBoardPanel: React.FC = () => {
         <Dialog.Overlay className="fixed inset-0 z-[78] bg-black/40 backdrop-blur-[2px]" />
         <Dialog.Content
           data-modal-layer="true"
-          className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[79] w-[calc(100vw-2rem)] max-w-lg max-h-[88vh] overflow-y-auto overscroll-contain focus:outline-none ${
-            activeTheme === 'webcore' ? 'webcore-window' : `${tc.card} p-6`
-          }`}
+          className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[79] w-[calc(100vw-2rem)] max-w-lg max-h-[88vh] overflow-y-auto overscroll-contain focus:outline-none ${tc.card} p-5 sm:p-6`}
         >
-          {activeTheme === 'webcore' && (
-            <div className="webcore-titlebar px-4 py-1.5 flex items-center justify-between">
-              <span className="webcore-pixel text-xs">ROADMAP_BUILDER.APP</span>
-              <Dialog.Close asChild>
-                <button
-                  type="button"
-                  aria-label="Close roadmap builder"
-                  className="min-w-10 min-h-10 -my-1 -mr-1.5 rounded-sm bg-[#f5efe0] border-2 border-[#1c2030] text-[#1c2030] flex items-center justify-center cursor-pointer"
-                >
-                  <X size={15} />
-                </button>
-              </Dialog.Close>
-            </div>
-          )}
-
-          <div className={activeTheme === 'webcore' ? 'p-5 space-y-4' : 'space-y-4'}>
+          <div className="space-y-4">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <Dialog.Title className={`${tc.heading} text-xl`}>Build course roadmap</Dialog.Title>
                 <Dialog.Description className={`text-xs sm:text-sm ${tc.muted}`}>
-                  Generate a preview from your uploaded files (or paste a topic list), edit lessons, then save.
+                  Generate a preview from your uploaded files (or build a zero-file self-study plan), edit lessons, then save.
                 </Dialog.Description>
               </div>
-              {activeTheme !== 'webcore' && (
-                <Dialog.Close asChild>
-                  <button
-                    type="button"
-                    aria-label="Close roadmap builder"
-                    className={`${tc.btnSecondary} w-10 h-10 flex items-center justify-center cursor-pointer`}
-                  >
-                    <X size={16} />
-                  </button>
-                </Dialog.Close>
-              )}
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  aria-label="Close roadmap builder"
+                  className={`${tc.btnSecondary} w-10 h-10 flex items-center justify-center shrink-0 cursor-pointer`}
+                >
+                  <X size={16} />
+                </button>
+              </Dialog.Close>
             </div>
 
             {!draftRoadmap ? (
               <form onSubmit={handleGeneratePreview} className="space-y-3.5">
-                <div className="grid grid-cols-2 gap-2" role="group" aria-label="Roadmap creation mode">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5" role="group" aria-label="Roadmap creation mode">
                   <button
                     type="button"
                     aria-pressed={builderMode === 'grounded'}
@@ -1104,11 +1095,24 @@ export const NotebookBoardPanel: React.FC = () => {
                       setBuilderMode('grounded');
                       setBuilderError(null);
                     }}
-                    className={`px-3 py-2 text-xs font-bold rounded-xl cursor-pointer ${
-                      builderMode === 'grounded' ? tc.btnPrimary : tc.btnSecondary
+                    className={`p-3 rounded-2xl text-left space-y-1.5 border-2 transition cursor-pointer ${
+                      builderMode === 'grounded'
+                        ? 'bg-gradient-to-b from-[#e4f5ff] to-[#d0ecff] border-[#0284c7] shadow-sm text-[#053559]'
+                        : 'bg-white/75 border-[#9ad4f2]/65 hover:border-[#38bdf8] text-[#072236]'
                     }`}
                   >
-                    From Class Files (0 tokens)
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="inline-flex items-center gap-1.5 font-extrabold text-xs">
+                        <FileText size={14} className="text-[#0284c7] shrink-0" aria-hidden="true" />
+                        Document-Grounded
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0284c7]/15 text-[#035388]">
+                        0 tokens
+                      </span>
+                    </div>
+                    <p className="text-[11px] leading-snug opacity-80">
+                      Extracts chapters &amp; weeks directly from your uploaded syllabus or slides.
+                    </p>
                   </button>
                   <button
                     type="button"
@@ -1117,11 +1121,24 @@ export const NotebookBoardPanel: React.FC = () => {
                       setBuilderMode('self_study');
                       setBuilderError(null);
                     }}
-                    className={`px-3 py-2 text-xs font-bold rounded-xl cursor-pointer ${
-                      builderMode === 'self_study' ? tc.btnGreen : tc.btnSecondary
+                    className={`p-3 rounded-2xl text-left space-y-1.5 border-2 transition cursor-pointer ${
+                      builderMode === 'self_study'
+                        ? 'bg-gradient-to-b from-[#e5fced] to-[#ccf5dc] border-[#16a34a] shadow-sm text-[#0c4a26]'
+                        : 'bg-white/75 border-[#9ad4f2]/65 hover:border-[#34d399] text-[#072236]'
                     }`}
                   >
-                    Self-Study Goal (No files)
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="inline-flex items-center gap-1.5 font-extrabold text-xs">
+                        <Compass size={14} className="text-[#15803d] shrink-0" aria-hidden="true" />
+                        Self-Study Plan
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#16a34a]/15 text-[#115e32]">
+                        No files
+                      </span>
+                    </div>
+                    <p className="text-[11px] leading-snug opacity-80">
+                      Creates a structured skill roadmap from any topic &amp; level—no uploads needed.
+                    </p>
                   </button>
                 </div>
 
@@ -1272,44 +1289,110 @@ export const NotebookBoardPanel: React.FC = () => {
               </form>
             ) : (
               <div className="space-y-3.5">
-                {/* Roadmap Quality Rubric Badge & Checklist */}
-                {draftRoadmap.quality && (
-                  <div className={`${tc.cardSoft} p-3 space-y-2 text-xs border border-[#0284c7]/30`}>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="font-bold">
-                        Roadmap Quality Check ·{' '}
-                        {draftRoadmap.quality.mode === 'self_study' ? 'Self-Study Curriculum' : 'Document-Grounded'}
-                      </span>
-                      <span
-                        className={`${
-                          draftRoadmap.quality.score >= 85 ? tc.badgeSuccess : tc.badgeWarn
-                        } px-2.5 py-0.5 text-[11px] font-bold tabular-nums`}
-                      >
-                        Score {draftRoadmap.quality.score}/100 (Grade {draftRoadmap.quality.grade})
-                      </span>
-                    </div>
-                    <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1">
-                      {draftRoadmap.quality.checks.map((chk) => (
-                        <li key={chk.id} className="flex items-start gap-1.5 text-[11px]">
-                          <span className={chk.ok ? 'text-[#15803d] font-bold' : 'text-[#b45309] font-bold'}>
-                            {chk.ok ? '✓' : '△'}
-                          </span>
+                {/* Roadmap Quality Rubric Hero Card & Distinct Mode Pill */}
+                {draftRoadmap.quality && (() => {
+                  const q = draftRoadmap.quality;
+                  const isSelfStudy = q.mode === 'self_study';
+                  const highScore = q.score >= 85;
+                  return (
+                    <div
+                      className={`rounded-2xl p-3.5 sm:p-4 space-y-3 border-2 shadow-sm ${
+                        highScore
+                          ? 'bg-gradient-to-br from-[#ecfdf5] via-[#f4fcff] to-[#e6f7ff] border-[#34d399]/75'
+                          : 'bg-gradient-to-br from-[#fffbeb] via-[#fffdf7] to-[#fef3c7]/65 border-[#f59e0b]/70'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold border ${
+                                isSelfStudy
+                                  ? 'bg-[#dcfce7] text-[#115e32] border-[#4ade80]'
+                                  : 'bg-[#dbeafe] text-[#074173] border-[#60a5fa]'
+                              }`}
+                            >
+                              {isSelfStudy ? (
+                                <Compass size={11} aria-hidden="true" />
+                              ) : (
+                                <FileText size={11} aria-hidden="true" />
+                              )}
+                              {isSelfStudy ? 'Self-Study Plan' : 'Document-Grounded'}
+                            </span>
+                            <span className={`text-[11px] font-bold ${tc.muted}`}>Quality Rubric</span>
+                          </div>
+                        </div>
+                        <div
+                          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-extrabold tabular-nums shadow-xs border ${
+                            highScore
+                              ? 'bg-[#16a34a] text-white border-[#15803d]'
+                              : 'bg-[#d97706] text-white border-[#b45309]'
+                          }`}
+                        >
+                          <Award size={13} aria-hidden="true" />
                           <span>
-                            <strong>{chk.label}:</strong> <span className={tc.muted}>{chk.detail}</span>
+                            Score {q.score}/100 (Grade {q.grade})
                           </span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
+                        </div>
+                      </div>
 
-                <p className="text-xs font-bold">
-                  Preview ({draftLessons.length} lessons) — rename, reorder, or remove before saving:
-                </p>
+                      <div className={`${tc.progressTrack} h-2 w-full`} aria-hidden="true">
+                        <div
+                          className="h-full rounded-full transition-[width] duration-300"
+                          style={{
+                            width: `${Math.min(100, Math.max(0, q.score))}%`,
+                            background: highScore
+                              ? 'linear-gradient(90deg, #22c55e 0%, #0ea5e9 100%)'
+                              : 'linear-gradient(90deg, #f59e0b 0%, #ea580c 100%)',
+                          }}
+                        />
+                      </div>
+
+                      <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {q.checks.map((chk) => (
+                          <li
+                            key={chk.id}
+                            className="flex items-start gap-1.5 text-[11px] bg-white/80 rounded-xl px-2.5 py-1.5 border border-black/5"
+                          >
+                            <span
+                              className={`w-4 h-4 rounded-full inline-flex items-center justify-center shrink-0 mt-0.5 text-[10px] font-extrabold ${
+                                chk.ok
+                                  ? 'bg-[#dcfce7] text-[#15803d]'
+                                  : 'bg-[#fef3c7] text-[#b45309]'
+                              }`}
+                            >
+                              {chk.ok ? '✓' : '△'}
+                            </span>
+                            <span className="leading-snug">
+                              <strong>{chk.label}:</strong> <span className={tc.muted}>{chk.detail}</span>
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })()}
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-bold">
+                    Preview ({draftLessons.length} lessons) — rename, reorder, or remove before saving:
+                  </p>
+                  <span className={`text-[11px] ${tc.muted}`}>Use ↑ / ↓ to reorder</span>
+                </div>
                 <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                  {/* TODO(logic): needs drag-and-drop reorder handler for `draftLessons` (HTML5 DnD or pointer reorder + keyboard announce); keeping working ↑/↓ buttons below */}
                   {draftLessons.map((lesson, idx) => (
                     <div key={lesson.id} className={`${tc.cardSoft} p-2.5 flex items-center gap-1.5`}>
-                      <span className="text-[11px] font-bold opacity-70 shrink-0">W{lesson.week_number}</span>
+                      <span
+                        title="Drag-and-drop reorder coming soon — use ↑ / ↓ buttons"
+                        className="opacity-35 shrink-0 cursor-not-allowed"
+                        aria-hidden="true"
+                      >
+                        <GripVertical size={14} />
+                      </span>
+                      <span className={`${tc.badge} px-2 py-0.5 text-[10px] tabular-nums shrink-0`}>
+                        W{lesson.week_number}
+                      </span>
                       <input
                         type="text"
                         aria-label={`Lesson ${idx + 1} title`}
@@ -1319,7 +1402,7 @@ export const NotebookBoardPanel: React.FC = () => {
                             prev.map((x, i) => (i === idx ? { ...x, title: e.target.value } : x))
                           )
                         }
-                        className={`${tc.input} flex-1 px-2.5 py-1 text-xs font-semibold`}
+                        className={`${tc.input} flex-1 min-w-0 px-2.5 py-1 text-xs font-semibold`}
                       />
                       <button
                         type="button"
@@ -1333,7 +1416,7 @@ export const NotebookBoardPanel: React.FC = () => {
                             return next;
                           })
                         }
-                        className="px-1.5 py-0.5 text-xs font-bold opacity-75 hover:opacity-100 disabled:opacity-25 cursor-pointer"
+                        className="w-7 h-7 rounded-full hover:bg-white/80 text-xs font-bold text-[#093554] flex items-center justify-center disabled:opacity-25 cursor-pointer shrink-0"
                       >
                         ↑
                       </button>
@@ -1349,7 +1432,7 @@ export const NotebookBoardPanel: React.FC = () => {
                             return next;
                           })
                         }
-                        className="px-1.5 py-0.5 text-xs font-bold opacity-75 hover:opacity-100 disabled:opacity-25 cursor-pointer"
+                        className="w-7 h-7 rounded-full hover:bg-white/80 text-xs font-bold text-[#093554] flex items-center justify-center disabled:opacity-25 cursor-pointer shrink-0"
                       >
                         ↓
                       </button>
@@ -1357,9 +1440,9 @@ export const NotebookBoardPanel: React.FC = () => {
                         type="button"
                         aria-label={`Remove lesson ${lesson.title}`}
                         onClick={() => setDraftLessons((prev) => prev.filter((_, i) => i !== idx))}
-                        className="p-1 text-[#b91c1c] cursor-pointer"
+                        className="w-7 h-7 rounded-full hover:bg-[#fee2e2] text-[#b91c1c] flex items-center justify-center cursor-pointer shrink-0"
                       >
-                        <Trash2 size={14} aria-hidden="true" />
+                        <Trash2 size={13} aria-hidden="true" />
                       </button>
                     </div>
                   ))}
@@ -1389,81 +1472,53 @@ export const NotebookBoardPanel: React.FC = () => {
     </Dialog.Root>
   );
 
-  // =========================================================================
-  // THEME 1: AURA STUDY (Frutiger Aero) — 2-Column Bento Studio
-  // =========================================================================
-  if (activeTheme === 'aero') {
-    return (
-      <div data-tour="notebook-board-hub" className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-7 space-y-6">
-          {quickAskSection}
-          {sourcesBarSection}
-          <section data-tour="notebook-board-modules" className="space-y-3">
-            <div className="flex items-center justify-between px-1">
-              <h2 className={`${tc.heading} text-xl`}>Choose a study tool</h2>
-              <span className={`text-xs font-bold ${tc.muted}`}>Everything stays synced</span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {studioTools.map((tool, i) => (
-                <motion.button
-                  key={tool.id}
-                  type="button"
-                  initial={reducedMotion ? false : { opacity: 0, transform: 'translateY(8px)' }}
-                  animate={{ opacity: 1, transform: 'translateY(0px)' }}
-                  transition={{ duration: 0.2, delay: i * 0.03, ease: [0.23, 1, 0.32, 1] }}
-                  onClick={tool.action}
-                  className={`${tc.card} p-4 text-left flex flex-col justify-between gap-3 cursor-pointer group transition-transform active:scale-[0.98]`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <ThemeIcon theme="aero" name={tool.icon} size={26} />
-                    <span className={`${tc.badge} px-2.5 py-0.5 text-xs tabular-nums`}>{tool.badge}</span>
-                  </div>
-                  <div className="space-y-1">
-                    <h3 className="font-bold text-base flex items-center justify-between gap-2">
-                      <span>{tool.title}</span>
-                      <ArrowRight
-                        size={15}
-                        className="opacity-60 group-hover:translate-x-0.5 transition-transform"
-                        aria-hidden="true"
-                      />
-                    </h3>
-                    <p className={`text-xs leading-relaxed ${tc.muted}`}>{tool.desc}</p>
-                  </div>
-                </motion.button>
-              ))}
-            </div>
-          </section>
-          {adaptiveSection}
-          {recommendationsSection}
-        </div>
-
-        <div className="lg:col-span-5 space-y-6">
-          {roadmapSection}
-          {instructionsAndMemory}
-        </div>
-        {roadmapBuilderModal}
-      </div>
-    );
-  }
-
-  // =========================================================================
-  // THEME 2: STUDYOS '99 (Webcore Retro) — Binder Overview Sheet
-  // =========================================================================
   return (
-    <div data-tour="notebook-board-hub" className="space-y-5">
-      <div data-tour="notebook-board-modules" className="space-y-4">
+    <div data-tour="notebook-board-hub" className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="lg:col-span-7 space-y-6">
         {quickAskSection}
         {sourcesBarSection}
+        <section data-tour="notebook-board-modules" className="space-y-3">
+          <div className="flex items-center justify-between px-1">
+            <h2 className={`${tc.heading} text-xl`}>Choose a study tool</h2>
+            <span className={`text-xs font-bold ${tc.muted}`}>Everything stays synced</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {studioTools.map((tool, i) => (
+              <motion.button
+                key={tool.id}
+                type="button"
+                initial={reducedMotion ? false : { opacity: 0, transform: 'translateY(8px)' }}
+                animate={{ opacity: 1, transform: 'translateY(0px)' }}
+                transition={{ duration: 0.2, delay: i * 0.03, ease: [0.23, 1, 0.32, 1] }}
+                onClick={tool.action}
+                className={`${tc.card} p-4 text-left flex flex-col justify-between gap-3 cursor-pointer group transition-transform active:scale-[0.98]`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <ThemeIcon theme="aero" name={tool.icon} size={26} />
+                  <span className={`${tc.badge} px-2.5 py-0.5 text-xs tabular-nums`}>{tool.badge}</span>
+                </div>
+                <div className="space-y-1">
+                  <h3 className="font-bold text-base flex items-center justify-between gap-2">
+                    <span>{tool.title}</span>
+                    <ArrowRight
+                      size={15}
+                      className="opacity-60 group-hover:translate-x-0.5 transition-transform"
+                      aria-hidden="true"
+                    />
+                  </h3>
+                  <p className={`text-xs leading-relaxed ${tc.muted}`}>{tool.desc}</p>
+                </div>
+              </motion.button>
+            ))}
+          </div>
+        </section>
+        {adaptiveSection}
+        {recommendationsSection}
       </div>
 
-      {adaptiveSection}
-
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        <div className="lg:col-span-7 space-y-5">
-          {roadmapSection}
-          {recommendationsSection}
-        </div>
-        <div className="lg:col-span-5">{instructionsAndMemory}</div>
+      <div className="lg:col-span-5 space-y-6">
+        {roadmapSection}
+        {instructionsAndMemory}
       </div>
       {roadmapBuilderModal}
     </div>
