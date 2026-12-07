@@ -98,7 +98,8 @@ export function createMemoryStorage({ tokenLimit = 200000 } = {}) {
         if (idSet && !idSet.has(String(s.source_id))) continue;
         const chunks = chunkDocumentPages(s.pages);
         chunks.forEach((c, idx) => {
-          const lower = String(c.text || '').normalize('NFC').toLowerCase();
+          const text = String(c.content_text || '');
+          const lower = text.normalize('NFC').toLowerCase();
           const folded = foldVietnamese(lower);
           let score = 0;
           for (let i = 0; i < effectiveTerms.length; i += 1) {
@@ -108,7 +109,7 @@ export function createMemoryStorage({ tokenLimit = 200000 } = {}) {
           if (score > 0) {
             scored.push({
               score,
-              row: { chunk_id: `${s.source_id}:${c.page}:${idx + 1}`, file: s.file_name, page: c.page, excerpt: c.text, source_id: s.source_id },
+              row: { chunk_id: `${s.source_id}:${c.page_number}:${idx + 1}`, file: s.file_name, page: c.page_number, excerpt: text, source_id: s.source_id },
             });
           }
         });

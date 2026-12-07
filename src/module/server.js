@@ -22,6 +22,7 @@
 import http from 'node:http';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { resolve as resolvePath, extname, sep as pathSep } from 'node:path';
 import { runAgentChatTurn } from './agent_orchestrator/agent_runner_loop.js';
 import { QuotaExceededError, checkRemainingTokens } from './agent_orchestrator/context_hydrator.js';
@@ -82,8 +83,8 @@ const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
-  '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.mjs': 'text/javascript; charset=utf-8',   // pdf.js (vendor/pdfjs)
+  '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp',
+  '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.mjs': 'text/javascript; charset=utf-8',
 };
 
 /** Serves one file under `root`; false when missing or outside root (path traversal) → caller answers 404. */
@@ -536,8 +537,25 @@ export function createAppServer({
 
     const urlObj = new URL(req.url, 'http://localhost');
     const path = urlObj.pathname;
-    // Frontend files on the same origin as the API, so one public link serves both (never under /api/)
+    // Frontend files on the same origin as the API, so one public link serves both (never under /api/).
+    // Primary UI: AeroStudy React+Vite build (`Frontend/aerostudy/dist`); legacy UI remains reachable at `/AI_study_assistant/`.
     if (staticDir && req.method === 'GET' && !path.startsWith('/api/')) {
+      const aeroDistDir = resolvePath(staticDir, 'aerostudy', 'dist');
+      const hasAeroBuild = existsSync(resolvePath(aeroDistDir, 'index.html'));
+      if (path.startsWith('/AI_study_assistant/') || path.startsWith('/shared/')) {
+        return serveStatic(res, staticDir, path).then((ok) => ok || fail(res, 404, 'NOT_FOUND', 'Not found'));
+      }
+      if (hasAeroBuild) {
+        let decoded = '';
+        try { decoded = decodeURIComponent(path); } catch { return fail(res, 404, 'NOT_FOUND', 'Not found'); }
+        const safeSpaRoute = !decoded.includes('..') && !decoded.includes('/.') && !extname(decoded);
+        return serveStatic(res, aeroDistDir, path).then((ok) => {
+          if (ok) return true;
+          // SPA fallback only for clean non-traversal client routes without file extensions (e.g. /today, /courses)
+          if (safeSpaRoute) return serveStatic(res, aeroDistDir, '/index.html');
+          return false;
+        }).then((ok) => ok || fail(res, 404, 'NOT_FOUND', 'Not found'));
+      }
       if (path === '/') { res.writeHead(302, { Location: '/AI_study_assistant/' }); return res.end(); }
       return serveStatic(res, staticDir, path).then((ok) => ok || fail(res, 404, 'NOT_FOUND', 'Not found'));
     }

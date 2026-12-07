@@ -282,19 +282,19 @@ export function compressMaterialForRoadmap(material = [], { maxChars = 6000 } = 
     const isTocDoc = TOC_HINT.test(m.name || '') || TOC_HINT.test(raw.slice(0, 400));
 
     let keptLines;
-    if (isTocDoc || raw.length <= 1200) {
+    if ((isTocDoc && raw.length <= budget) || raw.length <= Math.min(1200, budget)) {
       keptLines = lines;
     } else {
       // Keep structural heading lines, short title-like lines (<= 90 chars), and top keyword-dense lines
       const topKws = new Set(extractKeywords(raw, { maxKeywords: 10 }));
       keptLines = lines.filter((ln, idx) => {
-        if (idx < 3) return true; // page header / slide title
         if (HEADING_HINT.test(ln)) return true;
+        if (idx < 3 && ln.length <= 140) return true; // page header / slide title
         if (ln.length >= 6 && ln.length <= 85 && !/[.!?]$/.test(ln)) return true;
         const toks = tokenizeUnicode(ln, { minAsciiLen: 3 });
         return toks.some((t) => topKws.has(t)) && ln.length <= 140;
       });
-      if (keptLines.length < 3) keptLines = lines.slice(0, 12);
+      if (keptLines.length < 2) keptLines = lines.slice(0, 12);
     }
 
     const compact = keptLines.join('\n').slice(0, budget);

@@ -67,7 +67,7 @@ test('Journey 1 & 2: Bilingual i18n, router rules (EN+VI), chunking & accentless
   assert.equal(detectLanguage('Giải thuật đệ quy là phương pháp gọi lại chính nó'), 'vi');
   assert.equal(detectLanguage('Recursion solves a problem by reducing it to smaller subproblems'), 'en');
   assert.equal(foldVietnamese('Giải thuật đệ quy'), 'giai thuat de quy');
-  assert.equal(slugifyConceptId('Giải thuật đệ quy'), 'concept_giai_thuat_de_quy');
+  assert.match(slugifyConceptId('Giải thuật đệ quy'), /^concept_giai_thuat_de_quy_[a-z0-9]+$/);
 
   // Verify accentless Vietnamese search in memory_storage
   const storage = createMemoryStorage();
@@ -106,17 +106,21 @@ test('Journey 3 & 4: Algorithm-first roadmap (0 LLM tokens) + Vietnamese busy-da
       'Chương 4: Cây nhị phân tìm kiếm',
     ].join('\n');
 
-    const up = await call(app.appUrl, 'POST', '/api/sources', {
-      cookie: u.cookie,
-      body: { name: 'DeCuong.txt', course: 'DSA', content: syllabus },
+    const form = new FormData();
+    form.append('course', 'DSA');
+    form.append('file', new Blob([syllabus], { type: 'text/plain' }), 'DeCuong.txt');
+    const upRes = await fetch(`${app.appUrl}/api/sources`, {
+      method: 'POST',
+      headers: { Cookie: u.cookie },
+      body: form,
     });
-    assert.equal(up.status, 201);
+    assert.equal(upRes.status, 201);
 
-    const rm = await call(app.appUrl, 'POST', `/api/courses/${c.id}/roadmap`, {
+    const rm = await call(app.appUrl, 'POST', `/api/courses/${c.id}/roadmap/generate`, {
       cookie: u.cookie,
       body: { goal: 'Hoàn thành trong 4 tuần' },
     });
-    assert.equal(rm.status, 200);
+    assert.equal(rm.status, 201);
     assert.equal(rm.json.origin, 'headings');
     assert.equal(rm.json.lessons.length, 4);
     assert.equal(llm.requests.length, 0, 'Structured syllabus should cost 0 LLM calls');
@@ -171,10 +175,11 @@ test('Journey 5 & 6: Intent-gated tools ("show map", "tạo thẻ ghi nhớ") + 
   assert.match(compressed, /Base case terminates recursion/i);
 
   // Roadmap material compressor keeps headings within budget
-  const compactMat = compressMaterialForRoadmap([{ name: 'Syllabus.pdf', page: 1, text: `Week 1: Arrays\n${'filler '.repeat(1200)}\nWeek 2: Trees` }], 400);
-  assert.ok(compactMat.length <= 450);
-  assert.match(compactMat, /Week 1: Arrays/);
-  assert.match(compactMat, /Week 2: Trees/);
+  const compactMat = compressMaterialForRoadmap([{ name: 'Syllabus.pdf', page: 1, text: `Week 1: Arrays\n${'filler '.repeat(1200)}\nWeek 2: Trees` }], { maxChars: 400 });
+  const compactJoined = compactMat.map((m) => m.text).join('\n');
+  assert.ok(compactJoined.length <= 450);
+  assert.match(compactJoined, /Week 1: Arrays/);
+  assert.match(compactJoined, /Week 2: Trees/);
 
   // Cross-language grounding: English PDF + Vietnamese reply -> `partial` cross-language note, no false "Low overlap" warning
   const grounding = verifyAssistantReply({
@@ -216,7 +221,7 @@ test('Journey 7 & 8: Local-first concept explain (0 LLM calls), VI save slug, un
       body: { term: 'Cây nhị phân', course: 'CS101', explanation: 'Cấu trúc dữ liệu dạng cây mỗi nút có tối đa 2 con.' },
     });
     assert.equal(saved.status, 201);
-    assert.equal(saved.json.graph_node.id, 'concept_cay_nhi_phan');
+    assert.match(saved.json.graph_node.id, /^concept_cay_nhi_phan_[a-z0-9]+$/);
   });
 
   // Review set with 1 note: NO fake "Unrelated concept definition" & ALL item IDs unique!

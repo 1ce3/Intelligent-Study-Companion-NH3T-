@@ -389,7 +389,9 @@ export function createApiRouter({
     const courseGraphMatch = path.match(/^\/api\/courses\/([^/]+)\/graph$/);
     if (courseGraphMatch && method === 'GET') {
       const uid = requireAuth(req, res); if (!uid) return true;
-      const courseTag = decodeURIComponent(courseGraphMatch[1]);
+      const rawKey = decodeURIComponent(courseGraphMatch[1]);
+      const courseObj = await featureStore.getCourse(uid, rawKey);
+      const courseTag = courseObj?.name || rawKey;
       const data = knowledgeGraphEngine
         ? await knowledgeGraphEngine.exportDotMap({ userId: uid, courseTag })
         : await featureStore.getKnowledgeSubgraph(uid, courseTag);

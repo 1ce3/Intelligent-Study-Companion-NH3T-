@@ -202,11 +202,19 @@ test('4. Full HTTP E2E: Diagnostic -> CAT Adaptive Quiz -> In-Chat Quiz Grade ->
       'Week 4: Recursion — Recursion is a method where a function calls itself until a base case.',
       'Week 5: Binary Trees — Binary Trees are hierarchical structures where each node has at most two children.',
     ].join('\n');
-    await call(app.appUrl, 'POST', '/api/sources', { cookie: u.cookie, body: { name: 'DSA.txt', course: 'DSA', content: syllabus } });
+    const form = new FormData();
+    form.append('course', 'DSA');
+    form.append('file', new Blob([syllabus], { type: 'text/plain' }), 'DSA.txt');
+    const upRes = await fetch(`${app.appUrl}/api/sources`, {
+      method: 'POST',
+      headers: { Cookie: u.cookie },
+      body: form,
+    });
+    assert.equal(upRes.status, 201);
 
     // Generate algorithmic roadmap (0 LLM tokens)
-    const rm = await call(app.appUrl, 'POST', `/api/courses/${c.id}/roadmap`, { cookie: u.cookie, body: { goal: '5 weeks' } });
-    assert.equal(rm.status, 200);
+    const rm = await call(app.appUrl, 'POST', `/api/courses/${c.id}/roadmap/generate`, { cookie: u.cookie, body: { goal: '5 weeks' } });
+    assert.equal(rm.status, 201);
     assert.equal(rm.json.lessons.length, 5);
 
     // A) Diagnostic Placement flow
