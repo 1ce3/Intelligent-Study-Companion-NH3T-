@@ -4,8 +4,15 @@
    ============================================================ */
 
 .theme-aero {
+  --aero-ink: #0a2538;
+  --aero-heading: #072236;
+  --aero-muted: #28506b;
+  --aero-border: rgba(110, 194, 238, 0.62);
+  --aero-border-soft: rgba(120, 198, 238, 0.52);
+  --aero-accent: #0070c9;
+  --aero-green: #138846;
   font-family: var(--font-aero-body);
-  color: #0a2538;
+  color: var(--aero-ink);
   background:
     radial-gradient(circle at 12% 10%, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0) 42%),
     radial-gradient(circle at 88% 16%, rgba(167, 243, 208, 0.55) 0%, rgba(167, 243, 208, 0) 44%),
@@ -20,7 +27,7 @@
 .theme-aero .aero-heading {
   font-family: var(--font-aero-display);
   letter-spacing: -0.02em;
-  color: #072236;
+  color: var(--aero-heading);
 }
 
 /* Slow ambient bokeh orbs behind glass */

@@ -557,8 +557,8 @@ export const ConceptMapPanel: React.FC = () => {
   const cx = CANVAS_W / 2;
   const cy = CANVAS_H / 2;
 
-  const accentDot = activeTheme === 'webcore' ? '#60a5fa' : '#38bdf8';
-  const neighborDot = activeTheme === 'webcore' ? '#93c5fd' : '#7dd3fc';
+  const accentDot = '#38bdf8';
+  const neighborDot = '#7dd3fc';
   const idleDot = '#94a3b8';
 
   return (

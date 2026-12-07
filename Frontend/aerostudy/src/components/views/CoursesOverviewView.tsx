@@ -10,14 +10,12 @@ import {
   CheckCircle2,
   GitBranch,
   FileText,
-  FolderOpen,
 } from 'lucide-react';
 import { useStudy, type CourseTab } from '../../context/StudyContext';
 import { getThemeClasses } from '../../utils/themeTokens';
 import { ThemeIcon } from '../icons/ThemeIcons';
 
 const SPINE_COLORS = ['#2454c8', '#1d7a52', '#c2410c', '#7c3aed', '#0284c7'];
-const FOLDER_TAB_COLORS = ['#ffe156', '#c7f9db', '#dbe7ff', '#ffd6e7', '#ffe6c7'];
 
 export const CoursesOverviewView: React.FC = () => {
   const {
@@ -86,13 +84,9 @@ export const CoursesOverviewView: React.FC = () => {
     );
   }
 
-  // =========================================================================
-  // THEME 1: AURA STUDY (Frutiger Aero)
   // Wide Glossy Binder Shelf Cards + 1-Click Direct Tool Shortcut Pills
-  // =========================================================================
-  if (activeTheme === 'aero') {
-    return (
-      <div className="space-y-6">
+  return (
+    <div className="space-y-6">
         <section className={`${tc.card} p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4`}>
           <div className="space-y-1">
             <div className="flex items-center gap-2">
@@ -236,143 +230,4 @@ export const CoursesOverviewView: React.FC = () => {
         </div>
       </div>
     );
-  }
-
-  // =========================================================================
-  // THEME 2: STUDYOS '99 (Webcore Retro)
-  // Desktop File-Folder Binder Grid with Colored Folder Tabs + "+ New Binder" Tile
-  // =========================================================================
-  {
-    return (
-      <div className="space-y-5">
-        <section className={`${tc.cardSoft} p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3`}>
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-lg bg-[#ffe156] border-2 border-[#1c2030] shadow-[2px_2px_0_#1c2030] flex items-center justify-center shrink-0">
-              <FolderOpen size={22} className="text-[#1c2030]" aria-hidden="true" />
-            </div>
-            <div>
-              <h1 className={`${tc.heading} text-xl sm:text-2xl`}>My Course Binders</h1>
-              <p className={`text-xs sm:text-sm ${tc.muted}`}>
-                Pick a class binder to open its tabs, roadmap, chat, and study notes.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {courses.length >= 2 && (
-              <div className="relative">
-                <Search
-                  size={14}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-[#475066] pointer-events-none"
-                  aria-hidden="true"
-                />
-                <label htmlFor="webcore-course-search" className="sr-only">
-                  Filter course binders
-                </label>
-                <input
-                  id="webcore-course-search"
-                  type="search"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Filter binders…"
-                  className={`${tc.input} pl-8 pr-3 py-1.5 text-xs sm:text-sm w-40 sm:w-48`}
-                />
-              </div>
-            )}
-            <button
-              type="button"
-              data-tour="new-notebook-btn"
-              onClick={handleOpenNew}
-              className={`${tc.btnPrimary} hit-target px-4 py-2 text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer`}
-            >
-              <Plus size={15} aria-hidden="true" />
-              <span>New notebook</span>
-            </button>
-          </div>
-        </section>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {filteredCourses.map((course, idx) => {
-            const tabColor = FOLDER_TAB_COLORS[idx % FOLDER_TAB_COLORS.length];
-            return (
-              <motion.article key={course.id} {...anim(idx)} className="flex flex-col">
-                {/* Raised Classic File-Folder Tab Lip */}
-                <div className="flex items-end pl-2">
-                  <span
-                    className="px-3 py-1 rounded-t-lg border-2 border-b-0 border-[#1c2030] webcore-pixel text-[10px] text-[#1c2030] font-bold"
-                    style={{ backgroundColor: tabColor }}
-                  >
-                    {course.code}
-                  </span>
-                </div>
-
-                {/* Folder Body */}
-                <div className="webcore-window-soft rounded-xl rounded-tl-none p-4 sm:p-5 flex-1 flex flex-col justify-between gap-4 bg-[#fffdf7]">
-                  <div className="space-y-2">
-                    <div className="flex items-start justify-between gap-2">
-                      <h2 className={`${tc.heading} text-lg sm:text-xl leading-snug`}>
-                        {course.title}
-                      </h2>
-                      <span className={`${tc.badgeSuccess} px-2 py-0.5 text-[11px] tabular-nums shrink-0`}>
-                        {course.progress}%
-                      </span>
-                    </div>
-                    <p className={`text-xs ${tc.muted}`}>{course.subtitle}</p>
-
-                    <div className={`${tc.progressTrack} h-2.5 w-full mt-2`}>
-                      <div className={`${tc.progressFill} h-full`} style={{ width: `${course.progress}%` }} />
-                    </div>
-                  </div>
-
-                  <div className="space-y-3">
-                    <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
-                      <span className="px-2 py-0.5 rounded-md bg-[#f5efe0] border border-[#1c2030]">
-                        {course.flashcards.length} {course.flashcards.length === 1 ? 'card' : 'cards'}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-md bg-[#f5efe0] border border-[#1c2030]">
-                        {course.quiz.length} quiz {course.quiz.length === 1 ? 'Q' : 'Qs'}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-md bg-[#f5efe0] border border-[#1c2030]">
-                        {course.notes.length} {course.notes.length === 1 ? 'note' : 'notes'}
-                      </span>
-                    </div>
-
-                    <p className={`text-xs ${tc.muted} truncate`}>
-                      Next: <strong className="text-[#1c2030]">{course.nextLesson}</strong>
-                    </p>
-
-                    <button
-                      type="button"
-                      onClick={() => openNotebook(course.id, 'board')}
-                      aria-label={`Open ${course.title} binder`}
-                      className={`${tc.btnPrimary} w-full hit-target px-4 py-2 text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer`}
-                    >
-                      <span>Open binder</span>
-                      <ArrowRight size={14} aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              </motion.article>
-            );
-          })}
-
-          {/* Tactile "+ Create New Binder" Dashed Desktop Tile */}
-          <button
-            type="button"
-            onClick={handleOpenNew}
-            className="mt-6 min-h-[220px] rounded-xl border-2 border-dashed border-[#1c2030]/60 bg-[#f6f1e4]/70 hover:bg-[#fff7cc] p-6 flex flex-col items-center justify-center gap-2.5 text-center cursor-pointer transition"
-          >
-            <span className="w-11 h-11 rounded-lg bg-[#ffe156] border-2 border-[#1c2030] shadow-[2px_2px_0_#1c2030] flex items-center justify-center">
-              <Plus size={20} aria-hidden="true" />
-            </span>
-            <span className="font-extrabold text-sm">Add another class binder</span>
-            <span className={`text-xs ${tc.muted}`}>
-              Keep readings, flashcards &amp; notes separated per class
-            </span>
-          </button>
-        </div>
-      </div>
-    );
-  }
-
 };

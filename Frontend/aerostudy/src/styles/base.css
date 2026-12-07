@@ -7,8 +7,6 @@
   --tester-bar-h: 64px;
   --font-aero-display: 'Plus Jakarta Sans', 'Nunito', sans-serif;
   --font-aero-body: 'Nunito', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-webcore-pixel: 'Silkscreen', 'Courier New', monospace;
-  --font-webcore-body: 'Atkinson Hyperlegible', -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 @keyframes spotlightPulse {
@@ -80,11 +78,6 @@ body {
 
 .theme-aero *:focus-visible {
   outline: 3px solid #005fa3;
-  outline-offset: 2px;
-}
-
-.theme-webcore *:focus-visible {
-  outline: 3px solid #d9385a;
   outline-offset: 2px;
 }
 

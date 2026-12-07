@@ -85,26 +85,9 @@ export const NewNotebookModal: React.FC = () => {
           onInteractOutside={(e) => {
             if (tutorialActive) e.preventDefault();
           }}
-          className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[79] w-[calc(100vw-2rem)] max-w-md focus:outline-none ${
-            activeTheme === 'webcore' ? 'webcore-window' : `${tc.card} p-6`
-          }`}
+          className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[79] w-[calc(100vw-2rem)] max-w-md focus:outline-none ${tc.card} p-6`}
         >
-          {activeTheme === 'webcore' && (
-            <div className="webcore-titlebar px-4 py-1.5 flex items-center justify-between">
-              <span className="webcore-pixel text-xs">NEW_NOTEBOOK.APP</span>
-              <Dialog.Close asChild>
-                <button
-                  type="button"
-                  aria-label="Close new notebook dialog"
-                  className="min-w-10 min-h-10 -my-1 -mr-1.5 rounded-sm bg-[#f5efe0] border-2 border-[#1c2030] text-[#1c2030] flex items-center justify-center cursor-pointer"
-                >
-                  <X size={15} />
-                </button>
-              </Dialog.Close>
-            </div>
-          )}
-
-          <div className={activeTheme === 'webcore' ? 'p-5 space-y-4' : 'space-y-4'}>
+          <div className="space-y-4">
             <div className="flex items-start justify-between gap-2">
               <div>
                 <Dialog.Title className={`${tc.heading} text-2xl`}>
@@ -114,17 +97,15 @@ export const NewNotebookModal: React.FC = () => {
                   Each notebook keeps one class’s chat, notes, flashcards, and Knowledge Graph together.
                 </Dialog.Description>
               </div>
-              {activeTheme !== 'webcore' && (
-                <Dialog.Close asChild>
-                  <button
-                    type="button"
-                    aria-label="Close new notebook dialog"
-                    className={`${tc.btnSecondary} w-10 h-10 flex items-center justify-center shrink-0 cursor-pointer`}
-                  >
-                    <X size={16} />
-                  </button>
-                </Dialog.Close>
-              )}
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  aria-label="Close new notebook dialog"
+                  className={`${tc.btnSecondary} w-10 h-10 flex items-center justify-center shrink-0 cursor-pointer`}
+                >
+                  <X size={16} />
+                </button>
+              </Dialog.Close>
             </div>
 
             {/* 1-Click Quick-Fill Sample Courses */}
