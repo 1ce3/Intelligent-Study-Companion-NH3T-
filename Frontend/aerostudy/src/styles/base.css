@@ -7,6 +7,11 @@
   --tester-bar-h: 64px;
   --font-aero-display: 'Plus Jakarta Sans', 'Nunito', sans-serif;
   --font-aero-body: 'Nunito', -apple-system, BlinkMacSystemFont, sans-serif;
+  /* Comfortable reading scale floor across all views */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: 0.9167rem;
+  --text-sm--line-height: 1.5;
 }
 
 @keyframes spotlightPulse {
@@ -19,12 +24,18 @@
 }
 
 html {
-  font-size: 16px;
+  font-size: 17px;
   scroll-behavior: smooth;
   scroll-padding-top: 108px;
   scroll-padding-bottom: 120px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+@media (min-width: 768px) {
+  html {
+    font-size: 18px;
+  }
 }
 
 /* Suppress CSS color transitions for 1 frame on theme switch (better-motion) */
@@ -61,7 +72,13 @@ a {
 }
 
 html.a11y-large-text {
-  font-size: 115%;
+  font-size: 19.5px;
+}
+
+@media (min-width: 768px) {
+  html.a11y-large-text {
+    font-size: 20.5px;
+  }
 }
 
 body {

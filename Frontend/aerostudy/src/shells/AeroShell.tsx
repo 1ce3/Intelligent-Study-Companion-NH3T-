@@ -82,10 +82,10 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
       ) : (
         <div className="relative z-10 min-h-screen flex flex-col">
           {/* REVISED TOP FLOATING GLASS DOCK (Single-row clean architecture — full-width responsive!) */}
-          <header className="sticky top-0 z-30 px-3 sm:px-5 lg:px-6 pt-3">
-            <div className="w-full max-w-[1880px] mx-auto aero-dock rounded-full px-3 sm:px-5 py-2 flex items-center justify-between gap-2.5">
+          <header className="sticky top-0 z-30 px-2 sm:px-5 lg:px-6 pt-3">
+            <div className="w-full max-w-[1880px] mx-auto aero-dock rounded-full px-2 sm:px-5 py-1.5 sm:py-2 flex items-center justify-between gap-1.5 sm:gap-2.5">
               {/* Brand + Mobile Menu Button */}
-              <div className="flex items-center gap-2.5 shrink-0">
+              <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => {
@@ -102,10 +102,10 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
                 <button
                   type="button"
                   onClick={() => setNav('today')}
-                  className="flex items-center gap-2 cursor-pointer"
+                  className="flex items-center gap-1.5 sm:gap-2 cursor-pointer"
                 >
                   <div
-                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center border border-white shadow-md shrink-0"
+                    className="w-7 h-7 sm:w-9 sm:h-9 rounded-full flex items-center justify-center border border-white shadow-md shrink-0"
                     style={{
                       background:
                         'linear-gradient(180deg, #56ccff 0%, #0984db 55%, #0067b8 100%)',
@@ -153,7 +153,7 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
                   type="button"
                   data-tour="sidebar-new-notebook-btn"
                   onClick={handleOpenNew}
-                  className="aero-btn-green px-3 sm:px-3.5 py-1.5 sm:py-2 text-xs inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="aero-btn-green px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <Plus size={14} aria-hidden="true" />
                   <span>New</span>
