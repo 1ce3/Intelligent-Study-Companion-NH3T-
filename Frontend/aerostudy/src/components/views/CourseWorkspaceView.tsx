@@ -112,7 +112,7 @@ export const CourseWorkspaceView: React.FC = () => {
     bookmarks.filter((b) => !b.course || b.course.toLowerCase() === activeCourse.title.toLowerCase()).length;
 
   const activePanel = (
-    <div role="tabpanel" className="min-w-0 flex-1 pb-16">
+    <div role="tabpanel" className="min-w-0 w-full flex-1 pb-16">
       {courseTab === 'board' && <NotebookBoardPanel />}
       {courseTab === 'chat' && <StudyChatPanel />}
       {courseTab === 'cards' && <FlashcardsPanel />}

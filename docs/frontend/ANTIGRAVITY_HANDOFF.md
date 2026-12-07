@@ -80,8 +80,8 @@ From [../ui_overhaul_handoff.md](../ui_overhaul_handoff.md) §4. When you finish
 |---|---|---|---|---|
 | 1 | **Aqua Buddy overlap** | `CompanionOverlay.tsx` | bottom-right button covers controls on small viewports/modals. Dock on mobile, collapsible, or more safe-area spacing. | Done (`fdf2608`) |
 | 2 | **Course sub-tab bar** | `CourseWorkspaceView.tsx` | wraps to 2 rows at 768–1024px and crowds the sticky nav. Compact sticky icon+label bar. | Done (`4635654`) |
-| 3 | **Weekly plan desktop grid** | `WeeklyPlanView.tsx` | use a 7-column calendar grid at ≥1280px instead of stacked daily tabs. | Done |
-| 4 | **Chat rhythm & KaTeX** | `StudyChatPanel.tsx` + CSS | style lists and fenced code blocks (monospace card + copy button); clean spacing and horizontal scroll for display math on narrow screens. Copy-button click logic is UI-only and allowed (`navigator.clipboard`). | Open |
+| 3 | **Weekly plan desktop grid** | `WeeklyPlanView.tsx` | use a 7-column calendar grid at ≥1280px instead of stacked daily tabs. | Done (`d558b01`) |
+| 4 | **Chat rhythm & KaTeX** | `StudyChatPanel.tsx` + CSS | style lists and fenced code blocks (monospace card + copy button); clean spacing and horizontal scroll for display math on narrow screens. Copy-button click logic is UI-only and allowed (`navigator.clipboard`). | Done |
 | 5 | **Sign-up copy** | `SignInView.tsx` | `Your name` → `Display name`; inline password hint text. Strength scoring that needs new rules = `TODO(logic)`. | Open |
 | 6 | **Roadmap cards** | `NotebookBoardPanel.tsx` | make the quality card (`Score 100/100 (Grade A)`) and `Document-Grounded` vs `Self-Study Plan` pill visually distinct. Drag-and-drop reorder = `TODO(logic)`; keep the working ↑/↓ buttons. | Open |
 | 7 | **Feynman recall** | `QuizPanel.tsx` | distraction-free "blank sheet" look, word-count indicator, clear split between `Remembered Well` and `Gaps to Review`. "Retry after peeking" button = `TODO(logic)`. | Open |
