@@ -1,0 +1,495 @@
+import React, { useState, useRef, useEffect } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
+import {
+  X,
+  FileText,
+  CheckSquare,
+  Square,
+  Upload,
+  Trash2,
+  ExternalLink,
+  Bookmark,
+  FolderInput,
+  Eye,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react';
+import { useStudy } from '../../context/StudyContext';
+import { getThemeClasses } from '../../utils/themeTokens';
+import { Api } from '../../api/client';
+
+/** Lazy-loaded visual PDF page renderer using pdfjs-dist (code-split out of main bundle). */
+const PdfPageViewer: React.FC<{
+  sourceId: string;
+  fileName: string;
+  initialPage?: number;
+  onClose: () => void;
+}> = ({ sourceId, fileName, initialPage = 1, onClose }) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [pageNum, setPageNum] = useState(Math.max(1, initialPage));
+  const [numPages, setNumPages] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
+  const pdfDocRef = useRef<any>(null);
+
+  useEffect(() => {
+    setPageNum(Math.max(1, initialPage));
+  }, [initialPage, sourceId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setErrMsg(null);
+    (async () => {
+      try {
+        const pdfjs = await import('pdfjs-dist');
+        const workerMod = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
+        pdfjs.GlobalWorkerOptions.workerSrc = workerMod.default;
+        const resp = await fetch(Api.sourceFileUrl(sourceId), { credentials: 'include' });
+        if (!resp.ok) throw new Error(`Unable to load PDF (${resp.status})`);
+        const buf = await resp.arrayBuffer();
+        const doc = await pdfjs.getDocument({ data: new Uint8Array(buf) }).promise;
+        if (cancelled) return;
+        pdfDocRef.current = doc;
+        setNumPages(doc.numPages || 1);
+        setLoading(false);
+      } catch (err) {
+        if (!cancelled) {
+          setErrMsg(err instanceof Error ? err.message : 'Unable to render PDF');
+          setLoading(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [sourceId]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const doc = pdfDocRef.current;
+    const canvas = canvasRef.current;
+    if (!doc || !canvas || loading) return;
+    (async () => {
+      try {
+        const safePage = Math.max(1, Math.min(doc.numPages || 1, pageNum));
+        const page = await doc.getPage(safePage);
+        if (cancelled) return;
+        const baseViewport = page.getViewport({ scale: 1 });
+        const targetWidth = Math.min(440, canvas.parentElement?.clientWidth || 420);
+        const scale = targetWidth / baseViewport.width;
+        const viewport = page.getViewport({ scale });
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        await page.render({ canvasContext: ctx, viewport }).promise;
+      } catch (err) {
+        if (!cancelled) setErrMsg(err instanceof Error ? err.message : 'Failed to render page');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pageNum, loading, numPages]);
+
+  return (
+    <div className="mt-4 rounded-2xl bg-white/90 border border-[#75c5ed] p-3.5 space-y-2.5 shadow-sm">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="font-bold truncate">{fileName}</span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            disabled={pageNum <= 1}
+            onClick={() => setPageNum((p) => Math.max(1, p - 1))}
+            aria-label="Previous PDF page"
+            className="px-2 py-1 rounded-lg bg-[#e0f2fe] text-[#0c4a6e] disabled:opacity-40 cursor-pointer"
+          >
+            <ChevronLeft size={14} />
+          </button>
+          <span className="font-bold tabular-nums">
+            Page {pageNum}{numPages > 0 ? ` / ${numPages}` : ''}
+          </span>
+          <button
+            type="button"
+            disabled={numPages > 0 ? pageNum >= numPages : true}
+            onClick={() => setPageNum((p) => (numPages > 0 ? Math.min(numPages, p + 1) : p))}
+            aria-label="Next PDF page"
+            className="px-2 py-1 rounded-lg bg-[#e0f2fe] text-[#0c4a6e] disabled:opacity-40 cursor-pointer"
+          >
+            <ChevronRight size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close PDF viewer"
+            className="px-2 py-1 rounded-lg bg-black/5 hover:bg-black/10 cursor-pointer"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      </div>
+      {loading && <p className="text-xs opacity-70 py-8 text-center">Rendering PDF page…</p>}
+      {errMsg && <p className="text-xs text-[#b91c1c] bg-[#fee2e2] p-2.5 rounded-lg">{errMsg}</p>}
+      <div className="overflow-x-auto flex justify-center">
+        <canvas ref={canvasRef} className="rounded-lg border border-black/10 max-w-full" />
+      </div>
+    </div>
+  );
+};
+
+export const ReadingDrawer: React.FC = () => {
+  const {
+    activeTheme,
+    activeCourse,
+    courses,
+    allSources,
+    toggleCourseFile,
+    uploadSource,
+    moveSource,
+    deleteSource,
+    toggleBookmark,
+    isBookmarked,
+    readingDrawerOpen,
+    setReadingDrawerOpen,
+    activeCitationId,
+    citations,
+  } = useStudy();
+
+  const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [viewerTarget, setViewerTarget] = useState<{ id: string; title: string; page: number } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const tc = getThemeClasses(activeTheme);
+  const activeCitation = activeCitationId ? citations[activeCitationId] : null;
+
+  useEffect(() => {
+    if (!activeCitation || !activeCourse) return;
+    const match = activeCourse.files.find(
+      (f) =>
+        f.type === 'pdf' &&
+        (f.id === activeCitation.fileId || f.title.toLowerCase().includes(activeCitation.fileName.toLowerCase()))
+    );
+    if (match) {
+      setViewerTarget({ id: match.id, title: match.title, page: activeCitation.page || 1 });
+    }
+  }, [activeCitation, activeCourse]);
+
+  if (!activeCourse) return null;
+
+  const generalSources = allSources.filter((s) => !s.course);
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadError(null);
+    setUploading(true);
+    const err = await uploadSource(file, activeCourse.title);
+    setUploading(false);
+    if (err) setUploadError(err);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  return (
+    <Dialog.Root open={readingDrawerOpen} onOpenChange={setReadingDrawerOpen}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-[78] bg-black/35 backdrop-blur-[2px]" />
+        <Dialog.Content
+          data-modal-layer="true"
+          className={`fixed right-0 top-0 bottom-0 z-[79] w-full max-w-lg p-5 sm:p-6 overflow-y-auto overscroll-contain focus:outline-none ${
+            activeTheme === 'aero'
+              ? 'bg-[#effaff] border-l-2 border-[#75c5ed] shadow-2xl text-[#0a2538]'
+              : 'bg-[#fffdf7] border-l-[3px] border-[#1c2030] text-[#1c2030]'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-3 pb-4 border-b border-black/10">
+            <div>
+              <Dialog.Title className={`${tc.heading} text-xl sm:text-2xl`}>
+                Class Readings &amp; Sources
+              </Dialog.Title>
+              <Dialog.Description className={`${tc.muted} text-sm mt-0.5`}>
+                Upload syllabi, PDFs, DOCX, or notes for <strong>{activeCourse.title}</strong>.
+              </Dialog.Description>
+            </div>
+            <Dialog.Close asChild>
+              <button
+                type="button"
+                aria-label="Close class readings panel"
+                className={`${tc.btnSecondary} w-10 h-10 flex items-center justify-center shrink-0 cursor-pointer`}
+              >
+                <X size={18} aria-hidden="true" />
+              </button>
+            </Dialog.Close>
+          </div>
+
+          {/* A1 #1 Upload Box */}
+          <div className={`${tc.cardSoft} mt-4 p-4 space-y-2.5`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="font-bold text-sm">Upload class material</p>
+                <p className={`text-xs ${tc.muted}`}>PDF, DOCX, TXT, or Markdown (up to 10 MB)</p>
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".pdf,.docx,.txt,.md"
+                onChange={handleFileChange}
+                className="sr-only"
+                id="reading-drawer-upload"
+              />
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => fileInputRef.current?.click()}
+                className={`${tc.btnPrimary} hit-target px-3.5 py-2 text-xs inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
+              >
+                <Upload size={14} aria-hidden="true" />
+                <span>{uploading ? 'Uploading…' : 'Upload file'}</span>
+              </button>
+            </div>
+            {uploadError && (
+              <p role="alert" className="text-xs font-bold text-[#b91c1c] bg-[#fee2e2] px-3 py-2 rounded-lg">
+                {uploadError}
+              </p>
+            )}
+          </div>
+
+          {/* Visual PDF Page Viewer (when viewing a PDF or jumping from a citation) */}
+          {viewerTarget && (
+            <PdfPageViewer
+              sourceId={viewerTarget.id}
+              fileName={viewerTarget.title}
+              initialPage={viewerTarget.page}
+              onClose={() => setViewerTarget(null)}
+            />
+          )}
+
+          {/* Active files list + Empty State (A0) */}
+          <div className="mt-5 space-y-2.5">
+            <h3 className="text-sm font-bold">
+              Files in {activeCourse.code} ({activeCourse.files.length})
+            </h3>
+
+            {activeCourse.files.length === 0 ? (
+              <div className={`${tc.card} p-5 text-center space-y-2.5`}>
+                <p className="font-bold text-sm">No handouts uploaded to this notebook yet.</p>
+                <p className={`text-xs ${tc.muted}`}>
+                  Upload your syllabus or lecture notes so Study Chat can cite pages and build a roadmap.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className={`${tc.btnGreen} px-4 py-2 text-xs inline-flex items-center gap-1.5 cursor-pointer`}
+                >
+                  <Upload size={13} aria-hidden="true" />
+                  Upload your syllabus
+                </button>
+              </div>
+            ) : (
+              activeCourse.files.map((file) => {
+                const saved = isBookmarked('source', file.id);
+                return (
+                  <div key={file.id} className={`${tc.cardSoft} p-3.5 space-y-2.5`}>
+                    <div className="flex items-start justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleCourseFile(file.id)}
+                        aria-pressed={file.enabled}
+                        className="flex items-center gap-2.5 min-w-0 text-left flex-1 cursor-pointer"
+                      >
+                        {file.enabled ? (
+                          <CheckSquare size={19} className="text-[#15803d] shrink-0" aria-hidden="true" />
+                        ) : (
+                          <Square size={19} className="opacity-50 shrink-0" aria-hidden="true" />
+                        )}
+                        <div className="min-w-0">
+                          <p className="font-bold text-sm truncate" title={file.title}>
+                            {file.title}
+                          </p>
+                          <p className={`text-xs ${tc.muted}`}>
+                            {file.pages} {file.pages === 1 ? 'page' : 'pages'} · {file.updated}
+                          </p>
+                        </div>
+                      </button>
+
+                      <span className={`${file.enabled ? tc.badgeSuccess : tc.badge} px-2 py-0.5 text-[11px] shrink-0`}>
+                        {file.enabled ? 'Using' : 'Paused'}
+                      </span>
+                    </div>
+
+                    {/* Move / View Original / Bookmark / Delete controls */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-black/10">
+                      <label className="inline-flex items-center gap-1.5 text-xs">
+                        <FolderInput size={13} className="opacity-70" aria-hidden="true" />
+                        <span className="sr-only">Move {file.title} to another notebook</span>
+                        <select
+                          aria-label={`Move ${file.title} to notebook`}
+                          value={activeCourse.title}
+                          onChange={(e) => moveSource(file.id, e.target.value || null)}
+                          className={`${tc.input} px-2 py-1 text-xs`}
+                        >
+                          <option value="">General (unassigned)</option>
+                          {courses.map((c) => (
+                            <option key={c.id} value={c.title}>
+                              {c.title}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <div className="flex items-center gap-1.5">
+                        {file.type === 'pdf' && (
+                          <button
+                            type="button"
+                            onClick={() => setViewerTarget({ id: file.id, title: file.title, page: 1 })}
+                            className={`${tc.btnPrimary} px-2.5 py-1 text-xs inline-flex items-center gap-1 cursor-pointer`}
+                          >
+                            <Eye size={12} aria-hidden="true" />
+                            <span>View PDF</span>
+                          </button>
+                        )}
+                        <a
+                          href={Api.sourceFileUrl(file.id)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`Open original file ${file.title}`}
+                          title="Open original file"
+                          className={`${tc.btnSecondary} px-2.5 py-1 text-xs inline-flex items-center gap-1`}
+                        >
+                          <ExternalLink size={12} aria-hidden="true" />
+                          Original
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            toggleBookmark(
+                              'source',
+                              file.id,
+                              {
+                                title: file.title,
+                                preview: `${file.pages} pages · ${file.updated}`,
+                                source_id: file.id,
+                              },
+                              activeCourse.title
+                            )
+                          }
+                          aria-pressed={saved}
+                          aria-label={saved ? `Remove bookmark for ${file.title}` : `Bookmark ${file.title}`}
+                          className={`${saved ? tc.btnPrimary : tc.btnSecondary} px-2.5 py-1 text-xs inline-flex items-center gap-1 cursor-pointer`}
+                        >
+                          <Bookmark size={12} aria-hidden="true" />
+                          <span>{saved ? 'Saved' : 'Save'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteSource(file.id)}
+                          aria-label={`Delete ${file.title}`}
+                          className={`${tc.btnSecondary} px-2 py-1 text-xs text-[#b91c1c] cursor-pointer`}
+                        >
+                          <Trash2 size={13} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Unassigned General Files (lets users move them into this notebook) */}
+          {generalSources.length > 0 && (
+            <div className="mt-5 space-y-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider opacity-75">
+                General library ({generalSources.length})
+              </h3>
+              {generalSources.map((file) => (
+                <div key={file.id} className={`${tc.cardSoft} p-3 flex items-center justify-between gap-2`}>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold truncate">{file.title}</p>
+                    <p className={`text-[11px] ${tc.muted}`}>{file.pages} pages</p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => moveSource(file.id, activeCourse.title)}
+                      className={`${tc.btnSecondary} px-2.5 py-1 text-xs cursor-pointer`}
+                    >
+                      Add to {activeCourse.code}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteSource(file.id)}
+                      aria-label={`Delete ${file.title}`}
+                      className={`${tc.btnSecondary} p-1.5 text-[#b91c1c] cursor-pointer`}
+                    >
+                      <Trash2 size={12} aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Excerpt Preview with Citation Highlight */}
+          {activeCourse.files.some((f) => f.excerpts.length > 0) && (
+            <div className="mt-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold flex items-center gap-1.5">
+                  <FileText size={16} aria-hidden="true" />
+                  Reading Excerpts
+                </h3>
+                {activeCitation && (
+                  <span className={`${tc.badgeWarn} px-2.5 py-0.5 text-xs`}>
+                    Jumped to Page {activeCitation.page}
+                  </span>
+                )}
+              </div>
+
+              {activeCourse.files.map((file) =>
+                file.excerpts.map((ex) => {
+                  const isMatched =
+                    activeCitation &&
+                    ex.page === activeCitation.page &&
+                    (activeCitation.fileId === file.id ||
+                      file.title.toLowerCase().includes(activeCitation.fileName.toLowerCase()));
+                  return (
+                    <article
+                      key={`${file.id}-p${ex.page}`}
+                      className={`${tc.card} p-4 sm:p-5 space-y-2.5 ${isMatched ? 'ring-2 ring-[#d97706]' : ''}`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                        <span className={tc.muted}>{file.title}</span>
+                        <span className={`${tc.badge} px-2 py-0.5 shrink-0`}>Page {ex.page}</span>
+                      </div>
+                      <h4 className="font-bold text-base">{ex.heading}</h4>
+                      <div className="space-y-2.5 text-sm leading-relaxed">
+                        {ex.paragraphs.map((para, idx) => {
+                          const isQuote =
+                            Boolean(activeCitation?.quote) &&
+                            para.toLowerCase().includes(activeCitation!.quote.slice(0, 40).toLowerCase());
+                          return (
+                            <p
+                              key={idx}
+                              className={
+                                isQuote
+                                  ? 'rounded-lg px-3 py-2 font-semibold bg-[#fef3c7] text-[#451a03] border border-[#f59e0b]'
+                                  : ''
+                              }
+                            >
+                              {para}
+                            </p>
+                          );
+                        })}
+                      </div>
+                    </article>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+};

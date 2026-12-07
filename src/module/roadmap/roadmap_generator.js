@@ -14,13 +14,18 @@
 
 import { randomUUID } from 'node:crypto';
 import { buildRankedStudyRoadmap } from '../knowledge_graph/roadmap_ranker.js';
+import { compressMaterialForRoadmap } from '../rag/text_compressor.js';
+import { computeMemoryRetention } from '../adaptive/mastery_engine.js';
+import { buildLessonDagMaps } from '../adaptive/diagnostic_engine.js';
 
 export const MIN_LESSONS = 3;
 const MAX_LESSONS = 40;
-const MAX_MATERIAL_CHARS = 24_000;   // phần tài liệu gửi cho LLM (syllabus đứng đầu)
+const MAX_MATERIAL_CHARS = 6_000;    // pre-compressed headings/TOC/salient lines (down from 24k raw prose -> -75% tokens!)
 const SYLLABUS_RE = /syllabus|outline|contents|curriculum|schedule|đề cương|mục lục|chương trình|lịch học/i;
 const KEYWORD_RE = /^\s*(?:chapter|lesson|week|unit|module|topic|lecture|session|bài|chương|tuần|phần)\s*\d+[a-z]?\b/i;
 const NUMBERED_RE = /^\s*(\d{1,2})[.)]\s+(\S.*)$/;
+const SUBSECTION_RE = /^\s*(\d{1,2})\s*\.\s*(\d{1,2})\s*\.?\s+(\S.*)$/;
+const SKIP_HEADING_RE = /\b(?:summary\s*(?:&|and)?\s*review|review\s+questions?|practice\s+exercises?|references|bibliography|tài\s+liệu\s+tham\s+khảo|giáo\s+trình|ví\s+dụ\s*\d*)\b/i;
 const NEEDS_MATERIAL = 'Upload a syllabus, table of contents or lesson list to this notebook (or paste one) so the roadmap can follow your course.';
 
 /** Từ chối có chủ đích: route trả 422, công cụ chat trả lời bằng lời. */
@@ -136,13 +141,26 @@ export function groundLessons(lessons = [], material = []) {
  */
 export function headingLessons(material = []) {
   const keyword = [];
+  const subRuns = new Map();
   let best = [], run = [];
   for (const m of material) {
     const lines = String(m.text).split(/\r?\n/);
     lines.forEach((line, i) => {
       const t = line.trim();
       if (t.length < 3 || t.length > 160) return;
+      if (SKIP_HEADING_RE.test(t)) return;
       if (KEYWORD_RE.test(t)) keyword.push({ title: t.split(/\s{2,}[-–•]\s/)[0].replace(/^[-*•\s]+/, ''), evidence: t });
+      const sub = t.match(SUBSECTION_RE);
+      if (sub) {
+        const major = Number(sub[1]);
+        const minor = Number(sub[2]);
+        const title = sub[3].split(/\s{2,}[-–•]\s/)[0].replace(/\s+/g, ' ').trim().slice(0, 120);
+        if (title.length >= 4 && !/^\d+$/.test(title)) {
+          const list = subRuns.get(major) || [];
+          if (!list.some((x) => x.minor === minor)) list.push({ minor, title, evidence: t });
+          subRuns.set(major, list);
+        }
+      }
       const n = t.match(NUMBERED_RE);
       if (!n) return;
       const num = Number(n[1]);
@@ -158,18 +176,25 @@ export function headingLessons(material = []) {
   }
   if (run.length >= best.length) best = run;
   const numbered = best.map(({ title, evidence }) => ({ title, evidence }));
-  return keyword.length >= MIN_LESSONS && keyword.length >= numbered.length ? keyword : numbered;
+  let bestSub = [];
+  for (const list of subRuns.values()) {
+    const sorted = [...list].sort((a, b) => a.minor - b.minor);
+    if (sorted.length > bestSub.length) bestSub = sorted;
+  }
+  const subsections = bestSub.map(({ title, evidence }) => ({ title, evidence }));
+  const candidates = [
+    keyword.length >= MIN_LESSONS ? keyword : [],
+    subsections.length >= MIN_LESSONS ? subsections : [],
+    numbered,
+  ].sort((a, b) => b.length - a.length);
+  return candidates[0] || [];
 }
 
 async function lessonsFromLLM({ aiClient, material, courseName, goal, timeframe = null, completedTitles = [] }) {
-  let budget = MAX_MATERIAL_CHARS;
-  const blocks = [];
-  for (const m of material) {
-    if (budget <= 0) break;
-    const text = String(m.text).slice(0, budget);
-    budget -= text.length;
-    blocks.push(`<doc name="${m.name.replace(/"/g, "'")}"${m.page ? ` page="${m.page}"` : ''}>\n${text}\n</doc>`);
-  }
+  const compressedMaterial = compressMaterialForRoadmap(material, { maxChars: MAX_MATERIAL_CHARS });
+  const blocks = compressedMaterial.map(
+    (m) => `<doc name="${m.name.replace(/"/g, "'")}"${m.page ? ` page="${m.page}"` : ''}>\n${m.text}\n</doc>`
+  );
   const extraRules = [];
   if (timeframe?.unit === 'days' && timeframe.days >= 1) {
     extraRules.push(`- Short-term target timeline: ${timeframe.days} days (under 3 weeks). Plan day-by-day across ${timeframe.days} days using grounded topics from the documents (do NOT invent topics outside the documents).`);
@@ -363,7 +388,7 @@ export function layoutRoadmap({ courseId, courseName, goal = '', durationWeeks =
   if (paceUnit === 'days') {
     for (const l of out) (days[l.day_number - 1] ||= { day_number: l.day_number, lessons: [] }).lessons.push(l);
   }
-  return {
+  const built = {
     roadmap_id: randomUUID(),
     course_id: courseId,
     course_tag: courseName,
@@ -372,7 +397,7 @@ export function layoutRoadmap({ courseId, courseName, goal = '', durationWeeks =
     pace_unit: paceUnit,
     total_weeks: totalWeeks,
     total_days: totalDays,
-    grounded: true,
+    grounded: origin !== 'self_study_ai' && origin !== 'self_study_template',
     origin,
     preserved_done_count: preservedDone.length,
     regenerated_count: newUnlearned.length,
@@ -383,6 +408,203 @@ export function layoutRoadmap({ courseId, courseName, goal = '', durationWeeks =
     edges: ranked.edges,
     created_at: new Date().toISOString(),
   };
+  built.quality = evaluateRoadmapQuality(built, { daysPerWeek: perWeek });
+  return built;
+}
+
+/**
+ * 0-token pedagogical quality rubric for any generated or edited roadmap.
+ * Verifies DAG prerequisite health, non-boilerplate clarity, pacing density,
+ * progression depth, and source provenance (Document-Grounded vs. Self-Study).
+ */
+export function evaluateRoadmapQuality(roadmap, { daysPerWeek = 3 } = {}) {
+  const lessons = Array.isArray(roadmap?.lessons) ? roadmap.lessons : [];
+  const totalWeeks = Math.max(1, Number(roadmap?.total_weeks) || 1);
+  const perWeek = Math.max(1, Number(daysPerWeek) || 3);
+  const checks = [];
+  const warnings = [];
+  let score = 0;
+
+  // 1. Prerequisite DAG health (25 pts)
+  const cycles = Number(roadmap?.cycles_removed || 0);
+  const hasPrereqs = lessons.length <= 1 || lessons.some((l) => Array.isArray(l.prerequisite_ids) && l.prerequisite_ids.length > 0);
+  const dagOk = cycles === 0 && hasPrereqs;
+  score += dagOk ? 25 : 15;
+  checks.push({
+    id: 'dag_order',
+    label: 'Prerequisite progression',
+    ok: dagOk,
+    detail: dagOk ? 'Acyclic prerequisite chain from foundations to advanced topics' : `${cycles} cycle(s) auto-resolved`,
+  });
+
+  // 2. Lesson title clarity & non-boilerplate (25 pts)
+  const uniqueTitles = new Set(lessons.map((l) => norm(l.title)).filter(Boolean));
+  const noisyCount = lessons.filter((l) => !l.title || l.title.trim().length < 4 || SKIP_HEADING_RE.test(l.title)).length;
+  const clarityOk = lessons.length >= MIN_LESSONS && uniqueTitles.size === lessons.length && noisyCount === 0;
+  score += clarityOk ? 25 : Math.max(10, 25 - noisyCount * 5);
+  checks.push({
+    id: 'lesson_clarity',
+    label: 'Clear, distinct milestones',
+    ok: clarityOk,
+    detail: clarityOk
+      ? `${lessons.length} distinct lessons with zero duplicate/boilerplate titles`
+      : `${lessons.length} lessons (${noisyCount} generic or duplicate title(s) — edit before saving)`,
+  });
+  if (!clarityOk) warnings.push('Review generic or duplicate lesson titles in the editable preview.');
+
+  // 3. Workload & pacing fit (25 pts)
+  const avgPerWeek = lessons.length / totalWeeks;
+  const pacingOk = avgPerWeek >= 0.7 && avgPerWeek <= Math.max(5, perWeek * 1.5);
+  score += pacingOk ? 25 : 15;
+  checks.push({
+    id: 'pacing_fit',
+    label: 'Balanced weekly workload',
+    ok: pacingOk,
+    detail: `~${avgPerWeek.toFixed(1)} lessons/week across ${roadmap?.pace_unit === 'days' ? `${roadmap.total_days} days` : `${totalWeeks} weeks`}`,
+  });
+  if (!pacingOk) warnings.push('Consider adjusting total weeks or splitting/merging dense lessons.');
+
+  // 4. Coverage & provenance transparency (25 pts)
+  const groundedCount = lessons.filter((l) => l?.evidence?.quote).length;
+  const isSelfStudy = roadmap?.origin === 'self_study_ai' || roadmap?.origin === 'self_study_template';
+  const hasDescriptions = lessons.filter((l) => String(l?.description || '').trim().length >= 12).length;
+  const provOk = isSelfStudy ? hasDescriptions >= Math.ceil(lessons.length * 0.6) : groundedCount >= Math.ceil(lessons.length * 0.8);
+  score += provOk ? 25 : 18;
+  checks.push({
+    id: 'provenance',
+    label: isSelfStudy ? 'Self-study curriculum goals' : 'Document evidence grounding',
+    ok: provOk,
+    detail: isSelfStudy
+      ? `Self-study plan (${hasDescriptions}/${lessons.length} lessons include clear outcomes)`
+      : `${groundedCount}/${lessons.length} lessons traced directly to uploaded files`,
+  });
+
+  const finalScore = Math.max(0, Math.min(100, Math.round(score)));
+  const grade = finalScore >= 90 ? 'A' : finalScore >= 78 ? 'B' : finalScore >= 65 ? 'C' : 'D';
+  return {
+    score: finalScore,
+    grade,
+    mode: isSelfStudy ? 'self_study' : 'document_grounded',
+    checks,
+    warnings,
+  };
+}
+
+/**
+ * Self-Study Goal-Driven Roadmap Generator (NO uploaded documents required).
+ * Designed for learning a language, coding skill, or hobby outside school.
+ * Clearly tagged `grounded: false, origin: 'self_study_ai'` (or `'self_study_template'` at 0 quota).
+ */
+export async function generateSelfStudyRoadmap({
+  courseId,
+  courseName,
+  topic = '',
+  level = 'beginner',
+  goal = '',
+  durationWeeks = null,
+  durationDays = null,
+  daysPerWeek = 3,
+  language = 'auto',
+  aiClient = null,
+  existingRoadmap = null,
+}) {
+  const cleanTopic = String(topic || courseName || '').trim().slice(0, 120);
+  if (!cleanTopic) throw new RoadmapDeclined('Enter a topic or skill you want to self-study.');
+  const cleanLevel = ['beginner', 'intermediate', 'advanced'].includes(String(level || '').toLowerCase())
+    ? String(level).toLowerCase()
+    : 'beginner';
+  const cleanGoal = String(goal || `Learn ${cleanTopic} (${cleanLevel})`).trim().slice(0, 300);
+  const timeframe = parseExplicitTimeframe(cleanGoal, durationWeeks, durationDays);
+  const targetLessons = timeframe?.unit === 'days'
+    ? Math.max(4, Math.min(14, timeframe.days))
+    : Math.max(6, Math.min(16, (timeframe?.weeks || 4) * Math.min(3, Math.max(2, Number(daysPerWeek) || 3))));
+  const isVi = language === 'vi' || (language === 'auto' && /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(`${cleanTopic} ${cleanGoal}`));
+
+  let proposed = null;
+  if (aiClient && typeof aiClient.streamChatStep === 'function') {
+    const prompt = [
+      `Design a structured, practical self-study learning roadmap for: "${cleanTopic}".`,
+      `Current level: ${cleanLevel}. Student goal: "${cleanGoal}".`,
+      `Target number of ordered lessons: ${targetLessons} (minimum 5, maximum 16).`,
+      isVi
+        ? 'Write all lesson titles and descriptions in natural Vietnamese (keeping standard technical/foreign terms where helpful).'
+        : 'Write all lesson titles and descriptions in clear English.',
+      'Rules:',
+      '- Order lessons progressively from fundamentals -> core practice -> real-world application -> capstone review.',
+      '- Each lesson must have a concrete, action-oriented title (<= 75 chars) and a 1-sentence measurable learning outcome in "description".',
+      '- Include "prerequisite_titles" referencing earlier lesson titles where dependencies exist.',
+      '- Output STRICTLY valid JSON only: {"lessons": [{"title": "...", "description": "...", "prerequisite_titles": []}]}',
+    ].join('\n');
+    let raw = '';
+    try {
+      for await (const chunk of aiClient.streamChatStep({
+        messages: [
+          { role: 'system', content: 'You are an expert curriculum designer for self-directed learners. Output strictly valid JSON.' },
+          { role: 'user', content: prompt },
+        ],
+        tools: [],
+        remainingTokens: 2500,
+      })) {
+        if (chunk?.type === 'text_delta' && typeof chunk.delta === 'string') raw += chunk.delta;
+      }
+      const m = raw.match(/\{[\s\S]*\}/);
+      if (m) {
+        const parsed = JSON.parse(m[0]);
+        if (Array.isArray(parsed?.lessons) && parsed.lessons.length >= MIN_LESSONS) {
+          proposed = parsed.lessons
+            .filter((l) => l && String(l.title || '').trim().length >= 3)
+            .slice(0, MAX_LESSONS)
+            .map((l) => ({
+              title: String(l.title).trim().slice(0, 120),
+              description: String(l.description || '').trim().slice(0, 400),
+              prerequisite_titles: Array.isArray(l.prerequisite_titles) ? l.prerequisite_titles.map(String) : [],
+              evidence: null,
+            }));
+        }
+      }
+    } catch {
+      proposed = null;
+    }
+  }
+
+  // 0-token fallback self-study progression if quota is 0 or no LLM configured
+  const fallbackLessons = isVi
+    ? [
+        { title: `Nền tảng cốt lõi của ${cleanTopic}`, description: `Nắm vững thuật ngữ cơ bản, cấu trúc nền tảng và mục tiêu cho trình độ ${cleanLevel}.` },
+        { title: `Kỹ năng & quy tắc cốt lõi — Phần 1`, description: `Thực hành các mẫu kiến thức xuất hiện nhiều nhất trong ${cleanTopic}.` },
+        { title: `Kỹ năng & quy tắc cốt lõi — Phần 2`, description: `Mở rộng phạm vi kiến thức và liên kết với phần nền tảng trước đó.` },
+        { title: `Luyện tập chủ động & sửa lỗi phổ biến`, description: `Tự tái hiện kiến thức không nhìn tài liệu và khắc phục các lỗi hay gặp.` },
+        { title: `Ứng dụng thực tế trong tình huống đời thực`, description: `Vận dụng ${cleanTopic} vào bài tập tổng hợp hoặc tình huống thực tiễn.` },
+        { title: `Tổng kết, đánh giá & lộ trình nâng cao`, description: `Kiểm tra mức độ thành thạo toàn diện và lên kế hoạch bước tiếp theo.` },
+      ]
+    : [
+        { title: `Core Foundations of ${cleanTopic}`, description: `Master essential vocabulary, mental models, and setup for ${cleanLevel} level.` },
+        { title: `Building Blocks & Core Patterns — Part 1`, description: `Practice the highest-frequency fundamentals used daily in ${cleanTopic}.` },
+        { title: `Building Blocks & Core Patterns — Part 2`, description: `Combine foundational concepts into multi-step workflows and examples.` },
+        { title: `Active Recall Drills & Common Pitfalls`, description: `Test recall from memory and resolve common ${cleanLevel}-level mistakes.` },
+        { title: `Real-World Mini-Project / Applied Practice`, description: `Apply ${cleanTopic} end-to-end on a realistic scenario matching your goal.` },
+        { title: `Mastery Check & Next-Level Review`, description: `Audit weak spots via Feynman recall and plan your next milestone.` },
+      ];
+
+  const lessons = proposed && proposed.length >= MIN_LESSONS
+    ? proposed
+    : fallbackLessons.map((l, idx) => ({
+        ...l,
+        prerequisite_titles: idx > 0 ? [fallbackLessons[idx - 1].title] : [],
+        evidence: null,
+      }));
+
+  return layoutRoadmap({
+    courseId,
+    courseName,
+    goal: cleanGoal,
+    durationWeeks: durationWeeks || (timeframe?.unit === 'days' ? null : timeframe?.weeks || 4),
+    durationDays: durationDays || (timeframe?.unit === 'days' ? timeframe.days : null),
+    lessons,
+    daysPerWeek,
+    origin: proposed ? 'self_study_ai' : 'self_study_template',
+    existingRoadmap,
+  });
 }
 
 /**
@@ -390,12 +612,35 @@ export function layoutRoadmap({ courseId, courseName, goal = '', durationWeeks =
  * material: từ loadRoadmapMaterial. aiClient: client LLM (route "planning"), null -> chỉ dò đề mục.
  * Nếu truyền `existingRoadmap`, các mốc đã `done` sẽ được giữ nguyên và chỉ dựng lại phần chưa học.
  */
-export async function generateNotebookRoadmap({ courseId, courseName, goal = '', durationWeeks = null, durationDays = null, material = [], daysPerWeek = 3, aiClient = null, existingRoadmap = null }) {
+export async function generateNotebookRoadmap({ courseId, courseName, goal = '', durationWeeks = null, durationDays = null, material = [], daysPerWeek = 3, aiClient = null, existingRoadmap = null, preferAlgorithmic = false }) {
   const chars = material.reduce((n, m) => n + String(m.text).length, 0);
   if (!chars) throw new RoadmapDeclined();   // ngưỡng thật là ≥ MIN_LESSONS bài có trích dẫn (danh sách dán vào có thể rất ngắn)
   const completedLessons = (existingRoadmap?.lessons || []).filter((l) => l && l.status === 'done');
   const completedTitles = completedLessons.map((l) => l.title).filter(Boolean);
+  const doneSet = new Set(completedTitles.map(norm));
   const timeframe = parseExplicitTimeframe(goal, durationWeeks, durationDays);
+
+  // Algorithm-first waterfall (0 LLM tokens, < 5 ms): when `preferAlgorithmic` is enabled and the files
+  // already contain clean structured syllabus/outline headings, parse deterministically without spending LLM tokens!
+  if (preferAlgorithmic) {
+    const algRaw = headingLessons(material);
+    const { kept: algKept } = groundLessons(algRaw, material);
+    const algRemaining = algKept.filter((l) => !doneSet.has(norm(l.title)));
+    const hasExplicitStructure = algKept.length >= 4 || algKept.filter((l) => KEYWORD_RE.test(l.evidence?.quote || l.title)).length >= MIN_LESSONS;
+    if (hasExplicitStructure && (algRemaining.length >= MIN_LESSONS || (completedLessons.length > 0 && algRemaining.length >= 1))) {
+      return layoutRoadmap({
+        courseId,
+        courseName,
+        goal,
+        durationWeeks,
+        durationDays,
+        lessons: algRemaining,
+        daysPerWeek,
+        origin: 'headings',
+        existingRoadmap,
+      });
+    }
+  }
 
   let proposed = null;
   if (aiClient && typeof aiClient.streamChatStep === 'function') {
@@ -407,7 +652,6 @@ export async function generateNotebookRoadmap({ courseId, courseName, goal = '',
   }
   // LLM lỗi / không có: chỉ dùng đề mục có thật trong tài liệu
   const { kept } = groundLessons(proposed || headingLessons(material), material);
-  const doneSet = new Set(completedTitles.map(norm));
   const remainingKept = kept.filter((l) => !doneSet.has(norm(l.title)));
   if (completedLessons.length === 0 && remainingKept.length < MIN_LESSONS) {
     throw new RoadmapDeclined(`Only ${remainingKept.length} lesson${remainingKept.length === 1 ? '' : 's'} could be traced to your files. ${NEEDS_MATERIAL}`);
@@ -544,21 +788,268 @@ export function formatRoadmapForSystemPrompt(roadmap, activeLessonId = null, sch
 
   const upcoming = roadmap.lessons
     .filter((l) => l.status !== 'done')
-    .slice(0, 5)
-    .map((l) => `[${l.lesson_id}] ${slotOf(l)}: ${l.title} (${l.status})`)
+    .slice(0, 4)
+    .map((l) => `${slotOf(l)}: ${l.title}`)
     .join('; ');
 
   const driftNote = scheduleStatus?.behind
-    ? `SCHEDULE CATCH-UP: ${scheduleStatus.message} Pick up gently right where the student left off on "${activeLesson?.title || scheduleStatus.next_lesson_title}" (do NOT skip unfinished prerequisite lessons).${scheduleStatus.suggest_regen ? ' Briefly mention that if their target deadline is tight, they can also click Regenerate on the Roadmap to re-pace only the remaining lessons while keeping completed milestones.' : ''}`
+    ? `SCHEDULE CATCH-UP: ${scheduleStatus.message} Resume "${activeLesson?.title || scheduleStatus.next_lesson_title}" (do not skip prerequisites).${scheduleStatus.suggest_regen ? ' Suggest Regenerate on Roadmap if deadline is tight.' : ''}`
     : null;
 
   return [
-    `Notebook Roadmap "${roadmap.title}" (${doneCount}/${roadmap.lessons.length} lessons completed).`,
+    `Roadmap "${roadmap.title}" (${doneCount}/${roadmap.lessons.length} done).`,
     activeLesson
-      ? `Current Active Lesson: [${activeLesson.lesson_id}] ${slotOf(activeLesson)} — "${activeLesson.title}" (${activeLesson.description || 'Core lesson'}).`
+      ? `Active: [${activeLesson.lesson_id}] ${slotOf(activeLesson)} "${activeLesson.title}".`
       : null,
-    upcoming ? `Upcoming lessons: ${upcoming}.` : 'All roadmap lessons completed!',
+    upcoming ? `Upcoming: ${upcoming}.` : 'All lessons done!',
     driftNote,
-    'When the student finishes understanding and practicing the active lesson, confirm completion by calling the `complete_roadmap_lesson` tool with the lesson_id and a structured summary (main_theory, formulas, ref_links, subject tags).',
   ].filter(Boolean).join(' ');
+}
+
+/**
+ * Algorithmic Catch-Up & Missed-Deadline Re-Pacer (0 LLM tokens).
+ * When a student falls behind or misses a deadline, deterministically re-paces remaining lessons:
+ * - Preserves all completed (`status === 'done'`) lessons.
+ * - Computes Criticality(L) = 0.40*(1 - M_eff) + 0.35*(descendants/maxDesc) + 0.25*I[deadline_related].
+ * - Under time crunch (remaining > available study slots), condenses high-mastery lessons (M_eff >= 0.80)
+ *   into 10-minute refreshers to free slots for weak / prerequisite / deadline-blocking lessons.
+ * - Returns a preview roadmap + transparent `changes[]` diff that can be committed immediately or previewed.
+ */
+export function repaceRoadmapForCatchUp({
+  roadmap,
+  masteryMap = {},
+  events = [],
+  preferences = {},
+  courseName = '',
+  targetDays = null,
+  targetWeeks = null,
+  todayStr = null,
+  now = new Date(),
+} = {}) {
+  if (!roadmap || !Array.isArray(roadmap.lessons) || roadmap.lessons.length === 0) {
+    return { error: 'NO_ROADMAP', message: 'No roadmap available to re-pace.' };
+  }
+
+  const today = todayStr || `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const todayMs = Date.parse(`${today}T00:00:00`);
+  const courseLower = String(courseName || roadmap.course_tag || '').trim().toLowerCase();
+  const drift = assessRoadmapScheduleDrift({ roadmap, events, courseName: courseLower, todayStr: today });
+
+  const doneLessons = roadmap.lessons.filter((l) => l && l.status === 'done');
+  const remaining = roadmap.lessons.filter((l) => l && l.status !== 'done');
+  if (!remaining.length) {
+    return {
+      drift,
+      time_crunch: false,
+      summary: 'All lessons in this roadmap are already completed!',
+      changes: [],
+      preview_roadmap: structuredClone(roadmap),
+    };
+  }
+
+  // Upcoming course deadlines (nearest future deadline sets tight horizon if user didn't specify targetDays/Weeks)
+  const upcomingDeadlines = (Array.isArray(events) ? events : [])
+    .filter((e) => {
+      if (!e || e.status === 'done' || !['deadline', 'test'].includes(e.kind) || !e.date) return false;
+      if (courseLower && String(e.course || '').trim().toLowerCase() !== courseLower) return false;
+      const ms = Date.parse(`${e.date}T00:00:00`);
+      return Number.isFinite(ms) && ms >= todayMs;
+    })
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+
+  const nearestDeadline = upcomingDeadlines[0] || null;
+  const daysToDeadline = nearestDeadline
+    ? Math.max(1, Math.ceil((Date.parse(`${nearestDeadline.date}T00:00:00`) - todayMs) / 86_400_000))
+    : null;
+
+  // Determine remaining horizon in days
+  let horizonDays;
+  if (targetDays != null && Number.isFinite(Number(targetDays)) && Number(targetDays) >= 1) {
+    horizonDays = Math.min(365, Math.round(Number(targetDays)));
+  } else if (targetWeeks != null && Number.isFinite(Number(targetWeeks)) && Number(targetWeeks) >= 1) {
+    horizonDays = Math.min(365, Math.round(Number(targetWeeks)) * 7);
+  } else if (daysToDeadline !== null) {
+    horizonDays = daysToDeadline;
+  } else if (drift.suggested_remaining_days) {
+    horizonDays = Math.max(3, drift.suggested_remaining_days);
+  } else if (drift.suggested_remaining_weeks) {
+    horizonDays = Math.max(7, drift.suggested_remaining_weeks * 7);
+  } else {
+    horizonDays = Math.max(7, remaining.length * 2);
+  }
+
+  const paceUnit = horizonDays < 21 ? 'days' : 'weeks';
+  const horizonWeeks = Math.max(1, Math.ceil(horizonDays / 7));
+
+  // Estimate available full study slots from preferences
+  const sessionMins = Math.max(20, Math.min(120, Number(preferences?.study?.session_minutes ?? 45)));
+  const maxPerDay = Math.max(30, Math.min(360, Number(preferences?.study?.max_minutes_per_day ?? 135)));
+  const slotsPerDay = Math.max(1, Math.floor(maxPerDay / sessionMins));
+  const availDaysPerWeek = Array.isArray(preferences?.study?.availability)
+    ? Math.max(1, preferences.study.availability.filter((d) => Array.isArray(d) && d.length > 0).length)
+    : 5;
+  const availableFullSlots = Math.max(1, Math.floor((horizonDays / 7) * availDaysPerWeek * Math.min(2, slotsPerDay)));
+  const timeCrunch = remaining.length > availableFullSlots;
+
+  // Build DAG descendant counts + BKT effective mastery per remaining lesson
+  const { descendants } = buildLessonDagMaps(roadmap.lessons);
+  const maxDesc = Math.max(1, ...remaining.map((l) => (descendants.get(String(l.lesson_id || l.id))?.size || 0)));
+  const deadlineWords = upcomingDeadlines.map((d) => String(d.title || '').toLowerCase());
+
+  const lookupMastery = (lesson) => {
+    const lid = String(lesson.lesson_id || lesson.id);
+    const titleLow = String(lesson.title || '').trim().toLowerCase();
+    const rec = Object.values(masteryMap || {}).find(
+      (r) => r && (String(r.lesson_id || '') === lid || String(r.title || '').trim().toLowerCase() === titleLow)
+    );
+    if (rec) return computeMemoryRetention(rec, now).effective_mastery;
+    return Number(lesson.mastery_score ?? 0.45);
+  };
+
+  const enriched = remaining.map((l) => {
+    const lid = String(l.lesson_id || l.id);
+    const effMastery = lookupMastery(l);
+    const descCount = descendants.get(lid)?.size || 0;
+    const titleLow = String(l.title || '').toLowerCase();
+    const isDeadlineRelated = deadlineWords.some((dw) => dw && (dw.includes(titleLow) || titleLow.includes(dw)));
+    const criticality = Number((
+      0.40 * (1 - effMastery) +
+      0.35 * (descCount / maxDesc) +
+      0.25 * (isDeadlineRelated ? 1 : 0)
+    ).toFixed(4));
+    return { lesson: l, lid, effMastery, descCount, isDeadlineRelated, criticality };
+  });
+
+  // Prerequisite-respecting priority sort: Kahn-style greedy selection by highest criticality among ready lessons
+  const doneSet = new Set(doneLessons.map((l) => String(l.lesson_id || l.id)));
+  const remById = new Map(enriched.map((e) => [e.lid, e]));
+  const ordered = [];
+  const placed = new Set(doneSet);
+
+  while (ordered.length < enriched.length) {
+    const ready = enriched.filter((e) => {
+      if (placed.has(e.lid)) return false;
+      const prereqs = Array.isArray(e.lesson.prerequisite_ids) ? e.lesson.prerequisite_ids.map(String) : [];
+      return prereqs.every((p) => !remById.has(p) || placed.has(p));
+    });
+    const pool = ready.length ? ready : enriched.filter((e) => !placed.has(e.lid));
+    pool.sort((a, b) => (b.criticality - a.criticality) || (Number(a.lesson.order_index ?? 0) - Number(b.lesson.order_index ?? 0)));
+    const pick = pool[0];
+    ordered.push(pick);
+    placed.add(pick.lid);
+  }
+
+  // Condense high-mastery lessons (M_eff >= 0.80) into 10-min refreshers under time crunch
+  const changes = [];
+  const fullSlotItems = [];
+  const repacedRemaining = [];
+
+  for (const e of ordered) {
+    const oldSlot = roadmap.pace_unit === 'days' ? `Day ${e.lesson.day_number}` : `Week ${e.lesson.week_number}`;
+    const shouldCondense = timeCrunch && e.effMastery >= 0.80;
+    if (shouldCondense) {
+      repacedRemaining.push({
+        ...e.lesson,
+        condensed: true,
+        estimated_minutes: 10,
+        mastery_score: Number(e.effMastery.toFixed(2)),
+        criticality_score: e.criticality,
+        _oldSlot: oldSlot,
+        _changeAction: 'condensed_refresher',
+        _changeReason: `Condensed into a 10-min refresher (effective mastery ${Math.round(e.effMastery * 100)}%) to free time for higher-priority gaps.`,
+      });
+    } else {
+      fullSlotItems.push(e);
+      repacedRemaining.push({
+        ...e.lesson,
+        condensed: false,
+        estimated_minutes: sessionMins,
+        mastery_score: Number(e.effMastery.toFixed(2)),
+        criticality_score: e.criticality,
+        _oldSlot: oldSlot,
+        _changeAction: e.isDeadlineRelated || e.effMastery < 0.6 ? 'prioritized' : 'rescheduled',
+        _changeReason: e.isDeadlineRelated
+          ? `Prioritized ahead of upcoming deadline "${nearestDeadline?.title || 'exam'}".`
+          : e.effMastery < 0.6
+            ? `Prioritized for weak mastery (${Math.round(e.effMastery * 100)}%).`
+            : 'Re-paced to fit remaining timeline.',
+      });
+    }
+  }
+
+  // Assign new Day or Week slots starting after completed lessons
+  const maxDoneWeek = doneLessons.length ? Math.max(...doneLessons.map((l) => Number(l.week_number) || 1)) : 0;
+  const maxDoneDay = doneLessons.length ? Math.max(...doneLessons.map((l) => Number(l.day_number) || 1)) : 0;
+  const totalRem = repacedRemaining.length;
+  const finalRemaining = repacedRemaining.map((item, idx) => {
+    let newWeek, newDay;
+    if (paceUnit === 'days') {
+      const startD = maxDoneDay + 1;
+      const offsetD = totalRem <= 1 ? 0 : Math.floor((idx * Math.max(1, horizonDays)) / totalRem);
+      newDay = Math.min(startD + horizonDays - 1, startD + offsetD);
+      newWeek = Math.ceil(newDay / 7);
+    } else {
+      const startW = maxDoneWeek + 1;
+      const offsetW = totalRem <= 1 ? 0 : Math.floor((idx * Math.max(1, horizonWeeks)) / totalRem);
+      newWeek = Math.min(startW + horizonWeeks - 1, startW + offsetW);
+      newDay = (idx % 3) + 1;
+    }
+    const newSlot = paceUnit === 'days' ? `Day ${newDay}` : `Week ${newWeek}`;
+    const { _oldSlot, _changeAction, _changeReason, ...clean } = item;
+    if (_oldSlot !== newSlot || _changeAction === 'condensed_refresher' || _changeAction === 'prioritized') {
+      changes.push({
+        lesson_id: clean.lesson_id || clean.id,
+        title: clean.title,
+        action: _changeAction,
+        old_slot: _oldSlot,
+        new_slot: newSlot,
+        estimated_minutes: clean.estimated_minutes,
+        reason: _changeReason,
+      });
+    }
+    return {
+      ...clean,
+      week_number: newWeek,
+      day_number: newDay,
+      schedule_label: newSlot,
+      priority_rank: idx + 1,
+      order_index: doneLessons.length + idx + 1,
+    };
+  });
+
+  const allLessons = [...doneLessons, ...finalRemaining];
+  const weeks = [];
+  const days = [];
+  for (const l of allLessons) {
+    (weeks[l.week_number - 1] ||= { week: l.week_number, lessons: [] }).lessons.push(l);
+    if (paceUnit === 'days') (days[l.day_number - 1] ||= { day: l.day_number, lessons: [] }).lessons.push(l);
+  }
+
+  const condensedCount = changes.filter((c) => c.action === 'condensed_refresher').length;
+  const previewRoadmap = {
+    ...roadmap,
+    pace_unit: paceUnit,
+    total_weeks: Math.max(1, ...allLessons.map((l) => Number(l.week_number) || 1)),
+    total_days: paceUnit === 'days' ? Math.max(1, ...allLessons.map((l) => Number(l.day_number) || 1)) : null,
+    lessons: allLessons,
+    weeks: weeks.filter(Boolean),
+    ...(paceUnit === 'days' ? { days: days.filter(Boolean) } : {}),
+    repaced_at: now instanceof Date ? now.toISOString() : new Date(now).toISOString(),
+  };
+
+  const summary = timeCrunch
+    ? `Time crunch detected (${remaining.length} lessons vs ~${availableFullSlots} full slots in ${horizonDays} days). Condensed ${condensedCount} high-mastery lesson(s) into 10-min refreshers and prioritized weak/prerequisite lessons.`
+    : `Re-paced ${remaining.length} remaining lesson(s) across ${paceUnit === 'days' ? `${horizonDays} days` : `${horizonWeeks} weeks`} while preserving ${doneLessons.length} completed lesson(s).`;
+
+  return {
+    drift,
+    time_crunch: timeCrunch,
+    horizon_days: horizonDays,
+    pace_unit: paceUnit,
+    available_full_slots: availableFullSlots,
+    condensed_count: condensedCount,
+    summary,
+    changes,
+    preview_roadmap: previewRoadmap,
+  };
 }

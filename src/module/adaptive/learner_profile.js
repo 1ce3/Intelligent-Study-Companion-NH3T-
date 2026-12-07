@@ -15,6 +15,12 @@
 import { getDueFlashcards } from '../study_and_gamification/flashcard_srs.js';
 import { rankRoadmapPriorities } from '../knowledge_graph/roadmap_ranker.js';
 import { NODE_TYPES, conceptNodeId } from '../knowledge_graph/node_edge_manager.js';
+import {
+  computeMemoryRetention,
+  getActiveMisconceptions,
+  masteryStatusTag,
+  recommendedDifficultyForMastery,
+} from './mastery_engine.js';
 
 export const WEAK_MASTERY_THRESHOLD = 0.6;
 export const THRIVING_MASTERY_THRESHOLD = 0.85;
@@ -125,7 +131,7 @@ export async function buildAdaptiveLearnerProfile({
   const resolvedCourseName = course?.name || String(courseTag).trim();
   const resolvedCourseId = course?.id || null;
 
-  const [prefs, roadmap, subgraph, flashcards, reviewHistory, events] = await Promise.all([
+  const [prefs, roadmap, subgraph, flashcards, reviewHistory, events, bktMap] = await Promise.all([
     featureStore && typeof featureStore.getPreferences === 'function'
       ? featureStore.getPreferences(userId)
       : storagePort && typeof storagePort.getUserPreferences === 'function'
@@ -152,6 +158,9 @@ export async function buildAdaptiveLearnerProfile({
     featureStore && typeof featureStore.listEvents === 'function'
       ? featureStore.listEvents(userId)
       : [],
+    featureStore && typeof featureStore.getCourseMasteryMap === 'function'
+      ? featureStore.getCourseMasteryMap(userId, resolvedCourseName)
+      : {},
   ]);
 
   // 1. Confidence lookup (case-insensitive match on course name)
@@ -164,25 +173,53 @@ export async function buildAdaptiveLearnerProfile({
     }
   }
 
-  // 2. Concept mastery classification from Knowledge Graph nodes
+  // 2. Concept mastery classification combining Knowledge Graph nodes + live BKT/Ebbinghaus decay
   const graphNodes = Array.isArray(subgraph?.nodes) ? subgraph.nodes : [];
   const conceptNodes = graphNodes.filter((n) => n && n.title);
+  const bktRecords = bktMap && typeof bktMap === 'object' ? bktMap : {};
+  const bktByTitle = new Map(
+    Object.values(bktRecords)
+      .filter((r) => r && r.title)
+      .map((r) => [String(r.title).trim().toLowerCase(), r])
+  );
   const weakTopics = [];
+  const decayingTopics = [];
   const inProgressTopics = [];
   const thrivingTopics = [];
   const concepts = [];
+  const seenConceptIds = new Set();
+  const seenConceptTitles = new Set();
 
-  for (const node of conceptNodes) {
-    const hasScore = node.mastery_score !== undefined && node.mastery_score !== null;
-    const score = hasScore ? Math.max(0, Math.min(1, Number(node.mastery_score))) : null;
+  const classifyConcept = ({ id, name, nodeType = 'topic', graphScore = null, statusTag = null, bktRec = null }) => {
+    const normTitle = String(name || '').trim().toLowerCase();
+    if (seenConceptIds.has(String(id)) || (normTitle && seenConceptTitles.has(normTitle))) return;
+    seenConceptIds.add(String(id));
+    if (normTitle) seenConceptTitles.add(normTitle);
+    const mem = bktRec ? computeMemoryRetention(bktRec, now) : null;
+    const score = mem ? mem.effective_mastery : graphScore;
+    const tag = bktRec ? masteryStatusTag(bktRec, now) : statusTag;
     const entry = {
-      id: node.id,
-      name: node.title,
-      node_type: node.node_type || 'topic',
+      id,
+      name,
+      node_type: nodeType,
       mastery_score: score !== null ? Number(score.toFixed(2)) : 0,
       status: masteryToProgressStatus(score),
+      ...(mem
+        ? {
+            p_known: mem.p_known,
+            retention: mem.retention,
+            retention_risk: mem.retention_risk,
+            stability_days: mem.stability_days,
+            next_review_at: mem.next_review_at,
+            recommended_difficulty: recommendedDifficultyForMastery(mem.effective_mastery),
+          }
+        : {}),
     };
     concepts.push(entry);
+
+    if (mem && mem.retention_risk === 'high' && mem.p_known >= WEAK_MASTERY_THRESHOLD && bktRec.last_reviewed_at) {
+      decayingTopics.push(entry);
+    }
 
     if (score !== null && score > 0 && score < WEAK_MASTERY_THRESHOLD) {
       weakTopics.push(entry);
@@ -190,13 +227,42 @@ export async function buildAdaptiveLearnerProfile({
       thrivingTopics.push(entry);
     } else if (score !== null && score >= WEAK_MASTERY_THRESHOLD) {
       inProgressTopics.push(entry);
-    } else if (node.status_tag === 'needs_focus') {
+    } else if (tag === 'needs_focus') {
       weakTopics.push(entry);
     }
+  };
+
+  for (const node of conceptNodes) {
+    const hasScore = node.mastery_score !== undefined && node.mastery_score !== null;
+    const graphScore = hasScore ? Math.max(0, Math.min(1, Number(node.mastery_score))) : null;
+    const bktRec = bktRecords[String(node.id)] || bktByTitle.get(String(node.title).trim().toLowerCase()) || null;
+    classifyConcept({
+      id: node.id,
+      name: node.title,
+      nodeType: node.node_type || 'topic',
+      graphScore,
+      statusTag: node.status_tag || null,
+      bktRec,
+    });
+  }
+
+  // Include BKT concepts not yet mirrored as Knowledge Graph nodes
+  for (const rec of Object.values(bktRecords)) {
+    if (!rec || !rec.title || seenConceptIds.has(String(rec.concept_id))) continue;
+    classifyConcept({
+      id: rec.concept_id,
+      name: rec.title,
+      nodeType: 'topic',
+      graphScore: null,
+      statusTag: null,
+      bktRec: rec,
+    });
   }
 
   weakTopics.sort((a, b) => a.mastery_score - b.mastery_score);
+  decayingTopics.sort((a, b) => (a.retention ?? 1) - (b.retention ?? 1));
   thrivingTopics.sort((a, b) => b.mastery_score - a.mastery_score);
+  const activeMisconceptions = getActiveMisconceptions(bktRecords, 5);
 
   // 3. Recent review average & latest score (last 5 attempts, newest first)
   const recentAttempts = (Array.isArray(reviewHistory) ? reviewHistory : []).slice(0, 5);
@@ -295,6 +361,8 @@ export async function buildAdaptiveLearnerProfile({
     recent_review_count: recentAttempts.length,
     due_flashcards_count: dueCards.length,
     weak_topics: weakTopics,
+    decaying_topics: decayingTopics,
+    active_misconceptions: activeMisconceptions,
     in_progress_topics: inProgressTopics,
     thriving_topics: thrivingTopics,
     concepts,
@@ -315,8 +383,13 @@ export async function buildAdaptiveLearnerProfile({
 export function formatAdaptivePromptBlock(profile) {
   if (!profile || !profile.course) return null;
 
+  const decaying = Array.isArray(profile.decaying_topics) ? profile.decaying_topics : [];
+  const misconceptions = Array.isArray(profile.active_misconceptions) ? profile.active_misconceptions : [];
+
   const hasSignals =
     profile.weak_topics.length > 0 ||
+    decaying.length > 0 ||
+    misconceptions.length > 0 ||
     profile.thriving_topics.length > 0 ||
     profile.due_flashcards_count > 0 ||
     profile.confidence !== 3 ||
@@ -326,28 +399,34 @@ export function formatAdaptivePromptBlock(profile) {
 
   const strategyDirective =
     profile.adaptive_strategy === 'scaffold'
-      ? 'STRATEGY=SCAFFOLD: The learner needs stronger foundational support. Slow down, use concrete analogies and visual/step-by-step breakdowns, verify understanding with gentle hints, and reinforce weak topics before moving ahead.'
+      ? 'STRATEGY=SCAFFOLD: Use simple analogies, step-by-step breakdowns, and reinforce weak topics.'
       : profile.adaptive_strategy === 'accelerate'
-        ? 'STRATEGY=ACCELERATE: The learner is thriving. Avoid repetitive basics, pose deeper synthesis or edge-case challenges, and guide them toward completing the active roadmap lesson.'
-        : 'STRATEGY=BALANCED: Balance intuitive explanations with targeted recall checks.';
+        ? 'STRATEGY=ACCELERATE: Skip basics, pose synthesis/edge-case challenges, advance active lesson.'
+        : 'STRATEGY=BALANCED: Clear explanation + targeted recall check.';
 
   const parts = [
     `ADAPTIVE LEARNER PROFILE (${profile.course}, confidence=${profile.confidence}/5):`,
     strategyDirective,
     profile.weak_topics.length > 0
-      ? `Weak topics needing reinforcement (<60% mastery): ${profile.weak_topics.slice(0, 4).map((t) => `${t.name} (${Math.round(t.mastery_score * 100)}%)`).join(', ')}.`
+      ? `Weak(<60%): ${profile.weak_topics.slice(0, 3).map((t) => `${t.name} (${Math.round(t.mastery_score * 100)}%)`).join(', ')}.`
+      : null,
+    decaying.length > 0
+      ? `Decaying: ${decaying.slice(0, 2).map((t) => `${t.name} ${Math.round((t.retention ?? 0.5) * 100)}%`).join(', ')}.`
+      : null,
+    misconceptions.length > 0
+      ? `Active misconceptions: ${misconceptions.slice(0, 2).map((m) => `${m.concept}: ${m.detail}`).join(' | ')}.`
       : null,
     profile.thriving_topics.length > 0
-      ? `Thriving topics (>=85% mastery): ${profile.thriving_topics.slice(0, 4).map((t) => t.name).join(', ')}.`
+      ? `Thriving topics: ${profile.thriving_topics.slice(0, 3).map((t) => t.name).join(', ')}.`
       : null,
     profile.recent_review_avg !== null
-      ? `Recent review average: ${profile.recent_review_avg}%.`
+      ? `ReviewAvg=${profile.recent_review_avg}%.`
       : null,
     profile.due_flashcards_count > 0
-      ? `Spaced repetition alert: ${profile.due_flashcards_count} flashcard(s) are currently due for review.`
+      ? `${profile.due_flashcards_count} flashcard(s) are currently due.`
       : null,
     profile.next_recommended_lesson
-      ? `Highest-priority next lesson: "${profile.next_recommended_lesson.title}" (priority #${profile.next_recommended_lesson.priority_rank}).`
+      ? `NextLesson: "${profile.next_recommended_lesson.title}" (#${profile.next_recommended_lesson.priority_rank}).`
       : null,
   ];
 

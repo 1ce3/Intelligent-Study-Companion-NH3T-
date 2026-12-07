@@ -27,6 +27,7 @@ import { isAllowedExternalUrl } from '../security/guardrails.js';
 import { verifyPracticeQuizPayload } from '../security/hallucination_checker.js';
 import { buildAdaptiveLearnerProfile } from '../adaptive/learner_profile.js';
 import { groundLessons, layoutRoadmap, loadRoadmapMaterial, MIN_LESSONS } from '../roadmap/roadmap_generator.js';
+import { compressChunkForQuery } from '../rag/text_compressor.js';
 import { randomUUID } from 'node:crypto';
 
 /**
@@ -89,14 +90,20 @@ export function createCoreToolHandlers({
         });
       }
 
-      const normalizedChunks = (Array.isArray(rawChunks) ? rawChunks : []).map((c) => ({
-        chunk_id: c.chunk_id || c.id || null,
-        source_id: c.source_id || null,   // để trích dẫn mở đúng tệp (cite_sources / khung xem)
-        file: c.file || c.file_name || 'LectureNotes.pdf',
-        page: Number(c.page ?? c.page_number ?? 1),
-        // mỗi "chunk" hiện là cả một trang PDF: cắt bớt để mỗi lần tìm không gửi hàng nghìn token cho mô hình
-        excerpt: String(c.excerpt ?? c.content_text ?? '').slice(0, 1500),
-      }));
+      const normalizedChunks = (Array.isArray(rawChunks) ? rawChunks : []).map((c) => {
+        const rawText = String(c.excerpt ?? c.content_text ?? '').normalize('NFC').trim();
+        // Extractive query-focused compression (~480 chars vs 1,500 chars/page -> ~68% fewer RAG tokens!)
+        // `raw_excerpt` is kept internally for exact citation span alignment and stripped before LLM serialization.
+        const compressed = compressChunkForQuery(rawText, args.query, { maxChars: 480 });
+        return {
+          chunk_id: c.chunk_id || c.id || null,
+          source_id: c.source_id || null,   // để trích dẫn mở đúng tệp (cite_sources / khung xem)
+          file: c.file || c.file_name || 'LectureNotes.pdf',
+          page: Number(c.page ?? c.page_number ?? 1),
+          excerpt: compressed,
+          raw_excerpt: rawText.slice(0, 1500),
+        };
+      });
 
       return {
         course_tag: courseTag,
@@ -177,10 +184,28 @@ export function createCoreToolHandlers({
      */
     async [CORE_TOOL_NAMES.GENERATE_PRACTICE_QUIZ](args, context) {
       const quizId = `quiz_${Date.now()}`;
+      const courseTag = context.courseTag || 'GENERAL';
+      let adaptiveMeta = null;
+      if (featureStore && typeof featureStore.getCourseMasteryMap === 'function' && context.userId) {
+        const mMap = await featureStore.getCourseMasteryMap(context.userId, courseTag).catch(() => ({}));
+        const entries = Object.values(mMap || {});
+        if (entries.length) {
+          const weak = entries.filter((r) => Number(r.p_known ?? 0.5) < 0.6).map((r) => r.title).slice(0, 3);
+          const avg = entries.reduce((s, r) => s + Number(r.p_known ?? 0.5), 0) / entries.length;
+          adaptiveMeta = {
+            course_tag: courseTag,
+            recommended_difficulty: avg < 0.45 ? 1 : avg <= 0.75 ? 2 : 3,
+            targeted_weak_topics: weak,
+          };
+        }
+      }
+
       const rawQuestions = (Array.isArray(args.questions) ? args.questions : []).map(
         (q, idx) => ({
           id: q.id || `q_${idx + 1}`,
           topic_id: q.topic_id || null,
+          concept: q.concept || args.topic || courseTag,
+          difficulty: q.difficulty ?? adaptiveMeta?.recommended_difficulty ?? 2,
           question: q.question,
           options: Array.isArray(q.options) ? q.options : [],
           answer_index: Number(q.answer_index ?? 0),
@@ -196,9 +221,15 @@ export function createCoreToolHandlers({
 
       let quizPayload = {
         quiz_id: quizId,
+        course_tag: courseTag,
         topic: args.topic,
-        questions: verifiedQuestions,
+        questions: verifiedQuestions.map((vq, idx) => ({
+          ...vq,
+          concept: rawQuestions[idx]?.concept || args.topic || courseTag,
+          difficulty: rawQuestions[idx]?.difficulty ?? 2,
+        })),
         verification: verificationSummary,
+        ...(adaptiveMeta ? { adaptive_context: adaptiveMeta } : {}),
       };
 
       if (storagePort && typeof storagePort.saveQuiz === 'function') {

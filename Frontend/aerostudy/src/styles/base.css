@@ -1,0 +1,190 @@
+@import "tailwindcss";
+
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --tester-bar-h: 64px;
+  --font-aero-display: 'Plus Jakarta Sans', 'Nunito', sans-serif;
+  --font-aero-body: 'Nunito', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-webcore-pixel: 'Silkscreen', 'Courier New', monospace;
+  --font-webcore-body: 'Atkinson Hyperlegible', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+@keyframes spotlightPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.018); }
+}
+
+.spotlight-nudge {
+  animation: spotlightPulse 280ms var(--ease-out) 2;
+}
+
+html {
+  font-size: 16px;
+  scroll-behavior: smooth;
+  scroll-padding-top: 108px;
+  scroll-padding-bottom: 104px;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Suppress CSS color transitions for 1 frame on theme switch (better-motion) */
+html.suppress-theme-transitions *,
+html.suppress-theme-transitions *::before,
+html.suppress-theme-transitions *::after {
+  transition: none !important;
+}
+
+/* Prevent touch gray double-flash on styled controls (better-ui) */
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Accessible Skip-to-Content link (better-accessibility) */
+.skip-link {
+  position: fixed;
+  top: -60px;
+  left: 16px;
+  z-index: 100;
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: #18181b;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 14px;
+  text-decoration: none;
+  transition: top 150ms var(--ease-out);
+}
+
+.skip-link:focus {
+  top: 14px;
+}
+
+html.a11y-large-text {
+  font-size: 115%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* Accessible focus outlines across all themes */
+*:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+.theme-aero *:focus-visible {
+  outline: 3px solid #005fa3;
+  outline-offset: 2px;
+}
+
+.theme-webcore *:focus-visible {
+  outline: 3px solid #d9385a;
+  outline-offset: 2px;
+}
+
+/* Minimum comfortable interactive targets */
+.hit-target {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+/* Hardware-accelerated 3D flashcard flip utilities */
+.flip-scene {
+  perspective: 1200px;
+}
+
+.flip-card-inner {
+  position: relative;
+  width: 100%;
+  min-height: 290px;
+  transform-style: preserve-3d;
+  transition: transform 420ms var(--ease-out);
+}
+
+.flip-card-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.flip-card-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.flip-card-back {
+  transform: rotateY(180deg);
+}
+
+/* Tabular numbers for clocks, streaks, progress & timers */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Popover origin-aware animations */
+@keyframes popoverIn {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.radix-popover-content {
+  transform-origin: var(--radix-popover-content-transform-origin);
+  animation: popoverIn 170ms var(--ease-out) forwards;
+}
+
+/* Reading citation highlight pulse */
+@keyframes citationPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 10px rgba(245, 158, 11, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(245, 158, 11, 0);
+  }
+}
+
+.citation-highlight-active {
+  animation: citationPulse 1.4s var(--ease-out) 2;
+}
+
+/* Reduced motion support (both OS preference and live tester toggle) */
+@media (prefers-reduced-motion: reduce) {
+  .ambient-motion {
+    animation: none !important;
+  }
+  .flip-card-inner {
+    transition: transform 120ms ease !important;
+  }
+  .radix-popover-content {
+    animation: none !important;
+  }
+  .citation-highlight-active {
+    animation: none !important;
+  }
+}
+
+html.a11y-reduced-motion .ambient-motion {
+  animation: none !important;
+}
+
+html.a11y-reduced-motion .flip-card-inner {
+  transition: transform 120ms ease !important;
+}
+
+html.a11y-reduced-motion * {
+  scroll-behavior: auto !important;
+}

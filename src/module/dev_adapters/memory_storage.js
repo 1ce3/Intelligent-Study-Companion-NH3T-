@@ -5,6 +5,9 @@
  *           (same method names) when the Database team ships it – see docs/INTEGRATION.md.
  */
 
+import { tokenizeUnicode, foldVietnamese, combinedStopWords } from '../i18n/index.js';
+import { chunkDocumentPages } from '../rag/text_compressor.js';
+
 const now = () => new Date().toISOString();
 const clone = (v) => (v === undefined ? undefined : structuredClone(v));
 
@@ -77,18 +80,42 @@ export function createMemoryStorage({ tokenLimit = 200000 } = {}) {
     },
 
     // --- Module 5 contract ---
-    // Keyword match over uploaded source pages (same fallback as the Postgres adapter without embeddings).
-    async searchDocumentChunks({ userId, courseTag, queryText, topK = 4 } = {}) {
-      const q = String(queryText || '').toLowerCase();
-      const out = [];
+    // Paragraph-chunked, Unicode NFC + accent-folded Vietnamese keyword search (matches postgres_storage.js).
+    async searchDocumentChunks({ userId, courseTag, queryText, sourceIds = null, topK = 4 } = {}) {
+      const stopWords = combinedStopWords();
+      const rawTerms = tokenizeUnicode(String(queryText || '').normalize('NFC'), { minLen: 2 });
+      const terms = rawTerms.filter((w) => !stopWords.has(w)).slice(0, 12);
+      const effectiveTerms = terms.length ? terms : rawTerms.slice(0, 8);
+      if (!effectiveTerms.length) return [];
+      const foldedTerms = effectiveTerms.map((t) => foldVietnamese(t));
+      const idSet = Array.isArray(sourceIds) && sourceIds.length ? new Set(sourceIds.map(String)) : null;
+
+      const scored = [];
       for (const s of sources.values()) {
         const tag = s.course_id ? courseName(s.course_id) : 'GENERAL';
-        if (s.user_id !== userId || tag.toLowerCase() !== String(courseTag || 'GENERAL').toLowerCase()) continue;
-        s.pages.forEach((text, i) => {
-          if (q && text.toLowerCase().includes(q)) out.push({ chunk_id: `${s.source_id}:${i + 1}`, file: s.file_name, page: i + 1, excerpt: text, source_id: s.source_id });
+        if (s.user_id !== userId) continue;
+        if (tag.toLowerCase() !== String(courseTag || 'GENERAL').toLowerCase()) continue;
+        if (idSet && !idSet.has(String(s.source_id))) continue;
+        const chunks = chunkDocumentPages(s.pages);
+        chunks.forEach((c, idx) => {
+          const text = String(c.content_text || '');
+          const lower = text.normalize('NFC').toLowerCase();
+          const folded = foldVietnamese(lower);
+          let score = 0;
+          for (let i = 0; i < effectiveTerms.length; i += 1) {
+            if (lower.includes(effectiveTerms[i])) score += 2;
+            else if (foldedTerms[i].length >= 2 && folded.includes(foldedTerms[i])) score += 1;
+          }
+          if (score > 0) {
+            scored.push({
+              score,
+              row: { chunk_id: `${s.source_id}:${c.page_number}:${idx + 1}`, file: s.file_name, page: c.page_number, excerpt: text, source_id: s.source_id },
+            });
+          }
         });
       }
-      return out.slice(0, topK);
+      scored.sort((a, b) => b.score - a.score);
+      return scored.slice(0, topK).map((x) => x.row);
     },
 
     setDefaultTokenLimit(limit) { defaultTokenLimit = Number.isInteger(limit) && limit > 0 ? limit : null; },

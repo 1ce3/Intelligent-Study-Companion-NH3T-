@@ -10,6 +10,7 @@
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_USER_PREFERENCES } from '../storage/feature_store.js';
 import { dayWindows, normalizeStudy, isValidAvailability, studyError, SESSION_CHOICES, DAILY_MIN, DAILY_MAX } from './study_prefs.js';
+import { getAllLangPacks } from '../i18n/index.js';
 
 export const PLAN_DAYS = 7;
 export const ALLOWED_SESSION_MINUTES = SESSION_CHOICES;
@@ -228,21 +229,32 @@ function createCalendarAllocator({ days, todayStr, nowMinutes, availability, max
 }
 
 /**
- * Parses lightweight explicit constraints from the optional weekly `note` field
- * (e.g. "away on Sunday", "busy Thursday").
+ * Parses lightweight explicit constraints from the optional weekly `note` field (EN + VI),
+ * including comma/conjunction-chained busy days:
+ * e.g. "away on Sunday", "busy Tue, Thu and Sat", "bận thứ 3, thứ 5, nghỉ Chủ nhật", "không học t7, cn".
  */
 function applyNoteBlockedDays(availability, note = '') {
-  const lower = String(note || '').toLowerCase();
+  const lower = String(note || '').normalize('NFC').toLowerCase();
   if (!lower) return availability;
-  const dayAliases = [
-    ['monday', 'mon'], ['tuesday', 'tue'], ['wednesday', 'wed'], ['thursday', 'thu'],
-    ['friday', 'fri'], ['saturday', 'sat'], ['sunday', 'sun'],
-  ];
   const next = availability.map((d) => [...d]);
-  dayAliases.forEach((aliases, idx) => {
-    const pattern = new RegExp(`(?:away|busy|off|no study|skip)\\s+(?:on\\s+)?(?:${aliases.join('|')})\\b`, 'i');
-    if (pattern.test(lower)) next[idx] = [];
-  });
+  // Split into independent clauses on strong separators / positive-availability pivots
+  const clauses = lower.split(/(?:[.;!\n]|\b(?:but|however|except|free|available|nhưng|trừ|còn|rảnh)\b)/iu);
+  for (const pack of getAllLangPacks()) {
+    const cfg = pack.plannerBusyDays;
+    if (!cfg || !Array.isArray(cfg.days)) continue;
+    const verbRe = new RegExp(`(?:^|[^\\p{L}\\p{N}])${cfg.verbs}(?=$|[^\\p{L}\\p{N}])`, 'iu');
+    for (const clause of clauses) {
+      const m = verbRe.exec(clause);
+      if (!m) continue;
+      // Everything following the busy verb inside this clause applies to any listed weekday(s)
+      const tail = clause.slice(m.index + m[0].length);
+      cfg.days.forEach((aliases, idx) => {
+        const escaped = aliases.map((a) => a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+        const dayRe = new RegExp(`(?:^|[^\\p{L}\\p{N}])(?:${escaped})(?=$|[^\\p{L}\\p{N}])`, 'iu');
+        if (dayRe.test(tail)) next[idx] = [];
+      });
+    }
+  }
   return next;
 }
 
@@ -274,6 +286,7 @@ export function buildWeeklyDraft({
   note = '',
   rescheduleEventIds = [],
   weakTopicIds = [],
+  decayingTopics = [],
   dueFlashcards = 0,
   todayStr = formatLocalDate(),
   nowMinutes = null,
@@ -411,17 +424,40 @@ export function buildWeeklyDraft({
         });
       });
     }
-    // A + D. bài roadmap (bỏ bài đã xếp), xen kẽ notebook – tự tin thấp đi trước, chủ đề yếu được đẩy lên
+    // A + D. bài roadmap (bỏ bài đã xếp), xen kẽ notebook – tự tin thấp đi trước, chủ đề yếu / đang quên được đẩy lên
     const weak = new Set((weakTopicIds || []).map((x) => String(x).toLowerCase()));
+    const decayingList = (Array.isArray(decayingTopics) ? decayingTopics : []).filter((d) => d && d.name && included(d.course));
+    const decayingNames = new Set(decayingList.map((d) => String(d.name).toLowerCase()));
+    // Queue targeted forgetting-prevention refreshers (top 2 highest-risk decaying concepts)
+    for (const dec of decayingList.slice(0, 2)) {
+      const refTitle = `Refresh: ${dec.name}`;
+      if (isPlanned(refTitle)) continue;
+      plannedTitles.add(baseTitle(refTitle).toLowerCase());
+      tasks.push({
+        kind: 'prep',
+        title: refTitle,
+        course: dec.course || 'General',
+        course_id: dec.course_id || null,
+        due: addDaysToDateStr(todayStr, 3),
+        prefer: 0,
+        reason: `Memory refresher – ${dec.name} retention dropped to ${Math.round((dec.retention ?? 0.55) * 100)}% (forgetting-curve alert)`,
+      });
+    }
     const queues = includedCourses.map((c) => {
       const rm = roadmaps.find((r) => String(r.course_id) === String(c.id) || r.course_tag === c.name);
       const all = rm?.lessons || [];
       const left = all.filter((l) => l.status !== 'done' && !isPlanned(l.title, l.lesson_id || l.id));
       const isWeak = (l) => weak.has(String(l.lesson_id || l.id).toLowerCase()) || weak.has(String(l.title).toLowerCase()) || l.status_tag === 'needs_focus'
         || (l.mastery_score != null && l.mastery_score > 0 && l.mastery_score < 0.6);
-      left.sort((a, b) => Number(isWeak(b)) - Number(isWeak(a)) || Number(a.order_index ?? 0) - Number(b.order_index ?? 0));
+      const isDecaying = (l) => decayingNames.has(String(l.title).toLowerCase()) || l.status_tag === 'decaying';
+      left.sort((a, b) =>
+        (Number(isWeak(b)) - Number(isWeak(a))) ||
+        (Number(isDecaying(b)) - Number(isDecaying(a))) ||
+        (Number(a.priority_rank ?? 999) - Number(b.priority_rank ?? 999)) ||
+        (Number(a.order_index ?? 0) - Number(b.order_index ?? 0))
+      );
       const qs = left.map((l) => ({ kind: 'lesson', title: l.title, course: c.name, course_id: c.id, lesson_id: l.lesson_id || l.id, due: planEndExclusive, prefer: 0,
-        reason: `Roadmap lesson ${all.indexOf(l) + 1} of ${all.length}${isWeak(l) ? ' – Adaptive boost: needs practice' : ''}` }));
+        reason: `Roadmap lesson ${all.indexOf(l) + 1} of ${all.length}${isWeak(l) ? ' – Adaptive boost: weak mastery' : isDecaying(l) ? ' – Adaptive boost: forgetting risk' : l.condensed ? ' – Condensed refresher' : ''}` }));
       if (!rm && !qs.length) {   // chưa có roadmap: học từ tệp đã chọn
         const srcIds = new Set((sourceIds || []).map(String));
         for (const s of sources.filter((x) => x.course === c.name && (!srcIds.size || srcIds.has(String(x.id))))) {

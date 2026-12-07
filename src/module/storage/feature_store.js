@@ -21,9 +21,10 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { tokenizeUnicode, foldVietnamese, combinedStopWords } from '../i18n/index.js';
 
 export const DEFAULT_USER_PREFERENCES = Object.freeze({
-  profile: { display_name: 'Student', program: '', year: '' },
+  profile: { display_name: 'Student', program: '', year: '', language: 'auto' },
   study: {
     availability: [   // khoảng giờ rảnh mỗi thứ (Thứ Hai..Chủ nhật) – planner/study_prefs.js
       ['19:00-22:00'], ['19:00-22:00'], ['19:00-22:00'], ['19:00-22:00'], ['14:00-17:00', '19:00-22:00'],
@@ -65,6 +66,10 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     feedback: {},          // userId -> Feedback[]
     recFeedback: {},       // userId -> RecFeedback[]
     materials: {},         // userId -> { [notebook name, chữ thường]: {items[], rejected, checked_at} } – Recommended material đã kiểm chứng
+    masteryState: {},      // userId -> { [courseLower]: { [conceptId]: BktMasteryRecord } }
+    questionBank: {},      // userId -> { [courseLower]: { source_hash, updated_at, items[] } }
+    adaptiveQuizzes: {},   // quizSessionId -> { userId, id, course, ... }
+    diagnostics: {},       // diagId -> { userId, id, course_id, ... }
   };
 
   if (persistFilePath) {
@@ -86,13 +91,19 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
   // calendarConns (Google OAuth tokens) is deliberately never persisted: no plaintext tokens in the database.
   // Every bucket is persisted unless listed in NEVER_PERSIST. Default: an object keyed by userId.
   const OWNER_OF = {
-    drafts: (v) => v.userId, studyGroups: (v) => v.owner_id, groupStreaks: () => null, sessionPlans: (v) => v.userId,
+    drafts: (v) => v.userId,
+    studyGroups: (v) => v.owner_id,
+    groupStreaks: () => null,
+    sessionPlans: (v) => v.userId,
+    adaptiveQuizzes: (v) => v.userId,
+    diagnostics: (v) => v.userId,
   };
   const ARRAY_BUCKETS = { chunks: 'user_id', communityShares: 'author_id' };
   const NEVER_PERSIST = new Set(['calendarConns']);
   let persist = null;
   let saved = new Map();              // `${bucket}\0${key}` -> JSON last written
   let writeChain = Promise.resolve();
+  let dirtyFailed = false;            // if a previous DB write failed, next flush reconciles all buckets
 
   function rowsOf() {
     const out = new Map();
@@ -110,8 +121,24 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     return out;
   }
 
-  /** Writes changed (bucket, owner) documents; rejects if the database write fails so the caller answers 500. */
-  function flush() {
+  function rowFor(bucket, key) {
+    if (NEVER_PERSIST.has(bucket)) return null;
+    if (bucket in ARRAY_BUCKETS) {
+      const field = ARRAY_BUCKETS[bucket];
+      const items = state[bucket].filter((it) => String(it[field]) === String(key));
+      return items.length ? { bucket, key: String(key), userId: String(key), json: JSON.stringify(items) } : null;
+    }
+    const val = state[bucket]?.[key];
+    if (val === undefined) return null;
+    const ownerId = bucket in OWNER_OF ? OWNER_OF[bucket](val) : String(key);
+    return { bucket, key: String(key), userId: ownerId, json: JSON.stringify(val) };
+  }
+
+  /**
+   * Writes changed (bucket, owner) documents; rejects if the database write fails so the caller answers 500.
+   * When `(dirtyBucket, dirtyKey)` is passed, serializes ONLY that 1 row in O(1) instead of JSON.stringify-ing every user!
+   */
+  function flush(dirtyBucket = null, dirtyKey = null) {
     if (persistFilePath) {
       try {
         mkdirSync(dirname(persistFilePath), { recursive: true });
@@ -122,14 +149,38 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     }
     if (!persist) return Promise.resolve();
     const step = writeChain.catch(() => {}).then(async () => {
-      const next = rowsOf();
-      const writes = [];
-      for (const [k, r] of next) if (saved.get(k) !== r.json) writes.push(r);
-      for (const k of saved.keys()) {
-        if (!next.has(k)) { const [bucket, key] = k.split('\u0000'); writes.push({ bucket, key, json: null }); }
+      try {
+        if (dirtyBucket && dirtyKey !== null && dirtyKey !== undefined && !dirtyFailed) {
+          const k = `${dirtyBucket}\u0000${dirtyKey}`;
+          const r = rowFor(dirtyBucket, dirtyKey);
+          const writes = [];
+          if (r) {
+            if (saved.get(k) !== r.json) writes.push(r);
+          } else if (saved.has(k)) {
+            writes.push({ bucket: dirtyBucket, key: String(dirtyKey), json: null });
+          }
+          if (writes.length) {
+            await persist.saveFeatureRows(writes);
+            if (r) saved.set(k, r.json);
+            else saved.delete(k);
+          }
+          return;
+        }
+        const next = rowsOf();
+        const writes = [];
+        for (const [k, r] of next) if (saved.get(k) !== r.json) writes.push(r);
+        for (const k of saved.keys()) {
+          if (!next.has(k)) { const [bucket, key] = k.split('\u0000'); writes.push({ bucket, key, json: null }); }
+        }
+        if (writes.length) {
+          await persist.saveFeatureRows(writes);
+        }
+        saved = new Map([...next].map(([k, r]) => [k, r.json]));   // only after success: a failed write is retried next time
+        dirtyFailed = false;
+      } catch (err) {
+        dirtyFailed = true;
+        throw err;
       }
-      await persist.saveFeatureRows(writes);
-      saved = new Map([...next].map(([k, r]) => [k, r.json]));   // only after success: a failed write is retried next time
     });
     writeChain = step;
     return step;
@@ -300,7 +351,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
         updated_at: new Date().toISOString(),
       };
       state.roadmaps[userId][courseId] = record;
-      await flush();
+      await flush('roadmaps', userId);
       return structuredClone(record);
     },
 
@@ -331,7 +382,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       if (summaryNoteId) lesson.summary_note_id = summaryNoteId;
       if (status === 'done') lesson.completed_at = new Date().toISOString();
       roadmap.updated_at = new Date().toISOString();
-      await flush();
+      await flush('roadmaps', userId);
       return { lesson: { ...lesson }, roadmap: structuredClone(roadmap) };
     },
 
@@ -399,7 +450,11 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       });
       if (!filtered.length) return [];
 
-      const qWords = String(queryText || '').toLowerCase().split(/\s+/).filter((w) => w.length >= 2);
+      const stopWords = combinedStopWords();
+      const rawWords = tokenizeUnicode(String(queryText || '').normalize('NFC'), { minLen: 2 });
+      const filteredWords = rawWords.filter((w) => !stopWords.has(w)).slice(0, 12);
+      const qWords = filteredWords.length ? filteredWords : rawWords.slice(0, 8);
+      const foldedWords = qWords.map((w) => foldVietnamese(w));
 
       const cosine = (a, b) => {
         if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length || !a.length) return 0;
@@ -414,13 +469,21 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
 
       const scored = filtered.map((c) => {
         const vecScore = queryEmbedding && c.embedding ? cosine(queryEmbedding, c.embedding) * 10 : 0;
-        const lower = c.content_text.toLowerCase();
-        const kwScore = qWords.reduce((acc, w) => acc + (lower.includes(w) ? 1 : 0), 0);
+        const lower = String(c.content_text || '').normalize('NFC').toLowerCase();
+        const folded = foldVietnamese(lower);
+        let kwScore = 0;
+        for (let i = 0; i < qWords.length; i += 1) {
+          if (lower.includes(qWords[i])) kwScore += 2;
+          else if (foldedWords[i].length >= 2 && folded.includes(foldedWords[i])) kwScore += 1;
+        }
         return { c, score: vecScore + kwScore };
       });
-      scored.sort((a, b) => b.score - a.score);
+      const matched = (qWords.length > 0 && !queryEmbedding)
+        ? scored.filter((s) => s.score > 0)
+        : scored;
+      matched.sort((a, b) => b.score - a.score);
 
-      return scored.slice(0, topK).map(({ c, score }) => ({
+      return matched.slice(0, topK).map(({ c, score }) => ({
         chunk_id: c.chunk_id,
         source_id: c.source_id,
         course_tag: c.course_tag,
@@ -472,7 +535,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
         created_at: new Date().toISOString(),
       };
       arrOf(state.notes, userId).unshift(record);
-      await flush();
+      await flush('notes', userId);
       return { ...record };
     },
 
@@ -534,14 +597,14 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
         plan_id: ev.plan_id ?? null,
       };
       arrOf(state.events, userId).push(record);
-      await flush();
+      await flush('events', userId);
       return { ...record };
     },
     async updateEventStatus(userId, eventId, status) {
       const ev = arrOf(state.events, userId).find((e) => String(e.id) === String(eventId));
       if (!ev) return null;
       ev.status = status;
-      await flush();
+      await flush('events', userId);
       return { ...ev };
     },
     async updateEvent(userId, eventId, patch = {}) {
@@ -559,7 +622,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       if (patch.kind !== undefined) ev.kind = patch.kind;
       if (patch.status !== undefined) ev.status = patch.status;
       if (patch.plan_id !== undefined) ev.plan_id = patch.plan_id;
-      await flush();
+      await flush('events', userId);
       return { ...ev };
     },
     async moveEvent(userId, eventId, patch) {
@@ -570,7 +633,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       const idx = list.findIndex((e) => String(e.id) === String(eventId));
       if (idx === -1) return { deleted: false, reason: 'not_found' };
       list.splice(idx, 1);
-      await flush();
+      await flush('events', userId);
       return { deleted: true };
     },
     async savePlanDraft(userId, draft) {
@@ -896,7 +959,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
         updated_at: new Date().toISOString(),
       };
       state.sessionPlans[sessionId] = record;
-      await flush();
+      await flush('sessionPlans', sessionId);
       const { userId: _u, ...publicPlan } = record;
       return structuredClone(publicPlan);
     },
@@ -926,7 +989,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       }
       existing.goal_reached = existing.items.length > 0 && existing.items.every((i) => i.done);
       existing.updated_at = new Date().toISOString();
-      await flush();
+      await flush('sessionPlans', sessionId);
       const { userId: _u, ...publicPlan } = existing;
       return structuredClone(publicPlan);
     },
@@ -1015,8 +1078,83 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
         created_at: new Date().toISOString(),
       };
       arrOf(state.recFeedback, userId).unshift(rec);
-      await flush();
+      await flush('recFeedback', userId);
       return { ...rec };
+    },
+
+    // ── Adaptive Mastery State (BKT + Forgetting Curve + Misconceptions) ──
+    async getCourseMasteryMap(userId, courseKey) {
+      const key = String(courseKey || 'general').trim().toLowerCase();
+      const map = state.masteryState[userId]?.[key];
+      return map ? structuredClone(map) : {};
+    },
+    async saveConceptMastery(userId, courseKey, conceptId, record) {
+      const key = String(courseKey || 'general').trim().toLowerCase();
+      const userMap = (state.masteryState[userId] ||= {});
+      const courseMap = (userMap[key] ||= {});
+      courseMap[String(conceptId)] = structuredClone(record);
+      await flush('masteryState', userId);
+      return structuredClone(record);
+    },
+    async saveCourseMasteryMap(userId, courseKey, courseMap) {
+      const key = String(courseKey || 'general').trim().toLowerCase();
+      (state.masteryState[userId] ||= {})[key] = structuredClone(courseMap || {});
+      await flush('masteryState', userId);
+      return structuredClone(state.masteryState[userId][key]);
+    },
+
+    // ── Hybrid Cached Question Bank ──────────────────────────────
+    async getQuestionBank(userId, courseKey) {
+      const key = String(courseKey || 'general').trim().toLowerCase();
+      const bank = state.questionBank[userId]?.[key];
+      return bank ? structuredClone(bank) : null;
+    },
+    async saveQuestionBank(userId, courseKey, bankRecord) {
+      const key = String(courseKey || 'general').trim().toLowerCase();
+      (state.questionBank[userId] ||= {})[key] = structuredClone(bankRecord);
+      await flush('questionBank', userId);
+      return structuredClone(bankRecord);
+    },
+    async invalidateQuestionBank(userId, courseKey) {
+      const key = String(courseKey || 'general').trim().toLowerCase();
+      if (state.questionBank[userId]?.[key]) {
+        delete state.questionBank[userId][key];
+        await flush('questionBank', userId);
+      }
+      return true;
+    },
+
+    // ── Stateful CAT Adaptive Quiz Sessions ──────────────────────
+    async saveAdaptiveQuiz(userId, session) {
+      const id = String(session.id);
+      state.adaptiveQuizzes[id] = { ...structuredClone(session), userId };
+      await flush('adaptiveQuizzes', id);
+      return structuredClone(state.adaptiveQuizzes[id]);
+    },
+    async getAdaptiveQuiz(userId, quizId) {
+      const rec = state.adaptiveQuizzes[String(quizId)];
+      if (!rec || rec.userId !== userId) return null;
+      return structuredClone(rec);
+    },
+    async listAdaptiveQuizzes(userId, courseKey = null) {
+      const target = courseKey ? String(courseKey).trim().toLowerCase() : null;
+      return Object.values(state.adaptiveQuizzes)
+        .filter((q) => q && q.userId === userId && (!target || String(q.course || '').trim().toLowerCase() === target))
+        .sort((a, b) => String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')))
+        .map((q) => structuredClone(q));
+    },
+
+    // ── Adaptive DAG Diagnostic Sessions ─────────────────────────
+    async saveDiagnosticSession(userId, session) {
+      const id = String(session.id);
+      state.diagnostics[id] = { ...structuredClone(session), userId };
+      await flush('diagnostics', id);
+      return structuredClone(state.diagnostics[id]);
+    },
+    async getDiagnosticSession(userId, diagId) {
+      const rec = state.diagnostics[String(diagId)];
+      if (!rec || rec.userId !== userId) return null;
+      return structuredClone(rec);
     },
   };
 }
