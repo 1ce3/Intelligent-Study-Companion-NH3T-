@@ -25,3 +25,6 @@ Frontend/aerostudy/dist/
 
 # Cấu hình editor / Claude cá nhân (không đưa lên repo chung)
 Frontend/ClaudePersonal/
+
+# Gói nộp báo cáo (handoff, minh chứng, sản phẩm từng mục): chỉ lưu local, không đưa lên repo code
+docs/report-package/
