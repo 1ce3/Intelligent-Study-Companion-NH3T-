@@ -45,7 +45,7 @@ If a design needs data or behavior that does not exist yet, **do not build it**.
 
 ## 4. Working rules
 
-1. **Plan first for anything structural.** For a change touching more than one file or adding a component, produce an implementation-plan artifact and wait for approval. Single-file CSS/copy tweaks can go straight through.
+1. **Work autonomously through the whole backlog.** Do every `Open` item in §7, in order, without stopping for approval between items. Write a short implementation-plan artifact per item for the record, then proceed. One commit per item.
 2. **Dependencies.** Use what is installed first: Tailwind, `@radix-ui/react-dialog`, `@radix-ui/react-popover`, `lucide-react`, `motion`, `sonner`, `canvas-confetti`. Adding any npm package requires asking the user first.
 3. **Git.** Commit on branch `ui/antigravity` (create it from `Frontend` if missing). Never commit to `Frontend` or `main`. Never force-push.
 4. **Ask before** deleting any file, running destructive terminal commands, or touching anything in the MUST NOT list.
