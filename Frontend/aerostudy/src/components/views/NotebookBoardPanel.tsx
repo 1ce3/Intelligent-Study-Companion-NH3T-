@@ -443,6 +443,11 @@ export const NotebookBoardPanel: React.FC = () => {
           </button>
         </div>
       </div>
+      {activeCourse.files.length === 0 && (
+        <p className={`text-xs ${tc.muted}`}>
+          No files yet — <strong>Upload Class Slides/PDF</strong> above, or use <strong>Self-Study Any Skill (No Files Needed)</strong> in Course Roadmap.
+        </p>
+      )}
       {boardUploadErr && (
         <p role="alert" className="text-xs font-bold text-[#b91c1c]">
           {boardUploadErr}
@@ -755,28 +760,56 @@ export const NotebookBoardPanel: React.FC = () => {
       )}
 
       {roadmap.length === 0 ? (
-        <div className={`${tc.cardSoft} p-5 text-center space-y-3`}>
-          <p className="font-bold text-sm">No roadmap built for {activeCourse.code} yet.</p>
-          <p className={`text-xs ${tc.muted}`}>
-            Upload your syllabus for a 0-token document-grounded roadmap, or build a Self-Study Goal Plan with zero files needed.
+        <div className="space-y-3">
+          <p className={`text-xs sm:text-sm ${tc.muted}`}>
+            Pick how to kick off <strong>{activeCourse.title}</strong>:
           </p>
-          <div className="flex flex-wrap justify-center gap-2">
-            <button
-              type="button"
-              onClick={() => boardUploadRef.current?.click()}
-              className={`${tc.btnSecondary} px-3.5 py-2 text-xs inline-flex items-center gap-1.5 cursor-pointer`}
-            >
-              <Upload size={13} aria-hidden="true" />
-              Upload syllabus / slides
-            </button>
-            <button
-              type="button"
-              onClick={openRoadmapBuilder}
-              className={`${tc.btnPrimary} px-3.5 py-2 text-xs inline-flex items-center gap-1.5 cursor-pointer`}
-            >
-              <Wand2 size={13} aria-hidden="true" />
-              {activeCourse.files.length > 0 ? 'Build roadmap' : 'Build Self-Study roadmap'}
-            </button>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="rounded-2xl bg-gradient-to-b from-[#eaf7ff] to-[#dff2ff]/80 border border-[#7cc6ec] p-3.5 flex flex-col justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 font-extrabold text-xs text-[#053559]">
+                    <Upload size={14} className="text-[#0284c7] shrink-0" aria-hidden="true" />
+                    Upload Class Slides/PDF
+                  </span>
+                  <span className={`${tc.badgeAccent} px-2 py-0.5 text-[10px]`}>0 tokens</span>
+                </div>
+                <p className={`text-[11px] leading-snug ${tc.muted}`}>
+                  Upload your syllabus, lecture PDFs, or DOCX notes to extract a document-grounded roadmap.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => boardUploadRef.current?.click()}
+                className={`${tc.btnPrimary} w-full px-3 py-2 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer`}
+              >
+                <Upload size={13} aria-hidden="true" />
+                <span>Upload Class Slides/PDF</span>
+              </button>
+            </div>
+
+            <div className="rounded-2xl bg-gradient-to-b from-[#ebfdf2] to-[#dcfce7]/80 border border-[#6ee7a0] p-3.5 flex flex-col justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 font-extrabold text-xs text-[#0c4a26]">
+                    <Compass size={14} className="text-[#15803d] shrink-0" aria-hidden="true" />
+                    Self-Study Any Skill
+                  </span>
+                  <span className={`${tc.badgeSuccess} px-2 py-0.5 text-[10px]`}>No files</span>
+                </div>
+                <p className={`text-[11px] leading-snug ${tc.muted}`}>
+                  No files needed—generate a structured self-study plan for any topic, exam, or skill.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={openRoadmapBuilder}
+                className={`${tc.btnGreen} w-full px-3 py-2 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer`}
+              >
+                <Wand2 size={13} aria-hidden="true" />
+                <span>Self-Study Any Skill (No Files Needed)</span>
+              </button>
+            </div>
           </div>
         </div>
       ) : (
