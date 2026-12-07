@@ -87,7 +87,7 @@ From [../ui_overhaul_handoff.md](../ui_overhaul_handoff.md) §4. When you finish
 | 7 | **Feynman recall** | `QuizPanel.tsx` | distraction-free "blank sheet" look, word-count indicator, clear split between `Remembered Well` and `Gaps to Review`. "Retry after peeking" button = `TODO(logic)`. | Done (`030ad18`) |
 | 8 | **Empty states & onboarding** | `TodayView.tsx`, `NotebookBoardPanel.tsx` | show the two paths clearly: "Upload Class Slides/PDF" or "Self-Study Any Skill (No Files Needed)". Wire buttons only to handlers that already exist. | Done (`99a0f23`) |
 | 9 | **PDF viewer controls** | `ReadingDrawer.tsx` | zoom `- / 100% / +` and `Go to page [__]` UI. Keep the `<canvas>` ref and pdfjs worker setup untouched; render/scale wiring = `TODO(logic)`. | Done (`2ecb362`) |
-| 10 | **Theme polish** | `aero.css`, `themeTokens.ts` | consolidate tokens; remove remaining `webcore` branches. | Done |
+| 10 | **Theme polish** | `aero.css`, `themeTokens.ts` | consolidate tokens; remove remaining `webcore` branches. | Done (`af41cce`) |
 
 ## 8. Logic requests
 
