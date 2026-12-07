@@ -423,262 +423,305 @@ export const WeeklyPlanView: React.FC = () => {
         </div>
       )}
 
-      {/* MOBILE DAY-LIST VIEW (< 768px) */}
-      <section className="md:hidden space-y-4" aria-label="Mobile daily schedule">
-        <div className="flex gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="Choose day of week">
-          {DAYS.map((day) => {
-            const count = filteredBlocks.filter((b) => b.day === day).length;
-            const active = mobileDay === day;
-            return (
-              <button
-                key={day}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setMobileDay(day)}
-                className={`px-3 py-2 text-xs font-bold shrink-0 cursor-pointer flex flex-col items-center min-w-[54px] ${
-                  active ? tc.btnPrimary : tc.btnSecondary
-                }`}
-              >
-                <span>{day}</span>
-                <span className="text-[10px] opacity-80 tabular-nums">
-                  {count} {count === 1 ? 'item' : 'items'}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="space-y-3">
-          {TIME_BANDS.map(({ id: slotId, label, range, Icon }) => {
-            const blocks = filteredBlocks.filter((b) => b.day === mobileDay && b.slot === slotId);
-            return (
-              <div key={slotId} className={`${tc.card} p-4 space-y-3`}>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Icon size={16} />
-                    <h2 className="font-bold text-sm">{label}</h2>
-                    <span className={`text-xs ${tc.muted}`}>{range}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => openAddModal(mobileDay, slotId)}
-                    aria-label={`Add study session on ${mobileDay} ${label}`}
-                    className={`${tc.btnSecondary} px-2.5 py-1.5 text-xs inline-flex items-center gap-1 cursor-pointer`}
-                  >
-                    <Plus size={12} aria-hidden="true" />
-                    Add
-                  </button>
-                </div>
-
-                {blocks.length === 0 ? (
-                  <p className={`text-xs ${tc.muted} py-1`}>No sessions scheduled yet.</p>
-                ) : (
-                  <div className="space-y-2.5">
-                    {blocks.map((block) => {
-                      const isDraft = block.kind === 'draft';
-                      return (
-                        <div key={block.id} className={`${tc.cardSoft} p-3 space-y-2`}>
-                          <div className="flex items-start justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(block)}
-                              className="text-left flex-1 min-w-0 cursor-pointer"
-                            >
-                              <p className="text-xs font-bold opacity-75 tabular-nums">
-                                {formatTime12h(block.time24)} · {block.duration} · {block.courseCode}
-                              </p>
-                              <p className={`font-bold text-sm mt-0.5 ${block.completed ? 'line-through opacity-70' : ''}`}>
-                                {block.title}
-                              </p>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(block)}
-                              aria-label={`Edit ${block.title}`}
-                              className={`${tc.btnSecondary} w-9 h-9 flex items-center justify-center shrink-0 cursor-pointer`}
-                            >
-                              <Pencil size={14} />
-                            </button>
-                          </div>
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-black/10">
-                            <label className="inline-flex items-center gap-1.5 text-xs font-semibold">
-                              <ArrowLeftRight size={12} aria-hidden="true" />
-                              <span className="sr-only">Move {block.title} to another day</span>
-                              <select
-                                aria-label={`Move ${block.title} to another day`}
-                                value={block.day}
-                                onChange={(e) =>
-                                  movePlanBlock(block.id, e.target.value as PlanBlock['day'], block.slot)
-                                }
-                                className={`${tc.input} px-2 py-1 text-xs`}
-                              >
-                                {DAYS.map((d) => (
-                                  <option key={d} value={d}>
-                                    Move: {d}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                            {isDraft && (
-                              <button
-                                type="button"
-                                onClick={() => toggleDraftBlock(block.id)}
-                                className="text-xs font-bold underline cursor-pointer"
-                              >
-                                {block.included ? 'Skip' : 'Keep'}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* DESKTOP / TABLET MODULAR TIMETABLE (>= 768px) */}
-      <section data-tour="calendar-grid" className="hidden md:block overflow-x-auto pb-2">
-        <div className="min-w-[880px] space-y-3">
-          <div className="grid grid-cols-[112px_repeat(7,minmax(0,1fr))] gap-2.5 items-center">
-            <div className={`text-xs font-bold px-2 ${tc.muted}`}>Time band</div>
+      {/* SCHEDULE WORKSPACE: Day Tabs (< 1280px) + 7-Column Desktop Calendar Grid (>= 1280px) */}
+      <section data-tour="calendar-grid" aria-label="Weekly schedule">
+        {/* MOBILE & TABLET DAY-TAB VIEW (< 1280px) */}
+        <div className="xl:hidden space-y-4">
+          <div
+            className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1"
+            role="tablist"
+            aria-label="Choose day of week"
+          >
             {DAYS.map((day) => {
+              const count = filteredBlocks.filter((b) => b.day === day).length;
+              const active = mobileDay === day;
               const isToday = day === DAYS[(new Date().getDay() + 6) % 7];
               return (
-                <div key={day} className={`${tc.cardSoft} px-3 py-2 flex items-center justify-between gap-1`}>
-                  <span className="font-bold text-sm">{day}</span>
-                  {isToday && <span className={`${tc.badgeAccent} px-2 py-0.5 text-[10px]`}>Today</span>}
-                </div>
+                <button
+                  key={day}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setMobileDay(day)}
+                  className={`px-3 py-2 text-xs font-bold shrink-0 md:flex-1 cursor-pointer flex flex-col items-center min-w-[54px] ${
+                    active ? tc.btnPrimary : tc.btnSecondary
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1">
+                    {day}
+                    {isToday && (
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-white' : 'bg-[#0070c9]'}`}
+                        aria-label="Today"
+                      />
+                    )}
+                  </span>
+                  <span className="text-[10px] opacity-80 tabular-nums">
+                    {count} {count === 1 ? 'item' : 'items'}
+                  </span>
+                </button>
               );
             })}
           </div>
 
-          {TIME_BANDS.map(({ id: slotId, label, range, Icon }) => (
-            <div key={slotId} className="grid grid-cols-[112px_repeat(7,minmax(0,1fr))] gap-2.5 items-stretch">
-              <div className={`${tc.cardSoft} p-3 flex flex-col justify-center gap-1`}>
-                <span className="inline-flex items-center gap-1.5 font-bold text-xs sm:text-sm">
-                  <Icon size={15} />
-                  {label}
-                </span>
-                <span className={`text-[11px] ${tc.muted}`}>{range}</span>
-              </div>
-
-              {DAYS.map((day) => {
-                const zoneKey = `${day}-${slotId}`;
-                const isOver = hoverZone === zoneKey;
-                const blocks = filteredBlocks.filter((b) => b.day === day && b.slot === slotId);
-
-                return (
-                  <div
-                    key={zoneKey}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      if (hoverZone !== zoneKey) setHoverZone(zoneKey);
-                    }}
-                    onDragLeave={() => {
-                      if (hoverZone === zoneKey) setHoverZone(null);
-                    }}
-                    onDrop={(e) => handleDrop(day, slotId, e)}
-                    className={`min-h-[126px] p-2 flex flex-col gap-2 transition-colors ${
-                      activeTheme === 'webcore'
-                        ? `rounded-lg border-2 ${
-                            isOver ? 'bg-[#fff3a6] border-dashed border-[#274bb3]' : 'bg-[#fffdf7] border-[#1c2030]/35'
-                          }`
-                        : `rounded-2xl border ${
-                            isOver ? 'bg-[#d8f3ff] border-2 border-dashed border-[#0070c9]' : 'bg-white/75 border-[#9ad4f2]/70'
-                          }`
-                    }`}
-                  >
-                    {blocks.map((block) => {
-                      const isDraft = block.kind === 'draft';
-                      const isExcluded = isDraft && !block.included;
-                      const formattedTime = formatTime12h(block.time24);
-                      return (
-                        <motion.div
-                          key={block.id}
-                          layout={!reducedMotion}
-                          draggable
-                          onDragStart={(e) => {
-                            const de = e as unknown as React.DragEvent;
-                            de.dataTransfer?.setData('text/plain', block.id);
-                            setDraggingId(block.id);
-                          }}
-                          onDragEnd={() => {
-                            setDraggingId(null);
-                            setHoverZone(null);
-                          }}
-                          className={`group relative rounded-xl p-2.5 text-left transition cursor-grab active:cursor-grabbing ${
-                            draggingId === block.id ? 'opacity-50 scale-[0.98]' : ''
-                          } ${isExcluded ? 'opacity-45' : ''} ${
-                            isDraft
-                              ? activeTheme === 'webcore'
-                                ? 'bg-[#fff7cc] border-2 border-dashed border-[#1c2030]'
-                                : 'bg-[#e3f7ec] border-2 border-dashed border-[#189b52]'
-                              : block.completed
-                              ? activeTheme === 'webcore'
-                                ? 'bg-[#d4fae4] border-2 border-[#1c2030]'
-                                : 'bg-[#e8f7ef] border border-[#86efac]'
-                              : activeTheme === 'webcore'
-                              ? 'bg-[#eef2ff] border-2 border-[#1c2030] shadow-[2px_2px_0_#1c2030]'
-                              : 'bg-gradient-to-b from-white to-[#e6f6ff] border border-[#72c3ec] shadow-xs'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(block)}
-                            aria-label={`Edit ${block.title} on ${block.day} at ${formattedTime}`}
-                            className="w-full text-left space-y-1 cursor-pointer"
-                          >
-                            <div className="flex items-center justify-between gap-1 text-[11px] font-bold">
-                              <span className="inline-flex items-center gap-1 tabular-nums">
-                                <GripVertical size={12} className="opacity-55 shrink-0" aria-hidden="true" />
-                                {formattedTime}
-                              </span>
-                              <Pencil size={11} className="opacity-50 group-hover:opacity-100 shrink-0" aria-hidden="true" />
-                            </div>
-                            <p className={`font-bold text-xs leading-snug ${block.completed ? 'line-through opacity-75' : ''}`}>
-                              {block.title}
-                            </p>
-                            <div className="flex items-center justify-between gap-1 text-[10px] font-semibold opacity-80">
-                              <span>{block.courseCode}</span>
-                              <span>{block.duration}</span>
-                            </div>
-                          </button>
-
-                          {isDraft && (
-                            <div className="pt-1.5 mt-1 border-t border-black/10 flex justify-end">
-                              <button
-                                type="button"
-                                onClick={() => toggleDraftBlock(block.id)}
-                                className="text-[11px] font-bold underline cursor-pointer"
-                              >
-                                {block.included ? 'Skip' : 'Keep'}
-                              </button>
-                            </div>
-                          )}
-                        </motion.div>
-                      );
-                    })}
-
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
+            {TIME_BANDS.map(({ id: slotId, label, range, Icon }) => {
+              const blocks = filteredBlocks.filter((b) => b.day === mobileDay && b.slot === slotId);
+              return (
+                <div key={slotId} className={`${tc.card} p-4 space-y-3`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <Icon size={15} />
+                        <h2 className="font-bold text-sm">{label}</h2>
+                      </div>
+                      <span className={`text-[11px] ${tc.muted} block`}>{range}</span>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => openAddModal(day, slotId)}
-                      aria-label={`Add study session on ${day} ${label}`}
-                      className="mt-auto w-full py-1.5 rounded-lg text-[11px] font-semibold opacity-45 hover:opacity-100 hover:bg-black/5 transition cursor-pointer inline-flex items-center justify-center gap-1"
+                      onClick={() => openAddModal(mobileDay, slotId)}
+                      aria-label={`Add study session on ${mobileDay} ${label}`}
+                      className={`${tc.btnSecondary} px-2.5 py-1.5 text-xs inline-flex items-center gap-1 shrink-0 cursor-pointer`}
                     >
-                      <Plus size={11} aria-hidden="true" />
-                      <span>Add</span>
+                      <Plus size={12} aria-hidden="true" />
+                      Add
                     </button>
                   </div>
-                );
-              })}
-            </div>
-          ))}
+
+                  {blocks.length === 0 ? (
+                    <p className={`text-xs ${tc.muted} py-2`}>No sessions scheduled yet.</p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {blocks.map((block) => {
+                        const isDraft = block.kind === 'draft';
+                        return (
+                          <div key={block.id} className={`${tc.cardSoft} p-3 space-y-2`}>
+                            <div className="flex items-start justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(block)}
+                                className="text-left flex-1 min-w-0 cursor-pointer"
+                              >
+                                <p className="text-xs font-bold opacity-75 tabular-nums">
+                                  {formatTime12h(block.time24)} · {block.duration} · {block.courseCode}
+                                </p>
+                                <p className={`font-bold text-sm mt-0.5 ${block.completed ? 'line-through opacity-70' : ''}`}>
+                                  {block.title}
+                                </p>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(block)}
+                                aria-label={`Edit ${block.title}`}
+                                className={`${tc.btnSecondary} w-9 h-9 flex items-center justify-center shrink-0 cursor-pointer`}
+                              >
+                                <Pencil size={14} />
+                              </button>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-black/10">
+                              <label className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                                <ArrowLeftRight size={12} aria-hidden="true" />
+                                <span className="sr-only">Move {block.title} to another day</span>
+                                <select
+                                  aria-label={`Move ${block.title} to another day`}
+                                  value={block.day}
+                                  onChange={(e) =>
+                                    movePlanBlock(block.id, e.target.value as PlanBlock['day'], block.slot)
+                                  }
+                                  className={`${tc.input} px-2 py-1 text-xs`}
+                                >
+                                  {DAYS.map((d) => (
+                                    <option key={d} value={d}>
+                                      Move: {d}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              {isDraft && (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleDraftBlock(block.id)}
+                                  className="text-xs font-bold underline cursor-pointer"
+                                >
+                                  {block.included ? 'Skip' : 'Keep'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* SPACIOUS 7-COLUMN DESKTOP CALENDAR GRID (>= 1280px) */}
+        <div className="hidden xl:grid xl:grid-cols-7 gap-3 items-stretch">
+          {DAYS.map((day) => {
+            const isToday = day === DAYS[(new Date().getDay() + 6) % 7];
+            const dayBlocksCount = filteredBlocks.filter((b) => b.day === day).length;
+            return (
+              <div
+                key={day}
+                className={`rounded-3xl p-2.5 flex flex-col gap-2.5 transition-colors ${
+                  isToday
+                    ? 'aero-glass ring-2 ring-[#38bdf8]/70 bg-gradient-to-b from-[#eefaff]/95 to-white/90'
+                    : 'aero-glass-subtle'
+                }`}
+              >
+                {/* Day Column Header */}
+                <div className="flex items-center justify-between gap-1.5 px-1.5 pt-0.5 pb-1.5 border-b border-[#8fd1f4]/45">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="aero-heading font-extrabold text-sm text-[#072236]">{day}</span>
+                    {isToday && (
+                      <span className={`${tc.badgeAccent} px-2 py-0.5 text-[10px]`}>Today</span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <span className={`text-[11px] font-bold tabular-nums ${tc.muted}`}>
+                      {dayBlocksCount}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openAddModal(day, 'evening', 'study')}
+                      aria-label={`Add study session on ${day}`}
+                      title={`Add event on ${day}`}
+                      className="w-6 h-6 rounded-full hover:bg-white/90 text-[#09507d] flex items-center justify-center cursor-pointer transition-colors"
+                    >
+                      <Plus size={13} aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Morning / Afternoon / Evening Drop Zones inside the Day Column */}
+                <div className="flex-1 flex flex-col gap-2">
+                  {TIME_BANDS.map(({ id: slotId, label, range, Icon }) => {
+                    const zoneKey = `${day}-${slotId}`;
+                    const isOver = hoverZone === zoneKey;
+                    const blocks = filteredBlocks.filter((b) => b.day === day && b.slot === slotId);
+
+                    return (
+                      <div
+                        key={zoneKey}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          if (hoverZone !== zoneKey) setHoverZone(zoneKey);
+                        }}
+                        onDragLeave={() => {
+                          if (hoverZone === zoneKey) setHoverZone(null);
+                        }}
+                        onDrop={(e) => handleDrop(day, slotId, e)}
+                        className={`flex-1 min-h-[118px] p-2 rounded-2xl border flex flex-col gap-1.5 transition-colors ${
+                          isOver
+                            ? 'bg-[#d8f3ff] border-2 border-dashed border-[#0070c9]'
+                            : 'bg-white/70 border-[#9ad4f2]/55'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1 px-0.5">
+                          <span
+                            className={`inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wide ${tc.muted}`}
+                            title={range}
+                          >
+                            <Icon size={11} />
+                            {label}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => openAddModal(day, slotId)}
+                            aria-label={`Add study session on ${day} ${label}`}
+                            className="w-5 h-5 rounded-full opacity-55 hover:opacity-100 hover:bg-white text-[#09507d] flex items-center justify-center cursor-pointer transition"
+                          >
+                            <Plus size={11} aria-hidden="true" />
+                          </button>
+                        </div>
+
+                        {blocks.map((block) => {
+                          const isDraft = block.kind === 'draft';
+                          const isExcluded = isDraft && !block.included;
+                          const formattedTime = formatTime12h(block.time24);
+                          return (
+                            <motion.div
+                              key={block.id}
+                              layout={!reducedMotion}
+                              draggable
+                              onDragStart={(e) => {
+                                const de = e as unknown as React.DragEvent;
+                                de.dataTransfer?.setData('text/plain', block.id);
+                                setDraggingId(block.id);
+                              }}
+                              onDragEnd={() => {
+                                setDraggingId(null);
+                                setHoverZone(null);
+                              }}
+                              className={`group relative rounded-xl p-2 text-left transition cursor-grab active:cursor-grabbing ${
+                                draggingId === block.id ? 'opacity-50 scale-[0.98]' : ''
+                              } ${isExcluded ? 'opacity-45' : ''} ${
+                                isDraft
+                                  ? 'bg-[#e3f7ec] border-2 border-dashed border-[#189b52]'
+                                  : block.completed
+                                  ? 'bg-[#e8f7ef] border border-[#86efac]'
+                                  : 'bg-gradient-to-b from-white to-[#e6f6ff] border border-[#72c3ec] shadow-xs'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(block)}
+                                aria-label={`Edit ${block.title} on ${block.day} at ${formattedTime}`}
+                                className="w-full text-left space-y-1 cursor-pointer"
+                              >
+                                <div className="flex items-center justify-between gap-1 text-[11px] font-bold">
+                                  <span className="inline-flex items-center gap-0.5 tabular-nums truncate">
+                                    <GripVertical size={11} className="opacity-55 shrink-0" aria-hidden="true" />
+                                    {formattedTime}
+                                  </span>
+                                  <Pencil size={11} className="opacity-45 group-hover:opacity-100 shrink-0" aria-hidden="true" />
+                                </div>
+                                <p className={`font-bold text-xs leading-snug break-words ${block.completed ? 'line-through opacity-75' : ''}`}>
+                                  {block.title}
+                                </p>
+                                <div className="flex items-center justify-between gap-1 text-[10px] font-semibold opacity-80">
+                                  <span className="truncate">{block.courseCode}</span>
+                                  <span className="shrink-0 tabular-nums">{block.duration}</span>
+                                </div>
+                              </button>
+
+                              {isDraft && (
+                                <div className="pt-1 mt-1 border-t border-black/10 flex justify-end">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleDraftBlock(block.id)}
+                                    className="text-[11px] font-bold underline cursor-pointer"
+                                  >
+                                    {block.included ? 'Skip' : 'Keep'}
+                                  </button>
+                                </div>
+                              )}
+                            </motion.div>
+                          );
+                        })}
+
+                        {blocks.length === 0 && (
+                          <button
+                            type="button"
+                            onClick={() => openAddModal(day, slotId)}
+                            aria-label={`Add study session on ${day} ${label}`}
+                            className="mt-auto w-full py-2 rounded-xl text-[11px] font-semibold text-[#28506b]/60 hover:text-[#072236] hover:bg-white/80 transition cursor-pointer inline-flex items-center justify-center gap-1"
+                          >
+                            <Plus size={11} aria-hidden="true" />
+                            <span>Add</span>
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 
@@ -712,28 +755,9 @@ export const WeeklyPlanView: React.FC = () => {
           <Dialog.Overlay className="fixed inset-0 z-[78] bg-black/40 backdrop-blur-[2px]" />
           <Dialog.Content
             data-modal-layer="true"
-            className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[79] w-[calc(100vw-2rem)] max-w-md max-h-[90vh] overflow-y-auto overscroll-contain focus:outline-none ${
-              activeTheme === 'webcore' ? 'webcore-window' : `${tc.card} p-6`
-            }`}
+            className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[79] w-[calc(100vw-2rem)] max-w-md max-h-[90vh] overflow-y-auto overscroll-contain focus:outline-none ${tc.card} p-6`}
           >
-            {activeTheme === 'webcore' && (
-              <div className="webcore-titlebar px-4 py-1.5 flex items-center justify-between">
-                <span className="webcore-pixel text-xs">
-                  {addingNew ? 'NEW_EVENT.APP' : 'EDIT_EVENT.APP'}
-                </span>
-                <Dialog.Close asChild>
-                  <button
-                    type="button"
-                    aria-label="Close session editor"
-                    className="min-w-10 min-h-10 -my-1 -mr-1.5 rounded-sm bg-[#f5efe0] border-2 border-[#1c2030] text-[#1c2030] flex items-center justify-center cursor-pointer"
-                  >
-                    <X size={15} />
-                  </button>
-                </Dialog.Close>
-              </div>
-            )}
-
-            <form onSubmit={handleSaveModal} noValidate className={activeTheme === 'webcore' ? 'p-5 space-y-4' : 'space-y-4'}>
+            <form onSubmit={handleSaveModal} noValidate className="space-y-4">
               <div className="flex items-start justify-between gap-2">
                 <div>
                   <Dialog.Title className={`${tc.heading} text-2xl`}>
@@ -743,17 +767,15 @@ export const WeeklyPlanView: React.FC = () => {
                     Add a study block, deadline, test, or activity.
                   </Dialog.Description>
                 </div>
-                {activeTheme !== 'webcore' && (
-                  <Dialog.Close asChild>
-                    <button
-                      type="button"
-                      aria-label="Close session editor"
-                      className={`${tc.btnSecondary} w-10 h-10 flex items-center justify-center shrink-0 cursor-pointer`}
-                    >
-                      <X size={16} />
-                    </button>
-                  </Dialog.Close>
-                )}
+                <Dialog.Close asChild>
+                  <button
+                    type="button"
+                    aria-label="Close session editor"
+                    className={`${tc.btnSecondary} w-10 h-10 flex items-center justify-center shrink-0 cursor-pointer`}
+                  >
+                    <X size={16} />
+                  </button>
+                </Dialog.Close>
               </div>
 
               {addingNew && (

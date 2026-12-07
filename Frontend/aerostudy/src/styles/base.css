@@ -7,8 +7,11 @@
   --tester-bar-h: 64px;
   --font-aero-display: 'Plus Jakarta Sans', 'Nunito', sans-serif;
   --font-aero-body: 'Nunito', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-webcore-pixel: 'Silkscreen', 'Courier New', monospace;
-  --font-webcore-body: 'Atkinson Hyperlegible', -apple-system, BlinkMacSystemFont, sans-serif;
+  /* Comfortable reading scale floor across all views */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: 0.9167rem;
+  --text-sm--line-height: 1.5;
 }
 
 @keyframes spotlightPulse {
@@ -21,12 +24,18 @@
 }
 
 html {
-  font-size: 16px;
+  font-size: 17px;
   scroll-behavior: smooth;
   scroll-padding-top: 108px;
-  scroll-padding-bottom: 104px;
+  scroll-padding-bottom: 120px;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+@media (min-width: 768px) {
+  html {
+    font-size: 18px;
+  }
 }
 
 /* Suppress CSS color transitions for 1 frame on theme switch (better-motion) */
@@ -63,7 +72,13 @@ a {
 }
 
 html.a11y-large-text {
-  font-size: 115%;
+  font-size: 19.5px;
+}
+
+@media (min-width: 768px) {
+  html.a11y-large-text {
+    font-size: 20.5px;
+  }
 }
 
 body {
@@ -80,11 +95,6 @@ body {
 
 .theme-aero *:focus-visible {
   outline: 3px solid #005fa3;
-  outline-offset: 2px;
-}
-
-.theme-webcore *:focus-visible {
-  outline: 3px solid #d9385a;
   outline-offset: 2px;
 }
 
@@ -175,6 +185,9 @@ body {
   .citation-highlight-active {
     animation: none !important;
   }
+  .aero-companion-transition {
+    transition: none !important;
+  }
 }
 
 html.a11y-reduced-motion .ambient-motion {
@@ -185,6 +198,30 @@ html.a11y-reduced-motion .flip-card-inner {
   transition: transform 120ms ease !important;
 }
 
+html.a11y-reduced-motion .aero-companion-transition {
+  transition: none !important;
+}
+
 html.a11y-reduced-motion * {
   scroll-behavior: auto !important;
+}
+
+/* Safe-area bottom clearance so scrolled bottom-right controls clear Aqua Buddy */
+.aero-shell-safe-bottom {
+  padding-bottom: calc(2.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 768px) {
+  .aero-shell-safe-bottom {
+    padding-bottom: calc(6.75rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Hide scrollbars on horizontal pill bars while keeping touch/wheel scrolling */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

@@ -22,7 +22,7 @@ import {
 import { useStudy } from '../../context/StudyContext';
 import { Api } from '../../api/client';
 import { getThemeClasses } from '../../utils/themeTokens';
-import { renderInlineMarkdown } from '../../utils/renderInlineMarkdown';
+import { ChatTextSegment } from '../chat/ChatMessageContent';
 import type {
   ChatInlineFlashcards,
   ChatInlineQuiz,
@@ -483,11 +483,11 @@ export const StudyChatPanel: React.FC = () => {
         </button>
       );
     }
-    return <span key={idx}>{renderInlineMarkdown(seg.content)}</span>;
+    return <ChatTextSegment key={idx} text={seg.content} />;
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 min-w-0 w-full">
       {/* Grounding info bar + A3 Chat History / New Chat */}
       <div className={`${tc.cardSoft} px-4 py-3 space-y-2.5`}>
         <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -685,11 +685,9 @@ export const StudyChatPanel: React.FC = () => {
               className={`flex flex-col ${isStudent ? 'items-end' : 'items-start'}`}
             >
               <div
-                className={`max-w-[85ch] ${
+                className={`max-w-full sm:max-w-[85ch] min-w-0 ${
                   isStudent
-                    ? activeTheme === 'aero'
-                      ? 'rounded-3xl rounded-br-md px-4 py-3 text-white bg-gradient-to-b from-[#1e96e0] to-[#0569b8] shadow-md'
-                      : 'rounded-lg px-4 py-3 bg-[#dbe7ff] text-[#1c2030] border-2 border-[#1c2030] shadow-[3px_3px_0_#1c2030]'
+                    ? 'rounded-3xl rounded-br-md px-4 py-3 text-white bg-gradient-to-b from-[#1e96e0] to-[#0569b8] shadow-md'
                     : `${tc.cardSoft} px-4 sm:px-5 py-4 space-y-3 w-full`
                 }`}
               >
@@ -730,7 +728,7 @@ export const StudyChatPanel: React.FC = () => {
                   </div>
                 )}
 
-                <div className="text-base leading-relaxed whitespace-pre-line">
+                <div className="aero-chat-prose text-sm sm:text-base leading-relaxed min-w-0 break-words">
                   {msg.segments.map((seg, i) => renderSegment(seg, i))}
                 </div>
 
@@ -832,13 +830,7 @@ export const StudyChatPanel: React.FC = () => {
                 )}
 
                 {msg.followUpQuestion && (
-                  <div
-                    className={`p-3 rounded-xl text-sm font-medium ${
-                      activeTheme === 'aero'
-                        ? 'bg-[#e7f7ef] border border-[#7adca4] text-[#0c4a26]'
-                        : 'bg-[#fff7cc] border-2 border-[#1c2030] text-[#1c2030]'
-                    }`}
-                  >
+                  <div className="p-3 rounded-xl text-sm font-medium bg-[#e7f7ef] border border-[#7adca4] text-[#0c4a26]">
                     {msg.followUpQuestion}
                   </div>
                 )}
@@ -960,7 +952,7 @@ export const StudyChatPanel: React.FC = () => {
               disabled={isTyping}
               data-tour={pIdx === 0 ? 'suggested-prompt-0' : undefined}
               onClick={() => sendMessage(prompt)}
-              className={`${tc.btnSecondary} px-3.5 py-2 text-xs sm:text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`}
+              className={`${tc.btnSecondary} px-3.5 py-2 text-xs sm:text-sm text-left max-w-full whitespace-normal cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`}
             >
               {prompt}
             </button>
@@ -984,7 +976,7 @@ export const StudyChatPanel: React.FC = () => {
                 }
               }}
               placeholder={`Ask anything about ${activeCourse.title}…`}
-              className={`${tc.input} flex-1 px-3.5 py-2.5 text-base resize-none focus:outline-none`}
+              className={`${tc.input} flex-1 min-w-0 px-3.5 py-2.5 text-base resize-none focus:outline-none`}
             />
             <button
               type="submit"
@@ -997,7 +989,7 @@ export const StudyChatPanel: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="flex items-center gap-2" role="group" aria-label="How should Study Companion reply?">
+            <div className="flex flex-wrap items-center gap-2" role="group" aria-label="How should Study Companion reply?">
               <span className={`text-xs font-bold ${tc.muted}`}>Reply style:</span>
               <button
                 type="button"

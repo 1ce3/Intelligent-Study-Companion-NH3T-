@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { motion } from 'motion/react';
 import type { ThemeId } from '../../utils/sound';
 import type { MascotMood } from '../../data/tutorialSteps';
@@ -33,6 +33,12 @@ const AeroBuddySvg: React.FC<{
   reducedMotion: boolean;
   pointDir: 'left' | 'right' | 'up';
 }> = ({ mood, size, reducedMotion, pointDir }) => {
+  const uid = useId();
+  const headGradId = `aeroHeadGrad-${uid}`;
+  const bodyGradId = `aeroBodyGrad-${uid}`;
+  const glossId = `aeroGloss-${uid}`;
+  const bottomGlowId = `aeroBottomGlow-${uid}`;
+
   const isTalking = mood === 'talking';
   const isPointing = mood === 'pointing';
   const isCelebrating = mood === 'celebrating';
@@ -77,23 +83,23 @@ const AeroBuddySvg: React.FC<{
       />
       <svg viewBox="0 0 120 120" width={size} height={size} fill="none" className="relative z-10 overflow-visible">
         <defs>
-          <radialGradient id="aeroHeadGrad" cx="38%" cy="28%" r="72%">
+          <radialGradient id={headGradId} cx="38%" cy="28%" r="72%">
             <stop offset="0%" stopColor="#F0FBFF" />
             <stop offset="30%" stopColor="#9EDBFF" />
             <stop offset="72%" stopColor="#468BE6" />
             <stop offset="100%" stopColor="#2654A8" />
           </radialGradient>
-          <radialGradient id="aeroBodyGrad" cx="38%" cy="30%" r="72%">
+          <radialGradient id={bodyGradId} cx="38%" cy="30%" r="72%">
             <stop offset="0%" stopColor="#E6F8FF" />
             <stop offset="28%" stopColor="#8CCDFD" />
             <stop offset="70%" stopColor="#3D7FE0" />
             <stop offset="100%" stopColor="#214B9E" />
           </radialGradient>
-          <linearGradient id="aeroGloss" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id={glossId} x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.95" />
             <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0.06" />
           </linearGradient>
-          <radialGradient id="aeroBottomGlow" cx="50%" cy="85%" r="50%">
+          <radialGradient id={bottomGlowId} cx="50%" cy="85%" r="50%">
             <stop offset="0%" stopColor="#C4F4FF" stopOpacity="0.9" />
             <stop offset="100%" stopColor="#C4F4FF" stopOpacity="0" />
           </radialGradient>
@@ -115,13 +121,13 @@ const AeroBuddySvg: React.FC<{
         >
           <path
             d="M36 59C21 66 15 80 18 90C20 96 29 97 37 89"
-            fill="url(#aeroBodyGrad)"
+            fill={`url(#${bodyGradId})`}
             stroke="#1B3C73"
             strokeWidth="5"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
-          <ellipse cx="26" cy="76" rx="5" ry="9" transform="rotate(20 26 76)" fill="url(#aeroGloss)" opacity="0.8" />
+          <ellipse cx="26" cy="76" rx="5" ry="9" transform="rotate(20 26 76)" fill={`url(#${glossId})`} opacity="0.8" />
         </motion.g>
 
         {/* Right Arm */}
@@ -140,24 +146,24 @@ const AeroBuddySvg: React.FC<{
         >
           <path
             d="M84 59C99 66 105 80 102 90C100 96 91 97 83 89"
-            fill="url(#aeroBodyGrad)"
+            fill={`url(#${bodyGradId})`}
             stroke="#1B3C73"
             strokeWidth="5"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
-          <ellipse cx="94" cy="76" rx="5" ry="9" transform="rotate(-20 94 76)" fill="url(#aeroGloss)" opacity="0.72" />
+          <ellipse cx="94" cy="76" rx="5" ry="9" transform="rotate(-20 94 76)" fill={`url(#${glossId})`} opacity="0.72" />
         </motion.g>
 
         {/* Plump Glossy Torso (faithful to Image 1) */}
         <path
           d="M60 51C40 51 28 67 28 86C28 103 42 111 60 111C78 111 92 103 92 86C92 67 80 51 60 51Z"
-          fill="url(#aeroBodyGrad)"
+          fill={`url(#${bodyGradId})`}
           stroke="#1B3C73"
           strokeWidth="5.2"
         />
-        <ellipse cx="60" cy="98" rx="23" ry="11" fill="url(#aeroBottomGlow)" />
-        <ellipse cx="52" cy="71" rx="18" ry="13" transform="rotate(-18 52 71)" fill="url(#aeroGloss)" />
+        <ellipse cx="60" cy="98" rx="23" ry="11" fill={`url(#${bottomGlowId})`} />
+        <ellipse cx="52" cy="71" rx="18" ry="13" transform="rotate(-18 52 71)" fill={`url(#${glossId})`} />
 
         {/* Glossy Round Head */}
         <motion.g
@@ -171,9 +177,9 @@ const AeroBuddySvg: React.FC<{
           transition={{ duration: 1.1, repeat: Infinity, ease: 'easeInOut' }}
           style={{ transformOrigin: '60px 44px' }}
         >
-          <circle cx="60" cy="30" r="21.5" fill="url(#aeroHeadGrad)" stroke="#1B3C73" strokeWidth="5.2" />
-          <ellipse cx="60" cy="40" rx="14" ry="7" fill="url(#aeroBottomGlow)" />
-          <ellipse cx="55" cy="21" rx="13" ry="8.5" transform="rotate(-14 55 21)" fill="url(#aeroGloss)" />
+          <circle cx="60" cy="30" r="21.5" fill={`url(#${headGradId})`} stroke="#1B3C73" strokeWidth="5.2" />
+          <ellipse cx="60" cy="40" rx="14" ry="7" fill={`url(#${bottomGlowId})`} />
+          <ellipse cx="55" cy="21" rx="13" ry="8.5" transform="rotate(-14 55 21)" fill={`url(#${glossId})`} />
         </motion.g>
 
         {/* Talking / Celebrating Sparkles */}

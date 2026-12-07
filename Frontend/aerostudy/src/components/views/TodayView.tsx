@@ -12,6 +12,8 @@ import {
   Bell,
   Flame,
   Calendar,
+  Upload,
+  Compass,
 } from 'lucide-react';
 import {
   useStudy,
@@ -93,12 +95,6 @@ export const TodayView: React.FC = () => {
         };
 
   const heatColor = (lvl: number) => {
-    if (activeTheme === 'webcore') {
-      if (lvl >= 3) return 'bg-[#1f824c] border-[#1c2030]';
-      if (lvl === 2) return 'bg-[#4ade80] border-[#1c2030]';
-      if (lvl === 1) return 'bg-[#ffe156] border-[#1c2030]';
-      return 'bg-[#f3ede0] border-[#1c2030]/35';
-    }
     if (lvl >= 3) return 'bg-[#0e7c3e]';
     if (lvl === 2) return 'bg-[#22c55e]';
     if (lvl === 1) return 'bg-[#86efac]';
@@ -197,16 +193,10 @@ export const TodayView: React.FC = () => {
                         aria-checked={task.done}
                         aria-label={`Mark "${task.title}" as ${task.done ? 'not done' : 'done'}`}
                         onClick={() => toggleTask(task.id)}
-                        className={`mt-0.5 sm:mt-0 w-9 h-9 shrink-0 flex items-center justify-center cursor-pointer transition-transform active:scale-95 ${
-                          activeTheme === 'webcore'
-                            ? `rounded-md border-2 border-[#1c2030] ${
-                                task.done ? 'bg-[#1f824c] text-white' : 'bg-white text-transparent'
-                              }`
-                            : `rounded-full border-[1.5px] ${
-                                task.done
-                                  ? 'bg-[#158a47] border-[#0f6834] text-white shadow-sm'
-                                  : 'bg-white border-[#67bce9] text-transparent'
-                              }`
+                        className={`mt-0.5 sm:mt-0 w-9 h-9 shrink-0 flex items-center justify-center cursor-pointer transition-transform active:scale-95 rounded-full border-[1.5px] ${
+                          task.done
+                            ? 'bg-[#158a47] border-[#0f6834] text-white shadow-sm'
+                            : 'bg-white border-[#67bce9] text-transparent'
                         }`}
                       >
                         <Check size={16} strokeWidth={3} aria-hidden="true" />
@@ -285,14 +275,10 @@ export const TodayView: React.FC = () => {
               return (
                 <div key={day.short} className="flex flex-col items-center gap-1.5">
                   <div
-                    className={`w-9 h-9 flex items-center justify-center text-xs font-bold ${
-                      activeTheme === 'aero'
-                        ? done
-                          ? 'rounded-full bg-gradient-to-b from-[#3fd47c] to-[#158747] text-white shadow-sm border border-white/80'
-                          : 'rounded-full bg-white/75 text-[#38607b] border border-[#96d2f0]'
-                        : done
-                        ? 'rounded-md bg-[#ffe156] text-[#1c2030] border-2 border-[#1c2030] shadow-[2px_2px_0_#1c2030]'
-                        : 'rounded-md bg-[#f3ede0] text-[#555c72] border-2 border-[#1c2030]'
+                    className={`w-9 h-9 flex items-center justify-center text-xs font-bold rounded-full ${
+                      done
+                        ? 'bg-gradient-to-b from-[#3fd47c] to-[#158747] text-white shadow-sm border border-white/80'
+                        : 'bg-white/75 text-[#38607b] border border-[#96d2f0]'
                     }`}
                   >
                     {done ? (
@@ -536,19 +522,67 @@ export const TodayView: React.FC = () => {
         </div>
 
         {courses.length === 0 ? (
-          <div className={`${tc.card} p-8 text-center space-y-3`}>
-            <p className="font-bold text-lg">No notebooks yet — your desk is fresh and ready!</p>
-            <p className={`text-sm ${tc.muted} max-w-md mx-auto`}>
-              Create your first course notebook to start uploading files, asking questions, and building your Knowledge Graph.
-            </p>
-            <button
-              type="button"
-              onClick={handleOpenNewNotebook}
-              className={`${tc.btnPrimary} hit-target px-5 py-2.5 text-sm inline-flex items-center gap-2 cursor-pointer`}
-            >
-              <Plus size={16} aria-hidden="true" />
-              Create your first notebook
-            </button>
+          <div className={`${tc.card} p-5 sm:p-7 space-y-5`}>
+            <div className="text-center space-y-1.5 max-w-xl mx-auto">
+              <p className={`${tc.heading} text-lg sm:text-xl`}>
+                Choose how you want to start your first notebook
+              </p>
+              <p className={`text-xs sm:text-sm ${tc.muted}`}>
+                Bring your school materials or jump straight into learning any skill—you can mix both anytime.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="rounded-2xl bg-gradient-to-b from-[#eaf7ff] to-[#dff2ff]/80 border border-[#7cc6ec] p-4 flex flex-col justify-between gap-3.5">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="w-9 h-9 rounded-full bg-white/90 border border-[#7cc6ec] text-[#0284c7] flex items-center justify-center shrink-0">
+                      <Upload size={17} aria-hidden="true" />
+                    </span>
+                    <span className={`${tc.badgeAccent} px-2.5 py-0.5 text-[11px]`}>Class course</span>
+                  </div>
+                  <h3 className="font-extrabold text-sm sm:text-base text-[#053559]">
+                    Upload Class Slides/PDF
+                  </h3>
+                  <p className={`text-xs leading-relaxed ${tc.muted}`}>
+                    Drop lecture PDFs, DOCX notes, or a syllabus for 0-token roadmaps, cited chat answers, and active recall.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleOpenNewNotebook}
+                  className={`${tc.btnPrimary} hit-target w-full px-4 py-2.5 text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer`}
+                >
+                  <Plus size={15} aria-hidden="true" />
+                  <span>Create class notebook</span>
+                </button>
+              </div>
+
+              <div className="rounded-2xl bg-gradient-to-b from-[#ebfdf2] to-[#dcfce7]/80 border border-[#6ee7a0] p-4 flex flex-col justify-between gap-3.5">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="w-9 h-9 rounded-full bg-white/90 border border-[#6ee7a0] text-[#15803d] flex items-center justify-center shrink-0">
+                      <Compass size={17} aria-hidden="true" />
+                    </span>
+                    <span className={`${tc.badgeSuccess} px-2.5 py-0.5 text-[11px]`}>Zero files</span>
+                  </div>
+                  <h3 className="font-extrabold text-sm sm:text-base text-[#0c4a26]">
+                    Self-Study Any Skill (No Files Needed)
+                  </h3>
+                  <p className={`text-xs leading-relaxed ${tc.muted}`}>
+                    Learn a language, coding, or a new subject from scratch with a structured roadmap, flashcards, and quizzes.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleOpenNewNotebook}
+                  className={`${tc.btnGreen} hit-target w-full px-4 py-2.5 text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 cursor-pointer`}
+                >
+                  <Plus size={15} aria-hidden="true" />
+                  <span>Start self-study notebook</span>
+                </button>
+              </div>
+            </div>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -628,26 +662,24 @@ export const TodayView: React.FC = () => {
       );
     }
 
-    if (activeTheme === 'aero') {
-      const leftWidgets = dashboardWidgets
-        .map((wid, idx) => ({ wid, idx }))
-        .filter((x) => WIDE_WIDGETS.includes(x.wid));
-      const rightWidgets = dashboardWidgets
-        .map((wid, idx) => ({ wid, idx }))
-        .filter((x) => !WIDE_WIDGETS.includes(x.wid));
+    const leftWidgets = dashboardWidgets
+      .map((wid, idx) => ({ wid, idx }))
+      .filter((x) => WIDE_WIDGETS.includes(x.wid));
+    const rightWidgets = dashboardWidgets
+      .map((wid, idx) => ({ wid, idx }))
+      .filter((x) => !WIDE_WIDGETS.includes(x.wid));
 
-      if (leftWidgets.length > 0 && rightWidgets.length > 0) {
-        return (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <div className="lg:col-span-7 space-y-6">
-              {leftWidgets.map(({ wid, idx }) => renderWidget(wid, idx))}
-            </div>
-            <div className="lg:col-span-5 space-y-6">
-              {rightWidgets.map(({ wid, idx }) => renderWidget(wid, idx))}
-            </div>
+    if (leftWidgets.length > 0 && rightWidgets.length > 0) {
+      return (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="lg:col-span-7 space-y-6">
+            {leftWidgets.map(({ wid, idx }) => renderWidget(wid, idx))}
           </div>
-        );
-      }
+          <div className="lg:col-span-5 space-y-6">
+            {rightWidgets.map(({ wid, idx }) => renderWidget(wid, idx))}
+          </div>
+        </div>
+      );
     }
 
     return (
@@ -681,8 +713,6 @@ export const TodayView: React.FC = () => {
               <h1 className={`${tc.heading} text-2xl sm:text-3xl leading-tight`}>
                 {courses.length === 0
                   ? `Welcome, ${fullName}! Let’s create your first course notebook.`
-                  : activeTheme === 'webcore'
-                  ? `Ready to study, ${fullName}? Let’s take it one calm step at a time.`
                   : `Good evening, ${fullName}. Let’s take today one step at a time.`}
               </h1>
               <p className={`${tc.muted} text-base leading-relaxed`}>

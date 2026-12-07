@@ -6,6 +6,16 @@ import { getThemeClasses } from '../../utils/themeTokens';
 import { MascotCharacter, MASCOT_META } from '../mascot/MascotCharacters';
 import type { GuideVariant } from '../../data/tutorialSteps';
 
+// Server only enforces >= 8 chars (server.js WEAK_PASSWORD); the rest is guidance, not a rule.
+export function scorePassword(pw: string): { score: 0 | 1 | 2 | 3; label: string } {
+  if (pw.length < 8) return { score: 0, label: `Too short: ${8 - pw.length} more character${pw.length === 7 ? '' : 's'} needed` };
+  const kinds = [/[a-zA-Z]/, /\d/, /[^a-zA-Z\d]/].filter((re) => re.test(pw)).length;
+  const points = kinds + (pw.length >= 12 ? 1 : 0);
+  if (points <= 1) return { score: 1, label: 'Weak: add numbers or a symbol' };
+  if (points === 2) return { score: 2, label: 'Okay: a symbol or more length makes it stronger' };
+  return { score: 3, label: 'Strong password' };
+}
+
 export const SignInView: React.FC = () => {
   const { activeTheme, signIn, enterGuestMode, reducedMotion } = useStudy();
   const [accountMode, setAccountMode] = useState<'signup' | 'login'>('login');
@@ -20,7 +30,9 @@ export const SignInView: React.FC = () => {
   const detailedRadioRef = useRef<HTMLButtonElement | null>(null);
 
   const tc = getThemeClasses(activeTheme);
-  const mascot = MASCOT_META[activeTheme];
+  const mascot = MASCOT_META.aero;
+
+  const passwordStrength = password ? scorePassword(password) : null;
 
   const switchMode = (next: 'signup' | 'login') => {
     setAccountMode(next);
@@ -47,10 +59,7 @@ export const SignInView: React.FC = () => {
     }
   };
 
-  const selectedCardStyle =
-    activeTheme === 'webcore'
-      ? 'bg-[#fffbe6] border-2 border-[#274bb3] shadow-[3px_3px_0_#1c2030]'
-      : 'bg-[#e6f6ff] border-2 border-[#0070c9] shadow-sm';
+  const selectedCardStyle = 'bg-[#e6f6ff] border-2 border-[#0070c9] shadow-sm';
 
   return (
     <div className="min-h-[82vh] flex items-center justify-center px-4 py-8">
@@ -58,23 +67,14 @@ export const SignInView: React.FC = () => {
         initial={reducedMotion ? false : { opacity: 0, transform: 'scale(0.98) translateY(8px)' }}
         animate={{ opacity: 1, transform: 'scale(1) translateY(0px)' }}
         transition={{ duration: 0.25, ease: [0.23, 1, 0.32, 1] }}
-        className={`w-full max-w-xl ${
-          activeTheme === 'webcore' ? 'webcore-window' : `${tc.card} p-6 sm:p-8`
-        }`}
+        className={`w-full max-w-xl ${tc.card} p-6 sm:p-8`}
       >
-        {activeTheme === 'webcore' && (
-          <div className="webcore-titlebar px-4 py-2.5 flex items-center justify-between">
-            <span className="webcore-pixel text-xs">WELCOME_LOGON.APP — STUDYOS '99</span>
-            <span className="text-xs font-bold">★</span>
-          </div>
-        )}
-
-        <div className={activeTheme === 'webcore' ? 'p-6 sm:p-7 space-y-6' : 'space-y-6'}>
+        <div className="space-y-6">
           {/* Mascot Greeting Header — student-facing only, no developer badges (WP7.3) */}
           <div className="flex items-center gap-4">
             <div className="shrink-0">
               <MascotCharacter
-                theme={activeTheme}
+                theme="aero"
                 mood="talking"
                 size={88}
                 reducedMotion={reducedMotion}
@@ -123,7 +123,7 @@ export const SignInView: React.FC = () => {
               {accountMode === 'signup' && (
                 <div className="space-y-1 sm:col-span-2">
                   <label htmlFor="signin-name" className="text-xs font-bold block">
-                    Your name
+                    Display name
                   </label>
                   <input
                     id="signin-name"
@@ -133,10 +133,14 @@ export const SignInView: React.FC = () => {
                     required
                     maxLength={40}
                     value={name}
-                    placeholder="Type your name"
+                    placeholder="e.g. Alex Rivera"
+                    aria-describedby="signin-name-hint"
                     onChange={(e) => setName(e.target.value)}
                     className={`${tc.input} w-full px-3.5 py-2.5 text-base`}
                   />
+                  <p id="signin-name-hint" className={`text-[11px] leading-snug ${tc.muted}`}>
+                    Shown on your Today greeting and Study Groups.
+                  </p>
                 </div>
               )}
 
@@ -168,11 +172,47 @@ export const SignInView: React.FC = () => {
                   type="password"
                   required
                   minLength={accountMode === 'signup' ? 8 : undefined}
+                  aria-describedby={accountMode === 'signup' ? 'signin-password-hint' : undefined}
                   value={password}
                   placeholder={accountMode === 'signup' ? 'At least 8 characters' : 'Your password'}
                   onChange={(e) => setPassword(e.target.value)}
                   className={`${tc.input} w-full px-3.5 py-2.5 text-base`}
                 />
+                {accountMode === 'signup' && (
+                  <div id="signin-password-hint" className="space-y-1.5 pt-0.5">
+                    <p className={`text-[11px] leading-snug ${tc.muted}`}>
+                      Use at least 8 characters — mix letters, numbers, and a symbol for a stronger password.
+                    </p>
+                    {password.length > 0 && (
+                      <div className="space-y-1" aria-live="polite">
+                        <div className="grid grid-cols-3 gap-1" aria-hidden="true">
+                          {[1, 2, 3].map((step) => {
+                            const score = passwordStrength?.score ?? 0;
+                            const activeColor =
+                              score >= 3
+                                ? 'bg-[#16984f]'
+                                : score === 2
+                                ? 'bg-[#d97706]'
+                                : score === 1
+                                ? 'bg-[#dc2626]'
+                                : 'bg-[#bae6fd]';
+                            return (
+                              <span
+                                key={step}
+                                className={`h-1.5 rounded-full transition-colors ${
+                                  score >= step ? activeColor : 'bg-[#0e6096]/15'
+                                }`}
+                              />
+                            );
+                          })}
+                        </div>
+                        {passwordStrength?.label && (
+                          <p className={`text-[11px] font-bold ${tc.muted}`}>{passwordStrength.label}</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 

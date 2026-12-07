@@ -147,6 +147,7 @@ interface LocalUiState {
   reducedMotion?: boolean;
   largeText?: boolean;
   soundEnabled?: boolean;
+  companionTucked?: boolean;
 }
 
 interface StudyContextValue {
@@ -349,6 +350,8 @@ interface StudyContextValue {
   setLargeText: (val: boolean) => void;
   soundEnabled: boolean;
   setSoundEnabled: (val: boolean) => void;
+  companionTucked: boolean;
+  setCompanionTucked: (val: boolean) => void;
   playClick: (kind?: 'click' | 'flip' | 'success' | 'pop') => void;
 }
 
@@ -582,6 +585,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
   const [largeText, setLargeText] = useState<boolean>(() => Boolean(initialUi.largeText));
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => Boolean(initialUi.soundEnabled));
+  const [companionTucked, setCompanionTucked] = useState<boolean>(() => Boolean(initialUi.companionTucked));
 
   const activeTheme = theme;
   const activeCourse = courses.find((c) => c.id === activeCourseId) ?? (courses.length > 0 ? courses[0] : null);
@@ -627,6 +631,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       reducedMotion,
       largeText,
       soundEnabled,
+      companionTucked,
     };
     try {
       localStorage.setItem(UI_STORAGE_KEY, JSON.stringify(ui));
@@ -648,6 +653,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     reducedMotion,
     largeText,
     soundEnabled,
+    companionTucked,
   ]);
 
   // ── loading from backend ──
@@ -2701,6 +2707,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         setLargeText,
         soundEnabled,
         setSoundEnabled,
+        companionTucked,
+        setCompanionTucked,
         playClick,
       }}
     >
