@@ -70,6 +70,8 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     questionBank: {},      // userId -> { [courseLower]: { source_hash, updated_at, items[] } }
     adaptiveQuizzes: {},   // quizSessionId -> { userId, id, course, ... }
     diagnostics: {},       // diagId -> { userId, id, course_id, ... }
+    dismissedConcepts: {}, // userId -> string[] (normalized terms hidden from auto-highlight)
+    conceptRatings: {},    // 'global' -> { [normalizedTerm]: { helpful, not_a_concept, voters[] } }
   };
 
   if (persistFilePath) {
@@ -97,6 +99,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     sessionPlans: (v) => v.userId,
     adaptiveQuizzes: (v) => v.userId,
     diagnostics: (v) => v.userId,
+    conceptRatings: () => null,
   };
   const ARRAY_BUCKETS = { chunks: 'user_id', communityShares: 'author_id' };
   const NEVER_PERSIST = new Set(['calendarConns']);
@@ -1039,8 +1042,87 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       if (!found) return null;
       found.folder = folder || null;
       found.updated = new Date().toISOString().slice(0, 10);
-      await flush();
+      await flush('chatMetas', userId);
       return { ...found };
+    },
+    async setChatSocraticState(userId, sessionId, socratic) {
+      if (!userId || !sessionId || !socratic) return null;
+      const list = arrOf(state.chatMetas, userId);
+      let found = list.find((c) => String(c.id) === String(sessionId));
+      if (!found) {
+        found = {
+          id: String(sessionId),
+          title: 'Study chat',
+          folder: null,
+          updated: new Date().toISOString().slice(0, 10),
+          created_at: new Date().toISOString(),
+        };
+        list.unshift(found);
+      }
+      found.socratic = {
+        hintLevel: Math.max(0, Math.min(3, Number(socratic.hintLevel ?? 0))),
+        turnCount: Math.max(0, Number(socratic.turnCount ?? 0)),
+      };
+      await flush('chatMetas', userId);
+      return { ...found.socratic };
+    },
+    async recordConceptHighlightFeedback(userId, { term, rating = 'not_a_concept' } = {}) {
+      const cleanTerm = String(term || '').normalize('NFC').trim();
+      const normKey = cleanTerm.toLowerCase().replace(/\s+/g, ' ');
+      if (!normKey || normKey.length < 2) return null;
+      const isBad = rating !== 'helpful';
+
+      // 1. Per-user suppression list (hide immediately if rated 'not_a_concept'; unhide if rated 'helpful')
+      const userList = arrOf(state.dismissedConcepts, userId);
+      const idx = userList.indexOf(normKey);
+      if (isBad && idx === -1) {
+        userList.push(normKey);
+        if (userList.length > 300) userList.shift();
+        await flush('dismissedConcepts', userId);
+      } else if (!isBad && idx >= 0) {
+        userList.splice(idx, 1);
+        await flush('dismissedConcepts', userId);
+      }
+
+      // 2. Compact global tally (1 vote per user per term; auto-suppresses globally at >= 3 net bad votes)
+      if (!state.conceptRatings.global || typeof state.conceptRatings.global !== 'object') {
+        state.conceptRatings.global = {};
+      }
+      const tally = (state.conceptRatings.global[normKey] ||= { helpful: 0, not_a_concept: 0, voters: {} });
+      const prevVote = tally.voters?.[userId];
+      if (prevVote !== rating) {
+        if (prevVote === 'helpful') tally.helpful = Math.max(0, tally.helpful - 1);
+        if (prevVote === 'not_a_concept') tally.not_a_concept = Math.max(0, tally.not_a_concept - 1);
+        if (isBad) tally.not_a_concept += 1;
+        else tally.helpful += 1;
+        tally.voters = { ...(tally.voters || {}), [userId]: rating };
+        await flush('conceptRatings', 'global');
+      }
+
+      const globallySuppressed = tally.not_a_concept >= 3 && tally.not_a_concept > tally.helpful;
+      return {
+        term: cleanTerm,
+        normalized: normKey,
+        rating: isBad ? 'not_a_concept' : 'helpful',
+        hidden_for_user: isBad,
+        globally_suppressed: globallySuppressed,
+        counts: { helpful: tally.helpful, not_a_concept: tally.not_a_concept },
+      };
+    },
+    async getSuppressedConceptTerms(userId) {
+      const out = new Set();
+      if (userId && Array.isArray(state.dismissedConcepts[userId])) {
+        for (const t of state.dismissedConcepts[userId]) out.add(String(t).toLowerCase());
+      }
+      const globalMap = state.conceptRatings?.global;
+      if (globalMap && typeof globalMap === 'object') {
+        for (const [term, stats] of Object.entries(globalMap)) {
+          if (stats && Number(stats.not_a_concept || 0) >= 3 && Number(stats.not_a_concept || 0) > Number(stats.helpful || 0)) {
+            out.add(term.toLowerCase());
+          }
+        }
+      }
+      return out;
     },
     async recordFeedback(userId, entry) {
       const bucketKey = userId || 'guest';

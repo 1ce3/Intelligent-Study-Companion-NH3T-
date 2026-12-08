@@ -136,10 +136,10 @@ export function computeUpcomingReminders(events = [], { todayStr = formatLocalDa
         urgency: diffDays <= 1 ? 'high' : 'medium',
         message:
           diffDays === 0
-            ? `${ev.title} is today at ${ev.time || '09:00'}`
+            ? `Today at ${ev.time || '09:00'}`
             : diffDays === 1
-              ? `Reminder (1 day ahead): ${ev.title} tomorrow at ${ev.time || '09:00'}`
-              : `Reminder (${diffDays} days ahead): ${ev.title} on ${ev.date}`,
+              ? `Tomorrow at ${ev.time || '09:00'}`
+              : `In ${diffDays} days (${ev.date} · ${ev.time || '09:00'})`,
       });
     }
   }

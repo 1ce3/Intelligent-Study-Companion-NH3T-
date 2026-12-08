@@ -489,23 +489,8 @@ export async function runAgentChatTurn({
                 concepts: analysis.concept_highlights,
                 known_matches: analysis.known_matches || [],
               });
-              if (inNotebook && knowledgeGraphEngine && typeof knowledgeGraphEngine.ingestNodeWithAutoLinks === 'function') {
-                const topConcepts = analysis.concept_highlights.slice(0, 3);
-                Promise.all(
-                  topConcepts.map((c) =>
-                    knowledgeGraphEngine.ingestNodeWithAutoLinks({
-                      userId,
-                      courseTag,
-                      node: {
-                        id: slugifyConceptId(c.term),
-                        title: c.term,
-                        content: c.short_explanation || '',
-                        node_type: 'concept',
-                      },
-                    }).catch(() => {})
-                  )
-                ).catch(() => {});
-              }
+              // Highlights are discovery-only: NEVER auto-add to Notes or Knowledge Graph.
+              // Concepts are persisted only when the student explicitly saves them or completes a lesson summary.
             }
             if (analysis?.in_lesson_quick_check) {
               sseWriter.emitUIWidget('in_lesson_quick_check', {

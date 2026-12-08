@@ -459,8 +459,15 @@ export function extractTfIdfConcepts(
     }
   }
 
+  // Vietnamese detection: Vietnamese syllables are 4–7 chars individually (e.g. "chuyển", "nghĩa", "tuyến")
+  // and are meaningless alone — NEVER highlight standalone Vietnamese syllables via single-word TF-IDF!
+  const VI_DIACRITIC_RE = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
+  const isVietnameseProse = VI_DIACRITIC_RE.test(cleanProse);
+
   for (const [word, tf] of termFreq.entries()) {
     if (candidateScores.has(word) || phraseSubWords.has(word)) continue;
+    // Never emit isolated single-syllable Vietnamese words as "concepts" (must be compound phrase / bold / known!)
+    if (isVietnameseProse && !word.includes(' ') && (VI_DIACRITIC_RE.test(word) || word.length <= 7)) continue;
     // Skip standalone English gerunds/participles/adverbs (e.g. "applying", "running", "quickly")
     if (/(?:ing|ed|ly)$/i.test(word) && !/^(?:string|spring|ring|king|wing|thing|seed|feed|speed|grid)$/i.test(word)) continue;
     const inCorpus = corpusSet.has(word);
@@ -934,9 +941,15 @@ export function createConceptHighlighter({
         maxTerms: 10,
       });
 
+      const suppressedTerms =
+        featureStore && typeof featureStore.getSuppressedConceptTerms === 'function'
+          ? await featureStore.getSuppressedConceptTerms(userId).catch(() => new Set())
+          : new Set();
+
       const newMatcher = new AhoCorasickMatcher();
       for (const cand of tfidfCandidates) {
         const lower = cand.term.toLowerCase();
+        if (suppressedTerms.has(lower)) continue;
         const variants = expandMorphologicalVariants(cand.term);
         const alreadyKnown = variants.some((v) => knownVariantSet.has(v));
         const alreadyHighlighted = sessState && sessState.highlightedTerms.has(lower);

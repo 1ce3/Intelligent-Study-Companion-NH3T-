@@ -299,15 +299,27 @@ export function createApiRoutes({ storage, config, lessonRoadmap = null }) {
       if (!s) throw bad('Source not found', 404);
       if (!raw) return s;
       if (!s.file) throw bad('The original file is not stored for this source', 404);
-      ctx.res.writeHead(200, {
+      const etag = `"src-${s.id}-${s.file.length}"`;
+      const ifNoneMatch = String(ctx.req.headers['if-none-match'] || '').trim();
+      const baseHeaders = {
         'Content-Type': s.mime_type || 'application/octet-stream',
-        'Content-Length': s.file.length,
         'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(s.name)}`,
         'X-Content-Type-Options': 'nosniff',
         // CSP `sandbox` makes Chromium refuse to run its PDF viewer (blank iframe). PDFs are signature-checked on
         // upload (source_upload.js) and the viewer is sandboxed by the browser, so they only get frame-ancestors.
         'Content-Security-Policy': s.mime_type === 'application/pdf' ? "frame-ancestors 'self'" : "default-src 'none'; sandbox",
-        'Cache-Control': 'private, no-store',
+        'ETag': etag,
+        'Cache-Control': 'private, max-age=86400',
+        'Vary': 'Cookie',
+      };
+      if (ifNoneMatch === etag) {
+        ctx.res.writeHead(304, baseHeaders);
+        ctx.res.end();
+        return undefined;
+      }
+      ctx.res.writeHead(200, {
+        ...baseHeaders,
+        'Content-Length': s.file.length,
       });
       ctx.res.end(s.file);
       return undefined;

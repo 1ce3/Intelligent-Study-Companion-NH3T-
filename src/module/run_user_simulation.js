@@ -289,3 +289,99 @@ test('Journey 9 & 10: Metered background LLM (0 charge on error, fallback at 0 q
   assert.deepEqual((await reloaded.listEvents(uid)).map((e) => e.title), ['MissedWrite']);
   assert.equal((await reloaded.getUserStreak(uid)).current_streak, 2);
 });
+
+test('Journey 11 & 12: VI Highlighter discipline, concept dismiss/global suppression, STEM EN<->VI expander, cached Vision OCR & Security Hardening', async () => {
+  const { expandCrossLanguageQuery } = await import('./i18n/stem_glossary.js');
+  const { parseCookies } = await import('./session_auth.js');
+  const { extractTfIdfConcepts } = await import('./knowledge_graph/concept_highlighter.js');
+
+  // 11a: Malformed cookie % encoding must never throw URIError
+  assert.doesNotThrow(() => parseCookies('bad=%E0%A4%A; sc_session=ok'));
+  assert.equal(parseCookies('bad=%E0%A4%A; sc_session=ok').sc_session, 'ok');
+
+  // 11b: Vietnamese highlighter drops isolated single syllables ("chuyển", "nghĩa", "tuyến") while keeping bold compound terms
+  const viReply = 'Trong chuyển động cong, **gia tốc tiếp tuyến** đặc trưng cho sự thay đổi độ lớn vận tốc, còn **gia tốc pháp tuyến** hướng vào bề lõm quỹ đạo. Nghĩa là tuyến chuyển thành phần này luôn vuông góc.';
+  const viTerms = extractTfIdfConcepts(viReply, { maxTerms: 10 }).map((c) => c.term.toLowerCase());
+  assert.ok(viTerms.some((t) => t.includes('gia tốc tiếp tuyến')), `Expected compound VI term, got ${JSON.stringify(viTerms)}`);
+  assert.ok(!viTerms.includes('chuyển') && !viTerms.includes('nghĩa') && !viTerms.includes('tuyến'), `Single VI syllables must not be extracted: ${JSON.stringify(viTerms)}`);
+
+  // 11c: 0-token EN<->VI STEM glossary expansion
+  const enExp = expandCrossLanguageQuery('Explain tangential acceleration and centripetal acceleration');
+  assert.ok(enExp.expandedQuery.includes('gia tốc tiếp tuyến'), `Expected VI expansion: ${enExp.expandedQuery}`);
+  const viExp = expandCrossLanguageQuery('Giải thích gia tốc tiếp tuyến và động lượng');
+  assert.ok(viExp.expandedQuery.includes('tangential acceleration'), `Expected EN expansion: ${viExp.expandedQuery}`);
+
+  // 12: Full HTTP test for Concept Dismiss/Global Suppression, Security Headers, Vision OCR caching + IDOR, and PDF ETag
+  let visionCalls = 0;
+  await withSimulatedApp((req) => {
+    const msgs = req?.messages || req?.body?.messages || [];
+    const hasImg = msgs.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url'));
+    if (hasImg) {
+      visionCalls += 1;
+      return { text: 'Công thức ném xiên: $R = \\frac{v_0^2 \\sin(2\\alpha)}{g}$' };
+    }
+    return { text: 'In physics, **centripetal acceleration** keeps an object on a circular path.' };
+  }, async ({ app }) => {
+    const u1 = await signUp(app.appUrl, 'sec1@test.edu', 'An');
+    const u2 = await signUp(app.appUrl, 'sec2@test.edu', 'Binh');
+    const u3 = await signUp(app.appUrl, 'sec3@test.edu', 'Chi');
+
+    // Security headers check
+    const healthRes = await fetch(`${app.appUrl}/api/v1/health`);
+    assert.equal(healthRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(healthRes.headers.get('x-frame-options'), 'SAMEORIGIN');
+    assert.equal(healthRes.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+
+    // Concept feedback + global suppression at >=3 unique voters
+    const f1 = await call(app.appUrl, 'POST', '/api/concepts/feedback', { cookie: u1.cookie, body: { term: 'NoiseWord', rating: 'not_a_concept' } });
+    assert.equal(f1.status, 200);
+    assert.equal(f1.json.hidden_for_user, true);
+    assert.equal(f1.json.globally_suppressed, false);
+    await call(app.appUrl, 'POST', '/api/concepts/dismiss', { cookie: u2.cookie, body: { term: 'NoiseWord' } });
+    const f3 = await call(app.appUrl, 'POST', '/api/concepts/dismiss', { cookie: u3.cookie, body: { term: 'NoiseWord' } });
+    assert.equal(f3.json.globally_suppressed, true);
+
+    // Upload a tiny source for u1, check PDF/file ETag + 304, then test Vision OCR + IDOR + 0-token cache
+    const nb = await call(app.appUrl, 'POST', '/api/courses', { cookie: u1.cookie, body: { name: 'Physics' } });
+    const src = await app.storage.createSource(u1.user.id, {
+      course: { course_id: nb.json.id, name: 'Physics' },
+      fileName: 'slide.txt',
+      fileType: 'txt',
+      mimeType: 'text/plain',
+      bytes: Buffer.from('47'),
+      pages: ['47'],
+    });
+    const raw1 = await fetch(`${app.appUrl}/api/sources/${src.id}/content?format=file`, { headers: { Cookie: u1.cookie } });
+    assert.equal(raw1.status, 200);
+    const etag = raw1.headers.get('etag');
+    assert.ok(etag, 'Expected ETag header on source file download');
+    assert.match(raw1.headers.get('cache-control') || '', /max-age=86400/);
+    const raw304 = await fetch(`${app.appUrl}/api/sources/${src.id}/content?format=file`, { headers: { Cookie: u1.cookie, 'If-None-Match': etag } });
+    assert.equal(raw304.status, 304);
+
+    // Vision OCR rejects bad image & cross-user IDOR (u2 -> 404)
+    const badImg = await call(app.appUrl, 'POST', `/api/sources/${src.id}/pages/1/ocr`, { cookie: u1.cookie, body: { image_data_url: 'javascript:alert(1)' } });
+    assert.equal(badImg.status, 400);
+    const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const idorOcr = await call(app.appUrl, 'POST', `/api/sources/${src.id}/pages/1/ocr`, { cookie: u2.cookie, body: { image_data_url: tinyPng } });
+    assert.equal(idorOcr.status, 404);
+
+    // Vision OCR executes once and caches on 2nd call (0 LLM tokens!)
+    const ocr1 = await call(app.appUrl, 'POST', `/api/sources/${src.id}/pages/1/ocr`, { cookie: u1.cookie, body: { image_data_url: tinyPng } });
+    assert.equal(ocr1.status, 200);
+    assert.equal(ocr1.json.cached, false);
+    assert.match(ocr1.json.text, /^\[Vision OCR\]/);
+    assert.equal(visionCalls, 1);
+
+    const ocr2 = await call(app.appUrl, 'POST', `/api/sources/${src.id}/pages/1/ocr`, { cookie: u1.cookie, body: { image_data_url: tinyPng } });
+    assert.equal(ocr2.status, 200);
+    assert.equal(ocr2.json.cached, true);
+    assert.equal(visionCalls, 1, 'Second Vision OCR call must return cached text with 0 LLM calls');
+
+    // Highlights must NOT auto-insert nodes into Knowledge Graph on chat turn!
+    const chatRes = await chat(app.appUrl, 'sess_no_kg', { course_tag: 'Physics', message: 'Explain centripetal acceleration' }, u1.cookie);
+    assert.equal(chatRes.status, 200);
+    const graphRes = await call(app.appUrl, 'GET', `/api/courses/${nb.json.id}/graph`, { cookie: u1.cookie });
+    assert.equal((graphRes.json?.nodes || []).length, 0, 'Auto-highlights must NOT silently pollute Knowledge Graph');
+  });
+});

@@ -976,6 +976,51 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
       return rows.length > 0;
     },
 
+    /** Replaces one source page's extracted text (e.g. cached Vision OCR) and refreshes its RAG chunks atomically. */
+    async updateSourcePageText(userId, sourceId, pageNumber, text) {
+      if (!UUID_RE.test(String(sourceId))) return false;
+      const pNum = Math.floor(Number(pageNumber));
+      if (!Number.isFinite(pNum) || pNum < 1) return false;
+      const cleanText = String(text || '').trim();
+      return withTransaction(async (client) => {
+        const srcRows = await client.query(
+          `SELECT source_id, course_tag, file_name FROM sources WHERE user_id = $1 AND source_id = $2`,
+          [userId, sourceId]
+        );
+        if (!srcRows.rows[0]) return false;
+        const src = srcRows.rows[0];
+        await client.query(
+          `INSERT INTO source_pages (source_id, user_id, page_number, text)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (source_id, page_number) DO UPDATE SET text = EXCLUDED.text`,
+          [sourceId, userId, pNum, cleanText]
+        );
+        const docRows = await client.query(
+          `SELECT document_id FROM documents WHERE user_id = $1 AND source_id = $2 LIMIT 1`,
+          [userId, sourceId]
+        );
+        if (docRows.rows[0]) {
+          const docId = docRows.rows[0].document_id;
+          await client.query(
+            `DELETE FROM document_chunks WHERE user_id = $1 AND document_id = $2 AND page_number = $3`,
+            [userId, docId, pNum]
+          );
+          if (cleanText) {
+            const pageChunks = chunkDocumentPages([cleanText], { maxChunkChars: 650, overlapChars: 100 });
+            if (pageChunks.length > 0) {
+              await client.query(
+                `INSERT INTO document_chunks (document_id, user_id, course_tag, file_name, page_number, content_text)
+                 SELECT $1, $2, $3, $4, $5, t
+                 FROM unnest($6::text[]) AS u(t)`,
+                [docId, userId, src.course_tag || 'GENERAL', src.file_name, pNum, pageChunks.map((c) => c.content_text)]
+              );
+            }
+          }
+        }
+        return true;
+      });
+    },
+
     /** → {id, name, type, mime_type, byte_size, pages:[{page, text}]} | null.  withFile adds `file` (Buffer). */
     async getSourceContent(userId, sourceId, { withFile = false } = {}) {
       if (!UUID_RE.test(String(sourceId))) return null;

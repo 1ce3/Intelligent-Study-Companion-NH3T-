@@ -301,7 +301,8 @@ export function buildWeeklyDraft({
 
   const days = Array.from({ length: PLAN_DAYS }, (_, i) => addDaysToDateStr(todayStr, i));
   const planEndExclusive = addDaysToDateStr(todayStr, PLAN_DAYS);
-  const currentMinutes = nowMinutes ?? (new Date().getHours() * 60 + new Date().getMinutes() + 1);
+  const currentMinutes =
+    nowMinutes ?? (todayStr === formatLocalDate() ? (new Date().getHours() * 60 + new Date().getMinutes() + 1) : 0);
 
   const selectedIdSet = new Set((selectedCourseIds || []).map(String));
   const hasExplicitFilter = selectedIdSet.size > 0 || Boolean(courseFilter);

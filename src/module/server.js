@@ -31,6 +31,7 @@ import { createToolRegistry } from './tool_registry/core_tool_handlers.js';
 import { createKnowledgeGraphEngine } from './knowledge_graph/auto_linker.js';
 import { createConceptHighlighter } from './knowledge_graph/concept_highlighter.js';
 import { compressChunkForQuery } from './rag/text_compressor.js';
+import { expandCrossLanguageQuery } from './i18n/stem_glossary.js';
 import { formatRoadmapForSystemPrompt, assessRoadmapScheduleDrift } from './roadmap/roadmap_generator.js';
 import {
   buildAdaptiveLearnerProfile,
@@ -113,13 +114,13 @@ function fail(res, status, errorCode, message) {
   sendJson(res, status, { error: message, error_code: errorCode, message });
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, { maxBytes = MAX_BODY_BYTES } = {}) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on('data', (c) => {
       size += c.length;
-      if (size > MAX_BODY_BYTES) {
+      if (size > maxBytes) {
         reject(Object.assign(new Error('Request body too large'), { statusCode: 413 }));
         req.destroy();
         return;
@@ -214,8 +215,43 @@ export function createAppServer({
   });
   const secret = sessionSecret || randomBytes(32).toString('hex');
   const loginLimiter = createLoginLimiter();
+  const signupLimiter = createLoginLimiter({ max: 20, windowMs: 15 * 60 * 1000 });
+  const clientIpOf = (req) => String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket?.remoteAddress || 'unknown';
   const chatRateLimiter = createPerUserRateLimiter({ cachePort: cache, maxRequests: chatRateLimitMax, windowSeconds: 60 });
-  const sessionUserId = (req) => verifySessionToken(parseCookies(req.headers.cookie)[SESSION_COOKIE], secret);
+  // Verified session cache (60s TTL): prevents deleted-user stale cookies from causing 500/FK errors
+  const verifiedUserCache = new Map(); // userId -> expiresAtMs
+  async function resolveVerifiedSessionUser(req, res) {
+    const rawUid = verifySessionToken(parseCookies(req.headers.cookie)[SESSION_COOKIE], secret);
+    if (!rawUid) {
+      req._verifiedUserId = null;
+      return null;
+    }
+    const nowMs = Date.now();
+    const cachedExp = verifiedUserCache.get(rawUid);
+    if (cachedExp && cachedExp > nowMs) {
+      req._verifiedUserId = rawUid;
+      return rawUid;
+    }
+    if (typeof storage.getUserById === 'function') {
+      const exists = await storage.getUserById(rawUid).catch(() => null);
+      if (!exists) {
+        verifiedUserCache.delete(rawUid);
+        req._verifiedUserId = null;
+        if (res && !res.headersSent) {
+          res.setHeader('Set-Cookie', clearSessionCookie());
+        }
+        return null;
+      }
+    }
+    if (verifiedUserCache.size > 2000) verifiedUserCache.clear();
+    verifiedUserCache.set(rawUid, nowMs + 60_000);
+    req._verifiedUserId = rawUid;
+    return rawUid;
+  }
+  const sessionUserId = (req) =>
+    req._verifiedUserId !== undefined
+      ? req._verifiedUserId
+      : verifySessionToken(parseCookies(req.headers.cookie)[SESSION_COOKIE], secret);
   const publicUser = (u) => ({ id: u.user_id, display_name: u.display_name, email: u.email });
   /**
    * Wraps any background LLM client (roadmap, concept explain, AI written grading, recommendations)
@@ -238,7 +274,12 @@ export function createAppServer({
         let reportedTokens = 0;
         let outChars = 0;
         const promptChars = Array.isArray(args?.messages)
-          ? args.messages.reduce((s, m) => s + String(m?.content || '').length, 0)
+          ? args.messages.reduce((s, m) => {
+              if (Array.isArray(m?.content)) {
+                return s + m.content.reduce((acc, part) => acc + (part?.type === 'text' ? String(part.text || '').length : 600), 0);
+              }
+              return s + String(m?.content || '').length;
+            }, 0)
           : 0;
         try {
           for await (const ch of rawClient.streamChatStep(args)) {
@@ -331,6 +372,9 @@ export function createAppServer({
     };
 
     if (action === 'signup') {
+      if (signupLimiter.tooMany(`signup:${clientIpOf(req)}`)) {
+        return fail(res, 429, 'TOO_MANY_ATTEMPTS', 'Too many signup attempts from this network. Try again in 15 minutes.');
+      }
       const name = typeof body.display_name === 'string' ? body.display_name.trim() : '';
       if (!name || name.length > 40) return fail(res, 400, 'BAD_NAME', 'Enter your name');
       const emailProblem = await signupEmailCheck(email);
@@ -349,7 +393,7 @@ export function createAppServer({
     if (!EMAIL_RE.test(email) || !password || password.length > MAX_PASSWORD_CHARS) {
       return fail(res, 401, 'BAD_CREDENTIALS', 'Wrong email or password');
     }
-    const limitKey = `${req.socket.remoteAddress}|${email}`;
+    const limitKey = `${clientIpOf(req)}|${email}`;
     if (loginLimiter.tooMany(limitKey)) {
       return fail(res, 429, 'TOO_MANY_ATTEMPTS', 'Too many sign-in attempts. Try again in 15 minutes.');
     }
@@ -365,10 +409,17 @@ export function createAppServer({
   const HINT_REQUEST_RE = /(?:give me a hint|another hint|next hint|gợi ý|goi y|cho tôi gợi ý)/iu;
   const ATTEMPT_CHECK_RE = /(?:check my try|check my answer|is this right|kiểm tra bài làm|đúng chưa|mình làm thế này)/iu;
 
-  function computeSocraticDirective(uid, sid, userMsg, activeMode) {
+  async function computeSocraticDirective(uid, sid, userMsg, activeMode) {
     if (activeMode !== 'tutor') return null;
     const key = `${uid}:${sid}`;
-    const prev = socraticStateMap.get(key) || { hintLevel: 0, turnCount: 0 };
+    let prev = socraticStateMap.get(key);
+    if (!prev && typeof featureStore.getChatMeta === 'function') {
+      const meta = await featureStore.getChatMeta(uid, sid).catch(() => null);
+      if (meta?.socratic) {
+        prev = { hintLevel: Number(meta.socratic.hintLevel || 0), turnCount: Number(meta.socratic.turnCount || 0) };
+      }
+    }
+    prev ||= { hintLevel: 0, turnCount: 0 };
     const text = String(userMsg || '').trim();
     let nextLevel = prev.hintLevel;
     let action = 'STRICT_TURN_1';
@@ -391,7 +442,11 @@ export function createAppServer({
       const firstKey = socraticStateMap.keys().next().value;
       if (firstKey) socraticStateMap.delete(firstKey);
     }
-    socraticStateMap.set(key, { hintLevel: nextLevel, turnCount: prev.turnCount + 1, updatedAt: Date.now() });
+    const nextState = { hintLevel: nextLevel, turnCount: prev.turnCount + 1, updatedAt: Date.now() };
+    socraticStateMap.set(key, nextState);
+    if (typeof featureStore.setChatSocraticState === 'function') {
+      featureStore.setChatSocraticState(uid, sid, nextState).catch(() => {});
+    }
 
     if (nextLevel === 3) {
       return 'SOCRATIC STATE (hint_level=3, REVEAL_UNLOCKED): The student explicitly requested the full worked solution. Give the complete, clear step-by-step calculation and final numeric/code answer now.';
@@ -422,12 +477,14 @@ export function createAppServer({
     // so conversation history stays front and center without irrelevant chunk noise!
     if (META_FOLLOWUP_RE.test(cleanQ) && cleanQ.length <= 60) return null;
 
+    // 0-token EN<->VI STEM synonym expansion so English queries find Vietnamese slides and vice versa
+    const { expandedQuery } = expandCrossLanguageQuery(cleanQ);
     // Split multi-topic comparison queries into up to 2 sub-queries for balanced multi-chapter coverage
-    const parts = cleanQ
+    const parts = expandedQuery
       .split(/\s+(?:and|vs\.?|versus|và|với)\s+/iu)
       .map((s) => s.trim())
       .filter((s) => s.length >= 6);
-    const subQueries = parts.length >= 2 ? [parts[0], parts[1]] : [cleanQ];
+    const subQueries = parts.length >= 2 ? [parts[0], parts[1]] : [expandedQuery];
 
     const runSearch = async (q, topK) => {
       let rows = [];
@@ -604,7 +661,7 @@ export function createAppServer({
       }
     }
 
-    const socraticDirective = computeSocraticDirective(turnUserId, sessionId, message, mode);
+    const socraticDirective = await computeSocraticDirective(turnUserId, sessionId, message, mode);
 
     try {
       const result = await runAgentChatTurn({
@@ -660,6 +717,11 @@ export function createAppServer({
   }
 
   return http.createServer((req, res) => {
+    // Baseline defense-in-depth security headers on every HTTP response
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+
     const origin = req.headers.origin;
     if (origin && LOCAL_ORIGIN_RE.test(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
@@ -709,31 +771,39 @@ export function createAppServer({
     }
     const a = path.match(AUTH_ROUTE_RE);
     if (a && req.method === (a[1] === 'me' ? 'GET' : 'POST')) {
-      return handleAuth(req, res, a[1]).catch((err) => {
-        console.error('[auth]', err.message);
-        if (!res.headersSent) fail(res, 500, 'INTERNAL_ERROR', 'Unexpected server error');
-      });
+      return resolveVerifiedSessionUser(req, res)
+        .then(() => handleAuth(req, res, a[1]))
+        .catch((err) => {
+          console.error('[auth]', err.message);
+          if (!res.headersSent) fail(res, 500, 'INTERNAL_ERROR', 'Unexpected server error');
+        });
     }
     const m = path.match(CHAT_ROUTE_RE);
     if (m && req.method === 'POST') {
-      return handleChat(req, res, decodeURIComponent(m[1])).catch((err) => {
-        console.error('[chat]', err);
-        if (!res.headersSent) fail(res, 500, 'INTERNAL_ERROR', 'Unexpected server error');
-        else res.end();
-      });
+      let decodedSid;
+      try { decodedSid = decodeURIComponent(m[1]); } catch { return fail(res, 400, 'BAD_SESSION_ID', 'Invalid chat session id'); }
+      return resolveVerifiedSessionUser(req, res)
+        .then(() => handleChat(req, res, decodedSid))
+        .catch((err) => {
+          console.error('[chat]', err);
+          if (!res.headersSent) fail(res, 500, 'INTERNAL_ERROR', 'Unexpected server error');
+          else res.end();
+        });
     }
-    const ctx = {
-      path, url: urlObj, userId: sessionUserId(req),
-      send: (status, payload) => sendJson(res, status, payload),
-      fail: (status, code, msg) => fail(res, status, code, msg),
-    };
-    // Both routers share the same storage. The feature-store router owns notebook create/list/edit/delete
-    // (it also builds the week/day roadmap); api_routes.js owns everything else it serves (+ /api/admin).
-    const teamFirst = TEAM_FIRST_ROUTES.some(([re, methods]) => re.test(path) && methods.includes(req.method));
-    const first = teamFirst ? () => handleApiRoute(req, res, urlObj) : () => apiRoutes(req, res, ctx);
-    const second = teamFirst ? () => apiRoutes(req, res, ctx) : () => handleApiRoute(req, res, urlObj);
-    return first()
-      .then((matched) => matched || second())
+    return resolveVerifiedSessionUser(req, res)
+      .then((verifiedUid) => {
+        const ctx = {
+          path, url: urlObj, userId: verifiedUid,
+          send: (status, payload) => sendJson(res, status, payload),
+          fail: (status, code, msg) => fail(res, status, code, msg),
+        };
+        // Both routers share the same storage. The feature-store router owns notebook create/list/edit/delete
+        // (it also builds the week/day roadmap); api_routes.js owns everything else it serves (+ /api/admin).
+        const teamFirst = TEAM_FIRST_ROUTES.some(([re, methods]) => re.test(path) && methods.includes(req.method));
+        const first = teamFirst ? () => handleApiRoute(req, res, urlObj) : () => apiRoutes(req, res, ctx);
+        const second = teamFirst ? () => apiRoutes(req, res, ctx) : () => handleApiRoute(req, res, urlObj);
+        return first().then((matched) => matched || second());
+      })
       .then((handled) => {
         if (!handled && !res.headersSent) fail(res, 404, 'NOT_FOUND', `Unknown endpoint ${req.method} ${path}`);
       })

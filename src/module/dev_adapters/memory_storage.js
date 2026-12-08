@@ -290,6 +290,13 @@ export function createMemoryStorage({ tokenLimit = 200000 } = {}) {
         ...(withFile ? { file: s.file_bytes } : {}),
       };
     },
+    async updateSourcePageText(userId, sourceId, pageNumber, text) {
+      const s = sources.get(sourceId);
+      const pNum = Math.floor(Number(pageNumber));
+      if (!s || s.user_id !== userId || !Number.isFinite(pNum) || pNum < 1) return false;
+      s.pages[pNum - 1] = String(text || '').trim();
+      return true;
+    },
 
     // --- Runtime config + Vault stand-in ---
     // feature_state stand-in (same contract as postgres_storage.js)
