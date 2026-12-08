@@ -506,7 +506,7 @@ export const SettingsView: React.FC = () => {
 
           <div className="space-y-1.5">
             <label htmlFor="profile-name" className="text-xs font-bold block">
-              Your name
+              Display name
             </label>
             <input
               id="profile-name"
