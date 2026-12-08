@@ -1098,29 +1098,30 @@ export const NotebookBoardPanel: React.FC = () => {
         <Dialog.Overlay className="fixed inset-0 z-[78] bg-black/40 backdrop-blur-[2px]" />
         <Dialog.Content
           data-modal-layer="true"
-          className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[79] w-[calc(100vw-2rem)] max-w-lg max-h-[88vh] overflow-y-auto overscroll-contain focus:outline-none ${tc.card} p-5 sm:p-6`}
+          className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[79] w-[calc(100vw-2rem)] max-w-xl max-h-[85vh] flex flex-col overflow-hidden focus:outline-none ${tc.card}`}
         >
-          <div className="space-y-4">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <Dialog.Title className={`${tc.heading} text-xl`}>Build course roadmap</Dialog.Title>
-                <Dialog.Description className={`text-xs sm:text-sm ${tc.muted}`}>
-                  Generate a preview from your uploaded files (or build a zero-file self-study plan), edit lessons, then save.
-                </Dialog.Description>
-              </div>
-              <Dialog.Close asChild>
-                <button
-                  type="button"
-                  aria-label="Close roadmap builder"
-                  className={`${tc.btnSecondary} w-10 h-10 flex items-center justify-center shrink-0 cursor-pointer`}
-                >
-                  <X size={16} />
-                </button>
-              </Dialog.Close>
+          {/* Fixed Modal Header */}
+          <div className="shrink-0 px-5 sm:px-6 pt-5 pb-3.5 border-b border-[#8fd1f4]/45 flex items-start justify-between gap-2">
+            <div>
+              <Dialog.Title className={`${tc.heading} text-xl`}>Build course roadmap</Dialog.Title>
+              <Dialog.Description className={`text-xs sm:text-sm ${tc.muted}`}>
+                Generate a preview from your uploaded files (or build a zero-file self-study plan), edit lessons, then save.
+              </Dialog.Description>
             </div>
+            <Dialog.Close asChild>
+              <button
+                type="button"
+                aria-label="Close roadmap builder"
+                className={`${tc.btnSecondary} w-10 h-10 flex items-center justify-center shrink-0 cursor-pointer`}
+              >
+                <X size={16} />
+              </button>
+            </Dialog.Close>
+          </div>
 
-            {!draftRoadmap ? (
-              <form onSubmit={handleGeneratePreview} className="space-y-3.5">
+          {!draftRoadmap ? (
+            <form onSubmit={handleGeneratePreview} className="flex-1 min-h-0 flex flex-col">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 sm:px-6 py-4 space-y-3.5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5" role="group" aria-label="Roadmap creation mode">
                   <button
                     type="button"
@@ -1305,24 +1306,29 @@ export const NotebookBoardPanel: React.FC = () => {
                   </div>
                 )}
 
-                <div className="flex justify-end gap-2 pt-2">
-                  <Dialog.Close asChild>
-                    <button type="button" className={`${tc.btnSecondary} px-4 py-2 text-sm cursor-pointer`}>
-                      Cancel
-                    </button>
-                  </Dialog.Close>
-                  <button
-                    type="submit"
-                    disabled={builderBusy}
-                    className={`${tc.btnPrimary} hit-target px-5 py-2 text-sm inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
-                  >
-                    <Wand2 size={14} aria-hidden="true" />
-                    <span>{builderBusy ? 'Generating preview…' : 'Preview roadmap'}</span>
+              </div>
+
+              {/* Sticky Form Footer */}
+              <div className="shrink-0 px-5 sm:px-6 py-3.5 border-t border-[#8fd1f4]/45 bg-white/55 flex justify-end gap-2">
+                <Dialog.Close asChild>
+                  <button type="button" className={`${tc.btnSecondary} px-4 py-2 text-sm cursor-pointer`}>
+                    Cancel
                   </button>
-                </div>
-              </form>
-            ) : (
-              <div className="space-y-3.5">
+                </Dialog.Close>
+                <button
+                  type="submit"
+                  disabled={builderBusy}
+                  className={`${tc.btnPrimary} hit-target px-5 py-2 text-sm inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
+                >
+                  <Wand2 size={14} aria-hidden="true" />
+                  <span>{builderBusy ? 'Generating preview…' : 'Preview roadmap'}</span>
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="flex-1 min-h-0 flex flex-col">
+              {/* Single Scrollable Preview Body (no nested scrollbars) */}
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 sm:px-6 py-4 space-y-3.5">
                 {/* Roadmap Quality Rubric Hero Card & Distinct Mode Pill */}
                 {draftRoadmap.quality && (() => {
                   const q = draftRoadmap.quality;
@@ -1413,7 +1419,7 @@ export const NotebookBoardPanel: React.FC = () => {
                   </p>
                   <span className={`text-[11px] ${tc.muted}`}>Drag the grip or use ↑ / ↓ to reorder</span>
                 </div>
-                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                <div className="space-y-2">
                   {draftLessons.map((lesson, idx) => (
                     <div
                       key={lesson.id}
@@ -1508,26 +1514,28 @@ export const NotebookBoardPanel: React.FC = () => {
                     </div>
                   ))}
                 </div>
-                <div className="flex justify-between gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setDraftRoadmap(null)}
-                    className={`${tc.btnSecondary} px-4 py-2 text-sm cursor-pointer`}
-                  >
-                    Back
-                  </button>
-                  <button
-                    type="button"
-                    disabled={builderBusy || draftLessons.length === 0}
-                    onClick={handleCommitRoadmap}
-                    className={`${tc.btnGreen} hit-target px-5 py-2 text-sm cursor-pointer disabled:opacity-45`}
-                  >
-                    {builderBusy ? 'Saving…' : `Save ${draftLessons.length} lessons`}
-                  </button>
-                </div>
               </div>
-            )}
-          </div>
+
+              {/* Sticky Preview Footer */}
+              <div className="shrink-0 px-5 sm:px-6 py-3.5 border-t border-[#8fd1f4]/45 bg-white/55 flex justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDraftRoadmap(null)}
+                  className={`${tc.btnSecondary} px-4 py-2 text-sm cursor-pointer`}
+                >
+                  Back
+                </button>
+                <button
+                  type="button"
+                  disabled={builderBusy || draftLessons.length === 0}
+                  onClick={handleCommitRoadmap}
+                  className={`${tc.btnGreen} hit-target px-5 py-2 text-sm cursor-pointer disabled:opacity-45`}
+                >
+                  {builderBusy ? 'Saving…' : `Save ${draftLessons.length} lessons`}
+                </button>
+              </div>
+            </div>
+          )}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
