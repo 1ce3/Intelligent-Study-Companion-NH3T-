@@ -723,6 +723,8 @@ export const TodayView: React.FC = () => {
               <p className={`${tc.muted} text-base leading-relaxed`}>
                 {courses.length === 0
                   ? 'Start by adding one class notebook—then upload files, explore its Board, and ask Study Chat.'
+                  : tasks.length === 0
+                  ? 'Nothing planned yet — pick a notebook or plan your week.'
                   : remainingTasks === 0
                   ? 'You finished every checklist item for today! Take a breather or try a quick review.'
                   : `You have ${remainingTasks} short study ${
