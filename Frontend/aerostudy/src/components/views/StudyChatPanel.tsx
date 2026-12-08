@@ -37,6 +37,7 @@ import type {
   ChatVisual,
 } from '../../data/mockStudyData';
 import { ThemeIcon } from '../icons/ThemeIcons';
+import { SpeakButton } from '../common/SpeakButton';
 
 const ConceptChipPopover: React.FC<{
   conceptKey: string;
@@ -1067,6 +1068,8 @@ export const StudyChatPanel: React.FC = () => {
                     className="flex flex-wrap items-center gap-2 pt-1"
                     data-tour={msg.id === latestCompanionId ? 'chat-feedback-actions' : undefined}
                   >
+                    <SpeakButton text={plainText} label="Listen" />
+
                     <button
                       type="button"
                       data-tour={msg.id === latestCompanionId ? 'message-save-note-btn' : undefined}

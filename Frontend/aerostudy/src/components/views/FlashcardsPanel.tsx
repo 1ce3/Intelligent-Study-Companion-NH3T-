@@ -11,6 +11,7 @@ import { useStudy } from '../../context/StudyContext';
 import { Api, type BeRecallCheckResult } from '../../api/client';
 import { getThemeClasses } from '../../utils/themeTokens';
 import type { Flashcard } from '../../data/mockStudyData';
+import { SpeakButton } from '../common/SpeakButton';
 
 function formatNextReview(iso?: string | null): string {
   if (!iso) return 'Due now';
@@ -314,7 +315,14 @@ export const FlashcardsPanel: React.FC = () => {
                 className={`flip-card-face ${tc.card} p-6 sm:p-8 flex flex-col justify-between`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className={`${tc.badgeAccent} px-3 py-1 text-xs`}>Question</span>
+                  <div className="flex items-center gap-2">
+                    <span className={`${tc.badgeAccent} px-3 py-1 text-xs`}>Question</span>
+                    <SpeakButton
+                      text={card.front}
+                      resetKey={`${card.id}-front-${flipped}`}
+                      stopPropagation
+                    />
+                  </div>
                   <span
                     className={`${
                       card.status === 'got-it'
@@ -349,12 +357,17 @@ export const FlashcardsPanel: React.FC = () => {
               {/* Back Face */}
               <div
                 aria-hidden={!flipped}
-                className={`flip-card-face flip-card-back ${tc.card} p-6 sm:p-8 flex flex-col justify-between ${
-                  activeTheme === 'aero' ? 'ring-2 ring-[#2cb67d]/50' : 'bg-[#fffbe6]'
-                }`}
+                className={`flip-card-face flip-card-back ${tc.card} p-6 sm:p-8 flex flex-col justify-between ring-2 ring-[#2cb67d]/50`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className={`${tc.badgeSuccess} px-3 py-1 text-xs`}>Answer</span>
+                  <div className="flex items-center gap-2">
+                    <span className={`${tc.badgeSuccess} px-3 py-1 text-xs`}>Answer</span>
+                    <SpeakButton
+                      text={card.back}
+                      resetKey={`${card.id}-back-${flipped}`}
+                      stopPropagation
+                    />
+                  </div>
                   <span className={`text-xs font-semibold ${tc.muted}`}>
                     {card.intervalDays ? `Interval: ${card.intervalDays}d` : card.sourceLabel}
                   </span>
