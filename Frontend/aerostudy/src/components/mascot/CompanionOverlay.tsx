@@ -125,11 +125,23 @@ const CompanionSheetDialog: React.FC<CompanionSheetProps> = ({
     setOpenGroups((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
+  const topReminder = courses.length > 0 ? reminders[0] : undefined;
+  const topReminderBadge = topReminder
+    ? (() => {
+        const dayLabel =
+          topReminder.daysUntil <= 0
+            ? 'Today'
+            : topReminder.daysUntil === 1
+            ? 'Tomorrow'
+            : `In ${topReminder.daysUntil}d`;
+        const matchedTime = topReminder.time || topReminder.message?.match(/\b\d{1,2}:\d{2}\b/)?.[0] || '';
+        return matchedTime ? `${dayLabel} · ${matchedTime}` : dayLabel;
+      })()
+    : null;
+
   const liveReminderText =
     courses.length === 0
       ? 'Ready to add your first course notebook?'
-      : reminders[0]
-      ? `${reminders[0].title} — ${reminders[0].message || reminders[0].date}`
       : dueFlashcardsCount > 0
       ? `${dueFlashcardsCount} SM-2 flashcards are due for a quick review!`
       : 'Everything looks calm—tap any topic below for a guided spotlight.';
@@ -251,7 +263,20 @@ const CompanionSheetDialog: React.FC<CompanionSheetProps> = ({
                 <Bell size={13} aria-hidden="true" />
                 Gentle reminder
               </p>
-              <p className="text-xs leading-snug">{liveReminderText}</p>
+              {topReminder && topReminderBadge ? (
+                <div className="flex flex-wrap items-center gap-2 text-xs leading-snug">
+                  <span
+                    className={`${
+                      topReminder.urgency === 'high' ? tc.badgeWarn : tc.badgeAccent
+                    } px-2 py-0.5 text-[11px] font-bold shrink-0 tabular-nums`}
+                  >
+                    {topReminderBadge}
+                  </span>
+                  <strong className="font-bold min-w-0 break-words">{topReminder.title}</strong>
+                </div>
+              ) : (
+                <p className="text-xs leading-snug">{liveReminderText}</p>
+              )}
               <button
                 type="button"
                 onClick={() => {

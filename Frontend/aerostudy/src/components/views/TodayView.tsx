@@ -362,22 +362,27 @@ export const TodayView: React.FC = () => {
             </p>
           ) : (
             <ul className="space-y-2">
-              {reminders.map((rem) => (
-                <li
-                  key={rem.eventId}
-                  className={`${tc.cardSoft} px-3.5 py-2.5 flex items-center justify-between gap-3`}
-                >
-                  <div className="min-w-0">
-                    <p className="font-bold text-sm truncate">{rem.title}</p>
-                    <p className={`text-xs ${tc.muted}`}>{rem.message || `${rem.date} · ${rem.time}`}</p>
-                  </div>
-                  <span
-                    className={`${rem.urgency === 'high' ? tc.badgeWarn : tc.badgeAccent} px-2.5 py-0.5 text-[11px] shrink-0`}
+              {reminders.map((rem) => {
+                const dayLabel =
+                  rem.daysUntil <= 0 ? 'Today' : rem.daysUntil === 1 ? 'Tomorrow' : `In ${rem.daysUntil}d`;
+                const matchedTime = rem.time || rem.message?.match(/\b\d{1,2}:\d{2}\b/)?.[0] || '';
+                const timeBadge = matchedTime ? `${dayLabel} · ${matchedTime}` : dayLabel;
+                return (
+                  <li
+                    key={rem.eventId}
+                    className={`${tc.cardSoft} px-3.5 py-2.5 flex flex-wrap items-center gap-2.5`}
                   >
-                    {rem.daysUntil <= 0 ? 'Today' : rem.daysUntil === 1 ? 'Tomorrow' : `In ${rem.daysUntil}d`}
-                  </span>
-                </li>
-              ))}
+                    <span
+                      className={`${rem.urgency === 'high' ? tc.badgeWarn : tc.badgeAccent} px-2.5 py-0.5 text-[11px] font-bold shrink-0 tabular-nums`}
+                    >
+                      {timeBadge}
+                    </span>
+                    <p className="font-bold text-sm min-w-0 flex-1 truncate" title={rem.title}>
+                      {rem.title}
+                    </p>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </motion.section>
