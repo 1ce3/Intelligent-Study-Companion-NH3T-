@@ -38,11 +38,15 @@ import {
   type BeRepaceRes,
 } from '../../api/client';
 
+const CONFIDENCE_LABELS = ['', 'Lost', 'Shaky', 'Okay', 'Good', 'Confident'] as const;
+
 export const NotebookBoardPanel: React.FC = () => {
   const {
     activeTheme,
     activeCourse,
     bookmarks,
+    preferences,
+    updatePreferences,
     setCourseTab,
     setReadingDrawerOpen,
     sendMessage,
@@ -60,6 +64,8 @@ export const NotebookBoardPanel: React.FC = () => {
     reducedMotion,
     playClick,
   } = useStudy();
+
+  const confidenceBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const [quickAsk, setQuickAsk] = useState('');
   const [instructionsDraft, setInstructionsDraft] = useState(activeCourse?.instructions ?? '');
@@ -457,94 +463,178 @@ export const NotebookBoardPanel: React.FC = () => {
     </div>
   );
 
-  // A3 Adaptive Progress Card on Board
-  const adaptiveSection = adaptive && (adaptive.weakTopics.length > 0 || adaptive.thrivingTopics.length > 0 || adaptive.nextRecommendedLesson) ? (
-    <section className={`${tc.card} p-5 space-y-3`}>
+  const currentConfidence = preferences.confidence[activeCourse.title] ?? 3;
+
+  const setCourseConfidence = (level: number) => {
+    playClick();
+    updatePreferences({
+      confidence: { ...preferences.confidence, [activeCourse.title]: level },
+    });
+  };
+
+  const handleConfidenceKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, current: number) => {
+    let next: number | null = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = Math.min(5, current + 1);
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = Math.max(1, current - 1);
+    else if (e.key === 'Home') next = 1;
+    else if (e.key === 'End') next = 5;
+    if (next !== null && next !== current) {
+      e.preventDefault();
+      setCourseConfidence(next);
+      confidenceBtnRefs.current[next - 1]?.focus();
+    }
+  };
+
+  const hasAdaptiveSignals = Boolean(
+    adaptive &&
+      (adaptive.weakTopics.length > 0 ||
+        adaptive.thrivingTopics.length > 0 ||
+        adaptive.nextRecommendedLesson ||
+        (adaptive.decayingTopics && adaptive.decayingTopics.length > 0) ||
+        (adaptive.activeMisconceptions && adaptive.activeMisconceptions.length > 0)),
+  );
+
+  // A3 Adaptive Study Focus + Course Confidence (1–5) directly on Board Home
+  const adaptiveSection = (
+    <section data-tour="board-confidence-card" className={`${tc.card} p-5 space-y-3.5`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className={`${tc.heading} text-lg flex items-center gap-2`}>
           <TrendingUp size={17} aria-hidden="true" />
           Adaptive Study Focus
         </h2>
-        <span className={`${tc.badgeAccent} px-2.5 py-0.5 text-xs capitalize`}>
-          Pace: {adaptive.strategy}
-        </span>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-        <div className={`${tc.cardSoft} p-3 space-y-1.5`}>
-          <p className="font-bold">Needs focus</p>
-          {adaptive.weakTopics.length === 0 ? (
-            <p className={tc.muted}>No weak spots flagged right now.</p>
-          ) : (
-            <div className="flex flex-wrap gap-1">
-              {adaptive.weakTopics.slice(0, 4).map((t) => (
-                <span key={t.id} className={`${tc.badgeWarn} px-2 py-0.5 text-[11px]`}>
-                  {t.name}
-                </span>
-              ))}
-            </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {adaptive?.strategy && (
+            <span className={`${tc.badgeAccent} px-2.5 py-0.5 text-xs capitalize`}>
+              Pace: {adaptive.strategy}
+            </span>
           )}
-        </div>
-        <div className={`${tc.cardSoft} p-3 space-y-1.5`}>
-          <p className="font-bold">Thriving topics</p>
-          {adaptive.thrivingTopics.length === 0 ? (
-            <p className={tc.muted}>Complete a quiz or flashcard set to build mastery.</p>
-          ) : (
-            <div className="flex flex-wrap gap-1">
-              {adaptive.thrivingTopics.slice(0, 4).map((t) => (
-                <span key={t.id} className={`${tc.badgeSuccess} px-2 py-0.5 text-[11px]`}>
-                  {t.name}
-                </span>
-              ))}
-            </div>
-          )}
+          <span className={`${tc.badge} px-2.5 py-0.5 text-xs tabular-nums`}>
+            Confidence: {currentConfidence}/5 · {CONFIDENCE_LABELS[currentConfidence]}
+          </span>
         </div>
       </div>
 
-      {adaptive.decayingTopics && adaptive.decayingTopics.length > 0 && (
-        <div className="bg-[#fef3c7] text-[#78350f] rounded-xl p-2.5 text-xs space-y-1">
-          <p className="font-bold">Forgetting alerts (due for quick refresher):</p>
-          <div className="flex flex-wrap gap-1.5">
-            {adaptive.decayingTopics.slice(0, 3).map((t) => (
-              <span key={t.id} className="px-2 py-0.5 rounded-full bg-white/80 font-semibold">
-                {t.name} ({Math.round((t.retention ?? 0.5) * 100)}% retention)
-              </span>
-            ))}
+      {/* Course Confidence 1–5 selector */}
+      <div className={`${tc.cardSoft} p-3.5 space-y-2`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="font-bold text-xs sm:text-sm">How confident do you feel in {activeCourse.title}?</p>
+            <p className={`text-[11px] sm:text-xs ${tc.muted}`}>
+              Sets your adaptive pacing and weekly review cadence for this notebook.
+            </p>
           </div>
         </div>
-      )}
-
-      {adaptive.activeMisconceptions && adaptive.activeMisconceptions.length > 0 && (
-        <div className={`${tc.cardSoft} p-2.5 text-xs space-y-1`}>
-          <p className="font-bold">Active gaps your tutor is watching:</p>
-          <ul className="list-disc pl-4 space-y-0.5">
-            {adaptive.activeMisconceptions.slice(0, 2).map((m, idx) => (
-              <li key={idx}>
-                <strong>{m.concept}:</strong> {m.detail}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {adaptive.nextRecommendedLesson && (
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-          <span>
-            Recommended next: <strong>{adaptive.nextRecommendedLesson.title}</strong>
-          </span>
-          {adaptive.dueFlashcardsCount > 0 && (
+        <div
+          className="grid grid-cols-5 gap-1.5"
+          role="radiogroup"
+          aria-label={`Confidence in ${activeCourse.title}`}
+        >
+          {[1, 2, 3, 4, 5].map((n) => (
             <button
+              key={n}
+              ref={(el) => {
+                confidenceBtnRefs.current[n - 1] = el;
+              }}
               type="button"
-              onClick={() => setCourseTab('cards')}
-              className="font-bold underline cursor-pointer"
+              role="radio"
+              aria-checked={currentConfidence === n}
+              aria-label={`${n} – ${CONFIDENCE_LABELS[n]}`}
+              title={`${n} – ${CONFIDENCE_LABELS[n]}`}
+              tabIndex={currentConfidence === n ? 0 : -1}
+              onClick={() => setCourseConfidence(n)}
+              onKeyDown={(e) => handleConfidenceKeyDown(e, n)}
+              className={`py-2 px-1 rounded-lg text-xs font-bold cursor-pointer transition flex flex-col items-center justify-center leading-tight ${
+                n <= currentConfidence ? tc.btnGreen : tc.btnSecondary
+              }`}
             >
-              {adaptive.dueFlashcardsCount} due cards →
+              <span className="tabular-nums">{n}</span>
+              <span className="hidden sm:inline text-[10px] font-semibold opacity-90 mt-0.5">
+                {CONFIDENCE_LABELS[n]}
+              </span>
             </button>
-          )}
+          ))}
         </div>
+      </div>
+
+      {hasAdaptiveSignals && adaptive && (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className={`${tc.cardSoft} p-3 space-y-1.5`}>
+              <p className="font-bold">Needs focus</p>
+              {adaptive.weakTopics.length === 0 ? (
+                <p className={tc.muted}>No weak spots flagged right now.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1">
+                  {adaptive.weakTopics.slice(0, 4).map((t) => (
+                    <span key={t.id} className={`${tc.badgeWarn} px-2 py-0.5 text-[11px]`}>
+                      {t.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className={`${tc.cardSoft} p-3 space-y-1.5`}>
+              <p className="font-bold">Thriving topics</p>
+              {adaptive.thrivingTopics.length === 0 ? (
+                <p className={tc.muted}>Complete a quiz or flashcard set to build mastery.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1">
+                  {adaptive.thrivingTopics.slice(0, 4).map((t) => (
+                    <span key={t.id} className={`${tc.badgeSuccess} px-2 py-0.5 text-[11px]`}>
+                      {t.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {adaptive.decayingTopics && adaptive.decayingTopics.length > 0 && (
+            <div className="bg-[#fef3c7] text-[#78350f] rounded-xl p-2.5 text-xs space-y-1">
+              <p className="font-bold">Forgetting alerts (due for quick refresher):</p>
+              <div className="flex flex-wrap gap-1.5">
+                {adaptive.decayingTopics.slice(0, 3).map((t) => (
+                  <span key={t.id} className="px-2 py-0.5 rounded-full bg-white/80 font-semibold">
+                    {t.name} ({Math.round((t.retention ?? 0.5) * 100)}% retention)
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {adaptive.activeMisconceptions && adaptive.activeMisconceptions.length > 0 && (
+            <div className={`${tc.cardSoft} p-2.5 text-xs space-y-1`}>
+              <p className="font-bold">Active gaps your tutor is watching:</p>
+              <ul className="list-disc pl-4 space-y-0.5">
+                {adaptive.activeMisconceptions.slice(0, 2).map((m, idx) => (
+                  <li key={idx}>
+                    <strong>{m.concept}:</strong> {m.detail}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {adaptive.nextRecommendedLesson && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+              <span>
+                Recommended next: <strong>{adaptive.nextRecommendedLesson.title}</strong>
+              </span>
+              {adaptive.dueFlashcardsCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCourseTab('cards')}
+                  className="font-bold underline cursor-pointer"
+                >
+                  {adaptive.dueFlashcardsCount} due cards →
+                </button>
+              )}
+            </div>
+          )}
+        </>
       )}
     </section>
-  ) : null;
+  );
 
   // A0 Empty State + A1 #2 Build Roadmap + Schedule Status
   const roadmapSection = (
@@ -1546,6 +1636,7 @@ export const NotebookBoardPanel: React.FC = () => {
       <div className="lg:col-span-7 space-y-6">
         {quickAskSection}
         {sourcesBarSection}
+        {adaptiveSection}
         <section data-tour="notebook-board-modules" className="space-y-3">
           <div className="flex items-center justify-between px-1">
             <h2 className={`${tc.heading} text-xl`}>Choose a study tool</h2>
@@ -1581,7 +1672,6 @@ export const NotebookBoardPanel: React.FC = () => {
             ))}
           </div>
         </section>
-        {adaptiveSection}
         {recommendationsSection}
       </div>
 
