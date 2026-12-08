@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { motion } from 'motion/react';
 import {
@@ -68,7 +68,22 @@ export const WeeklyPlanView: React.FC = () => {
   } = useStudy();
 
   const [courseFilter, setCourseFilter] = useState<string>('ALL');
+  const [viewMode, setViewMode] = useState<'auto' | 'week' | 'day'>('auto');
+  const [isLgUp, setIsLgUp] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
+  );
   const [selectedNotebookIds, setSelectedNotebookIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => setIsLgUp(e.matches);
+    setIsLgUp(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  const effectiveView: 'week' | 'day' = viewMode === 'auto' ? (isLgUp ? 'week' : 'day') : viewMode;
   const [plannerNote, setPlannerNote] = useState('');
   const [mobileDay, setMobileDay] = useState<PlanBlock['day']>(() => {
     const idx = (new Date().getDay() + 6) % 7;
@@ -366,6 +381,40 @@ export const WeeklyPlanView: React.FC = () => {
               </button>
             ))}
           </div>
+
+          {/* Week Grid / Day View Toggle Pill */}
+          <div
+            className="inline-flex items-center rounded-full bg-white/75 border border-[#8fd1f4] p-0.5 shrink-0"
+            role="group"
+            aria-label="Schedule layout"
+          >
+            <button
+              type="button"
+              aria-pressed={effectiveView === 'week'}
+              onClick={() => {
+                playClick('click');
+                setViewMode('week');
+              }}
+              className={`px-3 py-1 rounded-full text-xs font-bold cursor-pointer transition ${
+                effectiveView === 'week' ? tc.btnPrimary : 'text-[#083858] hover:bg-white/80'
+              }`}
+            >
+              Week
+            </button>
+            <button
+              type="button"
+              aria-pressed={effectiveView === 'day'}
+              onClick={() => {
+                playClick('click');
+                setViewMode('day');
+              }}
+              className={`px-3 py-1 rounded-full text-xs font-bold cursor-pointer transition ${
+                effectiveView === 'day' ? tc.btnPrimary : 'text-[#083858] hover:bg-white/80'
+              }`}
+            >
+              Day
+            </button>
+          </div>
         </div>
       </section>
 
@@ -423,10 +472,11 @@ export const WeeklyPlanView: React.FC = () => {
         </div>
       )}
 
-      {/* SCHEDULE WORKSPACE: Day Tabs (< 1280px) + 7-Column Desktop Calendar Grid (>= 1280px) */}
+      {/* SCHEDULE WORKSPACE: Day Tabs (< 1024px default) + 7-Column Calendar Grid (>= 1024px default, or toggled via Week/Day pill) */}
       <section data-tour="calendar-grid" aria-label="Weekly schedule">
-        {/* MOBILE & TABLET DAY-TAB VIEW (< 1280px) */}
-        <div className="xl:hidden space-y-4">
+        {/* DAY-TAB VIEW */}
+        {effectiveView === 'day' && (
+          <div className="space-y-4">
           <div
             className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1"
             role="tablist"
@@ -558,44 +608,56 @@ export const WeeklyPlanView: React.FC = () => {
             })}
           </div>
         </div>
+        )}
 
-        {/* SPACIOUS 7-COLUMN DESKTOP CALENDAR GRID (>= 1280px) */}
-        <div className="hidden xl:grid xl:grid-cols-7 gap-3 items-stretch">
-          {DAYS.map((day) => {
-            const isToday = day === DAYS[(new Date().getDay() + 6) % 7];
-            const dayBlocksCount = filteredBlocks.filter((b) => b.day === day).length;
-            return (
-              <div
-                key={day}
-                className={`rounded-3xl p-2.5 flex flex-col gap-2.5 transition-colors ${
-                  isToday
-                    ? 'aero-glass ring-2 ring-[#38bdf8]/70 bg-gradient-to-b from-[#eefaff]/95 to-white/90'
-                    : 'aero-glass-subtle'
-                }`}
-              >
-                {/* Day Column Header */}
-                <div className="flex items-center justify-between gap-1.5 px-1.5 pt-0.5 pb-1.5 border-b border-[#8fd1f4]/45">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="aero-heading font-extrabold text-sm text-[#072236]">{day}</span>
-                    {isToday && (
-                      <span className={`${tc.badgeAccent} px-2 py-0.5 text-[10px]`}>Today</span>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <span className={`text-[11px] font-bold tabular-nums ${tc.muted}`}>
-                      {dayBlocksCount}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => openAddModal(day, 'evening', 'study')}
-                      aria-label={`Add study session on ${day}`}
-                      title={`Add event on ${day}`}
-                      className="w-6 h-6 rounded-full hover:bg-white/90 text-[#09507d] flex items-center justify-center cursor-pointer transition-colors"
-                    >
-                      <Plus size={13} aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
+        {/* SPACIOUS 7-COLUMN CALENDAR GRID (>= 1024px default, horizontally scrollable when toggled on < 1024px) */}
+        {effectiveView === 'week' && (
+          <div className="overflow-x-auto pb-2">
+            <div className="grid grid-cols-7 min-w-[920px] lg:min-w-0 gap-2 xl:gap-3 items-stretch">
+              {DAYS.map((day) => {
+                const isToday = day === DAYS[(new Date().getDay() + 6) % 7];
+                const dayBlocksCount = filteredBlocks.filter((b) => b.day === day).length;
+                return (
+                  <div
+                    key={day}
+                    className={`rounded-2xl xl:rounded-3xl p-2 xl:p-2.5 flex flex-col gap-2 xl:gap-2.5 min-w-0 transition-colors ${
+                      isToday
+                        ? 'aero-glass ring-2 ring-[#38bdf8]/70 bg-gradient-to-b from-[#eefaff]/95 to-white/90'
+                        : 'aero-glass-subtle'
+                    }`}
+                  >
+                    {/* Day Column Header */}
+                    <div className="flex items-center justify-between gap-1 px-1 pt-0.5 pb-1.5 border-b border-[#8fd1f4]/45">
+                      <div className="flex items-center gap-1 min-w-0">
+                        <span className="aero-heading font-extrabold text-xs xl:text-sm text-[#072236]">{day}</span>
+                        {isToday && (
+                          <>
+                            <span
+                              className="w-2 h-2 rounded-full bg-[#0284c7] shrink-0 xl:hidden"
+                              title="Today"
+                              aria-label="Today"
+                            />
+                            <span className={`${tc.badgeAccent} hidden xl:inline-flex px-1.5 py-0.5 text-[10px] leading-none`}>
+                              Today
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <span className={`text-[11px] font-bold tabular-nums ${tc.muted}`}>
+                          {dayBlocksCount}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => openAddModal(day, 'evening', 'study')}
+                          aria-label={`Add study session on ${day}`}
+                          title={`Add event on ${day}`}
+                          className="w-6 h-6 rounded-full hover:bg-white/90 text-[#09507d] flex items-center justify-center cursor-pointer transition-colors"
+                        >
+                          <Plus size={13} aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
 
                 {/* Morning / Afternoon / Evening Drop Zones inside the Day Column */}
                 <div className="flex-1 flex flex-col gap-2">
@@ -722,7 +784,9 @@ export const WeeklyPlanView: React.FC = () => {
               </div>
             );
           })}
-        </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Deadlines Reference Strip */}
