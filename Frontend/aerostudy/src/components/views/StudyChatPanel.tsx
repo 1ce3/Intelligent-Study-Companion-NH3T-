@@ -22,7 +22,7 @@ import {
 import { useStudy } from '../../context/StudyContext';
 import { Api } from '../../api/client';
 import { getThemeClasses } from '../../utils/themeTokens';
-import { ChatTextSegment } from '../chat/ChatMessageContent';
+import { ChatRichMessage } from '../chat/ChatMessageContent';
 import type {
   ChatInlineFlashcards,
   ChatInlineQuiz,
@@ -465,26 +465,22 @@ export const StudyChatPanel: React.FC = () => {
     setDraft('');
   };
 
-  const renderSegment = (seg: ChatSegment, idx: number) => {
-    if (seg.type === 'concept' && seg.conceptKey) {
-      return <ConceptChipPopover key={idx} conceptKey={seg.conceptKey} label={seg.content} inline />;
-    }
-    if (seg.type === 'citation' && seg.citationId) {
-      return (
-        <button
-          key={idx}
-          type="button"
-          onClick={() => openCitation(seg.citationId!)}
-          className={tc.citationPill}
-          title="Open highlighted passage in your class reading"
-        >
-          <BookOpenCheck size={12} aria-hidden="true" />
-          <span>{seg.content}</span>
-        </button>
-      );
-    }
-    return <ChatTextSegment key={idx} text={seg.content} />;
-  };
+  const renderConceptLeaf = (conceptKey: string, label: string, reactKey: string) => (
+    <ConceptChipPopover key={reactKey} conceptKey={conceptKey} label={label} inline />
+  );
+
+  const renderCitationLeaf = (seg: ChatSegment, reactKey: string) => (
+    <button
+      key={reactKey}
+      type="button"
+      onClick={() => seg.citationId && openCitation(seg.citationId)}
+      className={tc.citationPill}
+      title="Open highlighted passage in your class reading"
+    >
+      <BookOpenCheck size={12} aria-hidden="true" />
+      <span>{seg.content}</span>
+    </button>
+  );
 
   return (
     <div className="space-y-4 min-w-0 w-full">
@@ -729,7 +725,11 @@ export const StudyChatPanel: React.FC = () => {
                 )}
 
                 <div className="aero-chat-prose text-sm sm:text-base leading-relaxed min-w-0 break-words">
-                  {msg.segments.map((seg, i) => renderSegment(seg, i))}
+                  <ChatRichMessage
+                    segments={msg.segments}
+                    renderConcept={renderConceptLeaf}
+                    renderCitation={renderCitationLeaf}
+                  />
                 </div>
 
                 {/* A3 Visuals */}

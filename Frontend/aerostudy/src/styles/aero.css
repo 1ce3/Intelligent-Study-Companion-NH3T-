@@ -295,6 +295,13 @@
   font-weight: 700;
 }
 
+.aero-chat-prose .aero-chat-hr {
+  border: 0;
+  height: 1px;
+  margin: 0.75rem 0;
+  background: linear-gradient(90deg, transparent, rgba(14, 116, 178, 0.35), transparent);
+}
+
 .aero-code-card {
   background: linear-gradient(180deg, #0b2035 0%, #071728 100%);
   border: 1px solid rgba(102, 190, 238, 0.38);
