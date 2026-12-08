@@ -81,23 +81,32 @@
 
 ---
 
-## 3. Ready-to-Wire Backend API Contracts (Already Live!)
-All backend endpoints needed by Round 2 UI items are **implemented, security-audited, and live**:
+## 3. Ready-to-Wire Backend API Contracts & Security Guarantees (Already Live!)
+All backend endpoints and security hardening needed by Round 2 UI items are **implemented, security-audited, and live**:
 1. **Issue #6 — Rate / Dismiss Bad Concept Highlight:**
    - `POST /api/concepts/feedback` (or alias `POST /api/concepts/dismiss`)
    - Body: `{ "term": "chuyển", "rating": "not_a_concept" | "helpful" }`
    - Response (`200`): `{ "ok": true, "term": "chuyển", "rating": "not_a_concept", "hidden_for_user": true, "globally_suppressed": false, "counts": { "helpful": 0, "not_a_concept": 1 } }`
-   - Behavior: Immediately suppresses the term for that user forever; once ≥ 3 unique users rate a term `not_a_concept` (net negative), it is globally suppressed for everyone. Also, auto-highlights are **discovery-only** (never auto-inserted into Notes or Knowledge Graph!).
-2. **Issue #7 — Clean Reminder Copy:**
-   - Backend `computeUpcomingReminders()` now returns concise time-only `message` (`"Today at 19:00"`, `"Tomorrow at 19:00"`, `"In 2 days (2026-12-10 · 19:00)"`) without repeating `title`.
-3. **Optional — Lazy On-Demand Vision OCR for Scanned/Formula PDF Pages (e.g. Page 47):**
-   - `POST /api/sources/:id/pages/:page/ocr`
+   - Behavior: Immediately suppresses the term for that user forever; once ≥ 3 unique users rate a term `not_a_concept` (net negative), it is globally suppressed for everyone. Auto-highlights are strictly **discovery-only** (never auto-inserted into Notes or Knowledge Graph!).
+2. **Issue #6b — Concept Explain Guest Behavior (`POST /api/concepts/explain`):**
+   - Signed-in users get the full waterfall (`saved note → local context → cache → metered LLM`).
+   - Guests get **0-token** `local_context` / cache / fallback ONLY (never an un-metered LLM call); when AI lookup is skipped for a guest, response includes `requires_auth_for_ai: true` so the UI can show a subtle *"Sign in for AI glossary"* hint if desired.
+3. **Issue #7 — Clean Reminder Copy:**
+   - Backend `computeUpcomingReminders()` returns concise time-only `message` (`"Today at 19:00"`, `"Tomorrow at 19:00"`, `"In 2 days (2026-12-10 · 19:00)"`) without repeating `title`.
+4. **Optional — Lazy On-Demand Vision OCR for Scanned/Formula PDF Pages (e.g. Page 47):**
+   - `POST /api/sources/:id/pages/:page/ocr` (rate-limited to 15 uncached scans / 10 min per user)
    - Body: `{ "image_data_url": "data:image/png;base64,...", "force": false }` (PNG/JPEG/WebP ≤ 4.5 MB rendered from the `pdfjs-dist` `<canvas>`)
    - Response (`200`): `{ "ok": true, "source_id": "...", "page": 47, "text": "[Vision OCR]\n...", "cached": false | true }`
-   - Behavior: First call uses the Vault `vision` route and persists extracted text + LaTeX directly into `source_pages` + `document_chunks` in Postgres; all future opens/chats/quizzes reuse it at **0 tokens** (`cached: true`).
-4. **PDF Binary HTTP Caching & Stale Cookie Guard:**
-   - `GET /api/sources/:id/content?format=file` now serves `ETag` + `Cache-Control: private, max-age=86400` (`304 Not Modified` on repeat opens).
+   - Behavior: First call uses the Vault `vision` route, sanitizes extracted text, and persists it into `source_pages` + `document_chunks` in Postgres; all future opens/chats/quizzes reuse it at **0 tokens** (`cached: true`).
+5. **Chat Security, Stop Signal, & Language Auto-Match:**
+   - **Abort/Stop Support:** `POST /api/v1/sessions/:id/chat` listens to `req.on('close')` and aborts the upstream LLM immediately when the frontend cancels `AbortController` (`Stop` button saves tokens immediately!).
+   - **Pre-SSE Ownership & Concurrency Guards:** Posting to another user's session returns clean **`403 FORBIDDEN`** JSON before SSE opens; sending >2 parallel AI requests returns **`429 CONCURRENT_LIMIT`** (`error_code: "CONCURRENT_LIMIT"`) — UI can display the friendly message directly.
+   - **Guest Session Isolation:** Guest chats are isolated automatically via signed `sc_guest` HttpOnly cookie so concurrent guests never overwrite each other's chat history.
+   - **Strict Message-Language Match:** When user language is `Auto`, English questions inside Vietnamese notebooks (and vice versa) now strictly match the latest message's language while 0-token EN↔VI STEM glossary expansion still retrieves the right slides.
+6. **PDF Binary HTTP Caching & Stale Cookie Guard:**
+   - `GET /api/sources/:id/content?format=file` serves `ETag` + `Cache-Control: private, max-age=86400` (`304 Not Modified` on repeat opens).
    - Stale deleted-user cookies automatically receive `Clear-Cookie` + `401` cleanly.
+   - All prompt-injection boundaries (`<untrusted_document_content>`, `<student_recall>`, `<untrusted_concept_input>`, `<learner_preferences>`) and baseline security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy`) are enforced server-side.
 
 ---
 

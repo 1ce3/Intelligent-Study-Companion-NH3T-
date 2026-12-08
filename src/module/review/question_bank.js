@@ -95,6 +95,7 @@ function findExplanatorySentenceForLesson(title, sourceChunks = []) {
   if (!keyWords.length) return '';
 
   const explainCueRe = /(?:là|đặc trưng|được định nghĩa|biểu diễn|cho biết|phụ thuộc|xác định|mô tả|có phương|có chiều|có độ lớn|is|are|refers to|means|measures|describes|defined as|represents|determines)/iu;
+  const exerciseNoiseRe = /^(?:ví dụ|bài tập|câu hỏi|dạng chuyển động|một canô|một chất điểm chuyển động trên đoạn|xác định\s*:)|(?:xác định\s*:.*vị trí|tính tốc độ trung bình|lúc t\s*=\s*\d)/iu;
   let bestSentence = '';
   let bestScore = 0;
 
@@ -105,6 +106,7 @@ function findExplanatorySentenceForLesson(title, sourceChunks = []) {
 
     for (const s of sentences) {
       if (isHeadingOnlyText(title, s)) continue;
+      if (exerciseNoiseRe.test(s)) continue;
       // Skip bare TOC lists (lots of dots or multiple spaced section numbers)
       if (/\.{3,}|\b\d+\s*\.\s*\d+\s*\.\s*[\p{L}]/u.test(s) && s.length < 70) continue;
       const sNorm = normalizeKey(s);

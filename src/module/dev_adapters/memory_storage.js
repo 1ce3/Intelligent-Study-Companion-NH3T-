@@ -69,6 +69,10 @@ export function createMemoryStorage({ tokenLimit = 200000 } = {}) {
       q.tokens_used += Math.max(0, Number(deltaTokens) || 0);
       return { ...q };
     },
+    async getSessionOwner(sessionId) {
+      const list = sessions.get(sessionId);
+      return list && list.length > 0 ? (list[0].user_id || null) : null;
+    },
     async getSessionMessages(sessionId, _userId, limit) {
       return (sessions.get(sessionId) || []).slice(-limit);
     },
