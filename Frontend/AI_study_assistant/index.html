@@ -50,6 +50,7 @@
     <symbol id="i-thumb-down" viewBox="0 0 24 24"><path d="M17 13.5V4h2.5a.5.5 0 0 1 .5.5V13a.5.5 0 0 1-.5.5zM17 13.5 13.5 20c-1.4 0-2.3-1.2-2-2.5l.7-3H6.6a2 2 0 0 1-2-2.4l1.3-6.4a2 2 0 0 1 2-1.7H17"/></symbol>
     <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12.5h8L17 7M10.5 11v5M13.5 11v5"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4l10.5-10.5a1.5 1.5 0 0 0 0-2.1l-1.9-1.9a1.5 1.5 0 0 0-2.1 0L4 16v4zM13.5 6.5l4 4"/></symbol>
     <symbol id="i-file" viewBox="0 0 24 24"><path d="M7 3.5h6.5L18 8v12.5H7z"/><path d="M13.5 3.5V8H18M9.5 12.5h5M9.5 16h5"/></symbol>
     <symbol id="i-article" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="1.5"/><path d="M8 8.5h8M8 12h8M8 15.5h5"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/></symbol>
@@ -180,7 +181,8 @@
           <div class="card"><div class="card-head"><h2 class="hand">Sources</h2>
               <button type="button" class="icon-btn" data-add-source aria-label="Add a file" title="Add a file"><svg class="ico"><use href="#i-plus"/></svg></button></div>
             <div class="src-pick"></div></div>
-          <div class="card"><div class="card-head"><h2 class="hand">Roadmap</h2><small class="muted num" id="ovRoadmapCount"></small></div>
+          <div class="card"><div class="card-head"><h2 class="hand">Roadmap</h2><small class="muted num" id="ovRoadmapCount"></small>
+              <button type="button" class="icon-btn" data-rm-rebuild aria-label="Regenerate roadmap" title="Regenerate roadmap"><svg class="ico"><use href="#i-refresh"/></svg></button></div>
             <div class="bar" id="ovRoadmapBar" aria-hidden="true"><i></i></div>
             <div id="ovProgress" class="ov-progress"></div>
             <ol class="timeline roadmap-list roadmap-scroll" style="margin-top:12px"></ol></div>
@@ -221,7 +223,8 @@
             <div class="src-pick"></div>
           </section>
           <section class="side-sec" id="secRoadmap">
-            <div class="sec-head"><h2 class="hand">Roadmap</h2></div>
+            <div class="sec-head"><h2 class="hand">Roadmap</h2>
+              <button type="button" class="icon-btn" data-rm-rebuild aria-label="Regenerate roadmap" title="Regenerate roadmap"><svg class="ico"><use href="#i-refresh"/></svg></button></div>
             <ol class="timeline roadmap-list"></ol>
           </section>
         </div>
@@ -303,18 +306,21 @@
   </div>
 </dialog>
 
-<!-- Thêm hoạt động vào lịch (js/plan.js) -->
+<!-- Thêm / sửa hoạt động vào lịch (js/plan.js) -->
 <dialog id="activityDialog" class="card dialog">
   <form id="activityForm" method="dialog">
-    <h2 class="hand">Add to calendar</h2>
+    <h2 class="hand" id="activityDialogTitle">Add to calendar</h2>
     <label class="field"><span>Type</span><select id="aKind">
       <option value="deadline">Deadline (assignment due)</option><option value="test">Test or exam</option>
       <option value="activity" selected>Activity</option><option value="study">Study session</option></select></label>
     <label class="field"><span>Title</span><input id="aTitle" required maxlength="120"></label>
     <label class="field"><span>Description <small class="muted">(optional)</small></span><input id="aDesc" maxlength="300"></label>
-    <label class="field"><span>Notebook</span><select id="aCourse"></select></label>
+    <div class="two">
+      <label class="field"><span>Notebook</span><select id="aCourse"></select></label>
+      <label class="field"><span>Duration (min)</span><input id="aMinutes" type="number" min="5" max="480" step="5" value="45"></label>
+    </div>
     <div class="two"><label class="field"><span>Date</span><input id="aDate" type="date" required></label><label class="field"><span>Time</span><input id="aTime" type="time" value="09:00"></label></div>
-    <div class="actions"><button type="button" class="btn ghost" id="aCancel">Cancel</button><button class="btn primary" value="ok">Save</button></div>
+    <div class="actions"><button type="button" class="btn ghost" id="aCancel">Cancel</button><button class="btn primary" value="ok" id="aSaveBtn">Save</button></div>
   </form>
 </dialog>
 

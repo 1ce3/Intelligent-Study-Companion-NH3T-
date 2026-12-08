@@ -27,6 +27,12 @@ export function addDaysToDateStr(dateStr, days) {
   return formatLocalDate(d);
 }
 
+function diffDaysStr(a, b) {
+  const da = new Date(`${a}T00:00:00`).getTime();
+  const db = new Date(`${b}T00:00:00`).getTime();
+  return Math.round((da - db) / 86_400_000);
+}
+
 export function timeToMinutes(hhmm = '08:00') {
   const [h, m] = String(hhmm).split(':').map(Number);
   return (Number.isFinite(h) ? h : 8) * 60 + (Number.isFinite(m) ? m : 0);
@@ -283,18 +289,59 @@ export function buildWeeklyDraft({
   const days = Array.from({ length: PLAN_DAYS }, (_, i) => addDaysToDateStr(todayStr, i));
   const planEndExclusive = addDaysToDateStr(todayStr, PLAN_DAYS);
   const currentMinutes = nowMinutes ?? (new Date().getHours() * 60 + new Date().getMinutes() + 1);
-  const allocator = createCalendarAllocator({ days, todayStr, nowMinutes: currentMinutes, availability, maxPerDay, existingEvents: events });
+
+  const selectedIdSet = new Set((selectedCourseIds || []).map(String));
+  const hasExplicitFilter = selectedIdSet.size > 0 || Boolean(courseFilter);
+  const includedCourses = courses.filter((c) => (selectedIdSet.size ? selectedIdSet.has(String(c.id)) || selectedIdSet.has(String(c.name))
+    : courseFilter ? c.name === courseFilter || String(c.id) === String(courseFilter) : true));
+  const included = (course) => {
+    if (!course || String(course).toLowerCase() === 'general') return !hasExplicitFilter;
+    return includedCourses.some((c) => c.name === course);
+  };
+  const includedCourseIds = new Set(includedCourses.map((c) => String(c.id)));
+
+  // Pre-detect stale prep sessions whose deadline was edited (e.g., deadline moved earlier/later)
+  // so their old slot is freed in the allocator and they get rescheduled cleanly instead of skipped.
+  const stalePrepIds = new Set();
+  const stalePrepByDeadline = new Map();
+  if (!(Array.isArray(rescheduleEventIds) && rescheduleEventIds.length > 0)) {
+    const upcomingStudy = events.filter((e) => e.date >= todayStr && e.status !== 'done' && e.kind === 'study');
+    for (const dl of events) {
+      if (!['deadline', 'test'].includes(dl.kind) || dl.status === 'done' || dl.date < todayStr || !included(dl.course)) continue;
+      const c = confOf(dl.course);
+      const n = dl.date === todayStr ? 1 : (c <= 2 ? 3 : c === 3 ? 2 : 1);
+      const offsets = dl.date === todayStr ? [0] : [5, 3, 1].slice(3 - n);
+      const expectedTargets = offsets.map((off) => {
+        const t = addDaysToDateStr(dl.date, -off);
+        return t < todayStr ? todayStr : t;
+      });
+      const prefix = `Prep: ${dl.title}`;
+      const matched = upcomingStudy.filter((e) =>
+        (e.deadline_id && String(e.deadline_id) === String(dl.id))
+        || e.title === prefix
+        || e.title.startsWith(`${prefix} (`)
+      ).sort((a, b) => a.date.localeCompare(b.date));
+      const stale = [];
+      matched.forEach((ev, idx) => {
+        const target = expectedTargets[idx] || expectedTargets[expectedTargets.length - 1];
+        const pastOrOnDeadline = dl.date > todayStr && ev.date >= dl.date;
+        const shiftedTooFar = target && target < planEndExclusive && Math.abs(diffDaysStr(ev.date, target)) >= 2;
+        if (pastOrOnDeadline || shiftedTooFar) {
+          stalePrepIds.add(String(ev.id));
+          stale.push(ev);
+        }
+      });
+      if (stale.length) stalePrepByDeadline.set(String(dl.id), stale);
+    }
+  }
+
+  const allocatorEvents = stalePrepIds.size ? events.filter((e) => !stalePrepIds.has(String(e.id))) : events;
+  const allocator = createCalendarAllocator({ days, todayStr, nowMinutes: currentMinutes, availability, maxPerDay, existingEvents: allocatorEvents });
 
   // sức chứa tuần = Σ min(giới hạn ngày, giờ rảnh của ngày) – công thức hiện ở Settings
   const weeklyUsableMinutes = days.reduce((s, d) => s + Math.min(maxPerDay, dayWindows(availability[weekdayIndex(d)] || []).reduce((t, w) => t + w.end - w.start, 0)), 0);
   const remainingMinutes = days.reduce((s, d) => s + Math.max(0, Math.min(maxPerDay - allocator.usedMinutes(d), allocator.freeMinutes(d))), 0);
   const lessonTarget = Math.floor((0.8 * remainingMinutes) / 45) * 45;   // luật D
-
-  const selectedIdSet = new Set((selectedCourseIds || []).map(String));
-  const includedCourses = courses.filter((c) => (selectedIdSet.size ? selectedIdSet.has(String(c.id)) || selectedIdSet.has(String(c.name))
-    : courseFilter ? c.name === courseFilter || String(c.id) === String(courseFilter) : true));
-  const included = (course) => includedCourses.some((c) => c.name === course);
-  const includedCourseIds = new Set(includedCourses.map((c) => String(c.id)));
 
   const items = [], unplaced = [];
   let tmpCounter = 1;
@@ -316,8 +363,8 @@ export function buildWeeklyDraft({
         date: dateStr, time: minutesToTime(start), minutes: dur, reason: `Missed on ${dayName(ev.date)} ${ev.date.slice(5)} – moved to your next free slot` });
     }
   } else {
-    // đã có trên lịch từ hôm nay (luật A)
-    const upcoming = events.filter((e) => e.date >= todayStr && e.status !== 'done' && e.kind === 'study');
+    // đã có trên lịch từ hôm nay (luật A) — trừ các buổi ôn cũ của deadline vừa bị đổi ngày
+    const upcoming = events.filter((e) => e.date >= todayStr && e.status !== 'done' && e.kind === 'study' && !stalePrepIds.has(String(e.id)));
     const plannedLessons = new Set(upcoming.map((e) => e.lesson_id).filter(Boolean).map(String));
     const plannedTitles = new Set(upcoming.map((e) => baseTitle(e.title).toLowerCase()));
     const isPlanned = (title, lessonId) => (lessonId && plannedLessons.has(String(lessonId))) || plannedTitles.has(baseTitle(title).toLowerCase());
@@ -332,18 +379,36 @@ export function buildWeeklyDraft({
       tasks.push({ kind: 'catchup', title: `Catch up: ${baseTitle(e.title)}`, course: e.course, course_id: e.course_id || null, lesson_id: e.lesson_id || null,
         due: planEndExclusive, prefer: 0, reason: `Catch-up – missed on ${dayName(e.date)} ${e.date.slice(5)}` });
     }
-    // C. ôn cho test / deadline, cách 5–3–1 ngày, số buổi theo độ tự tin
+    // C. ôn cho test / deadline, cách 5–3–1 ngày, số buổi theo độ tự tin (tự động dời lại khi deadline đổi ngày)
     for (const dl of events) {
-      if (!['deadline', 'test'].includes(dl.kind) || dl.status === 'done' || dl.date <= todayStr || !included(dl.course)) continue;
-      const c = confOf(dl.course), n = c <= 2 ? 3 : c === 3 ? 2 : 1;
-      [5, 3, 1].slice(3 - n).forEach((off, k) => {
+      if (!['deadline', 'test'].includes(dl.kind) || dl.status === 'done' || dl.date < todayStr || !included(dl.course)) continue;
+      const c = confOf(dl.course);
+      const isToday = dl.date === todayStr;
+      const n = isToday ? 1 : (c <= 2 ? 3 : c === 3 ? 2 : 1);
+      const offsets = isToday ? [0] : [5, 3, 1].slice(3 - n);
+      const stalePool = [...(stalePrepByDeadline.get(String(dl.id)) || [])];
+      const dueExclusive = isToday ? addDaysToDateStr(todayStr, 1) : dl.date;
+      offsets.forEach((off, k) => {
         const target = addDaysToDateStr(dl.date, -off);
         if (target >= planEndExclusive) return;   // để tuần sau
         const title = `Prep: ${dl.title}${n > 1 ? ` (${k + 1} of ${n})` : ''}`;
-        if (upcoming.some((e) => e.title === title)) return;
-        tasks.push({ kind: 'prep', title, course: dl.course, course_id: dl.course_id || null, due: dl.date,
+        // Nếu đã có buổi ôn hợp lệ trên lịch cho đúng mốc này thì giữ nguyên
+        if (upcoming.some((e) => e.title === title || (e.deadline_id && String(e.deadline_id) === String(dl.id) && Math.abs(diffDaysStr(e.date, target < todayStr ? todayStr : target)) < 2))) return;
+        const movingEv = stalePool.shift() || null;
+        tasks.push({
+          kind: 'prep',
+          event_id: movingEv ? movingEv.id : null,
+          from_date: movingEv ? movingEv.date : null,
+          deadline_id: dl.id,
+          title,
+          course: dl.course || 'General',
+          course_id: dl.course_id || null,
+          due: dueExclusive,
           prefer: Math.max(0, days.indexOf(target) >= 0 ? days.indexOf(target) : 0),
-          reason: `${dl.kind === 'test' ? 'Test' : 'Deadline'} prep – ${dl.title} on ${dayName(dl.date)} ${dl.date.slice(5)} (${k + 1} of ${n})` });
+          reason: movingEv
+            ? `Rescheduled for updated ${dl.kind === 'test' ? 'test' : 'deadline'} – ${dl.title} now on ${dayName(dl.date)} ${dl.date.slice(5)}`
+            : `${dl.kind === 'test' ? 'Test' : 'Deadline'} prep – ${dl.title} on ${dayName(dl.date)} ${dl.date.slice(5)}${n > 1 ? ` (${k + 1} of ${n})` : ''}`,
+        });
       });
     }
     // A + D. bài roadmap (bỏ bài đã xếp), xen kẽ notebook – tự tin thấp đi trước, chủ đề yếu được đẩy lên
@@ -391,7 +456,13 @@ export function buildWeeklyDraft({
       if (!best && t.kind === 'lesson') return false;   // bài thêm cho đủ tuần là tùy chọn: hết chỗ thì dừng, không báo lỗi
       if (!best) { unplaced.push({ title: t.title, course: t.course, reason: `No free ${unit}-min slot before ${t.due === planEndExclusive ? 'the end of the week' : t.due} – add free time or raise your daily limit (${maxPerDay} min/day) in Settings` }); return false; }
       const start = allocator.allocate(days[best.d], unit, t.course, best.allowAdjacent);
-      pushItem({ title: t.title, course: t.course, course_id: t.course_id || null, lesson_id: t.lesson_id || null, date: days[best.d], time: minutesToTime(start), minutes: unit, reason: t.reason, kind: t.kind, ...(t.source ? { source: t.source } : {}) });
+      pushItem({
+        ...(t.event_id ? { event_id: t.event_id, from_date: t.from_date } : {}),
+        ...(t.deadline_id ? { deadline_id: t.deadline_id } : {}),
+        title: t.title, course: t.course, course_id: t.course_id || null, lesson_id: t.lesson_id || null,
+        date: days[best.d], time: minutesToTime(start), minutes: unit, reason: t.reason, kind: t.kind,
+        ...(t.source ? { source: t.source } : {}),
+      });
       if (t.kind === 'lesson') placedLessonDay.set(t.course, best.d);
       return true;
     };

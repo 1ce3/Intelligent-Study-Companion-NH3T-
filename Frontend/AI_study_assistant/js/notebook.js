@@ -217,22 +217,42 @@ $("#preview").addEventListener("click", (e) => { if (e.target.closest("[data-clo
 const loadRoadmap = safe(async () => {
   const nb = state.nb, r = await API.roadmap(nb.id).catch(() => null);
   if (state.nb !== nb) return;
+  const paceUnit = r?.pace_unit === "days" ? "days" : "weeks";
   // grounded = dựng từ tệp của notebook (mỗi bài có evidence); roadmap cũ dựng theo mẫu thì không
   roadmapData = r?.lessons?.length
-    ? { kind: "lessons", grounded: r.grounded === true, items: r.lessons.map(l => ({ id: l.lesson_id || l.id, title: lessonTitle(l.title, nb.course), done: l.status === "done", evidence: l.evidence,
-        sub: l.week_number ? `Week ${l.week_number}${l.day_number ? ` · Day ${l.day_number}` : ""}` : "" })) }
-    : { kind: "nodes", items: (r?.nodes || []).map(n => ({ id: n.id, title: n.title, done: n.status === "done", sub: n.status === "in_progress" ? "In progress" : "" })) };
+    ? { kind: "lessons", grounded: r.grounded === true, paceUnit, totalWeeks: r.total_weeks || null, totalDays: r.total_days || null,
+        scheduleStatus: r.schedule_status || null,
+        items: r.lessons.map(l => ({ id: l.lesson_id || l.id, title: lessonTitle(l.title, nb.course), done: l.status === "done", evidence: l.evidence,
+          sub: paceUnit === "days"
+            ? (l.day_number ? `Day ${l.day_number}` : "")
+            : (l.week_number ? `Week ${l.week_number}` : "") })) }
+    : { kind: "nodes", paceUnit: "weeks", totalWeeks: null, totalDays: null, scheduleStatus: null, items: (r?.nodes || []).map(n => ({ id: n.id, title: n.title, done: n.status === "done", sub: n.status === "in_progress" ? "In progress" : "" })) };
   renderRoadmap();
 });
 function renderRoadmap(tickedId) {
   const items = roadmapData?.items || [];
   const cur = items.find(x => !x.done)?.id, done = items.filter(x => x.done).length;
-  $("#ovRoadmapCount").textContent = items.length ? `${done} / ${items.length} done` : "";
+  const spanTag = roadmapData?.paceUnit === "days" && roadmapData?.totalDays
+    ? ` · ${roadmapData.totalDays}d`
+    : roadmapData?.totalWeeks ? ` · ${roadmapData.totalWeeks}w` : "";
+  $("#ovRoadmapCount").textContent = items.length ? `${done} / ${items.length} done${spanTag}` : "";
   $("#ovRoadmapBar").hidden = !items.length;
   $("#ovRoadmapBar i").style.setProperty("--p", items.length ? `${Math.round(done / items.length * 100)}%` : "0%");
+  $$("[data-rm-rebuild]").forEach(btn => {
+    if (!btn.closest(".roadmap-list")) btn.hidden = !state.nb?.course || !items.length;
+  });
   const from = (ev) => ev?.source_name ? `From ${ev.source_name}${ev.page ? `, page ${ev.page}` : ""}: “${ev.quote}”` : "";
+  const st = roadmapData?.scheduleStatus;
+  const driftBanner = st?.behind && items.length
+    ? `<li class="rm-warn rm-drift small">${ico("alert")}<div class="grow"><span>${esc(st.message)}</span>
+        <div class="rm-drift-actions">
+          ${st.next_lesson_id ? `<button type="button" class="btn small primary" data-rm-learn="${esc(st.next_lesson_id)}">Continue ${esc(st.next_lesson_slot || "lesson")}</button>` : ""}
+          ${st.suggest_regen ? `<button type="button" class="btn small" data-rm-repace>${ico("refresh")}Re-pace roadmap</button>` : ""}
+        </div></div></li>`
+    : "";
   const html = (roadmapData?.kind === "lessons" && !roadmapData.grounded && items.length
       ? `<li class="rm-warn small">${ico("alert")}<span>Not based on your files. <button type="button" class="text-link" data-rm-rebuild>Rebuild from your files</button></span></li>` : "")
+    + driftBanner
     + items.map(x => `<li class="${x.done ? "done" : ""} ${x.id === cur ? "current" : ""} ${x.id === tickedId ? "ticked" : ""}">
       <button type="button" class="dot" data-rm-tick="${esc(x.id)}" aria-pressed="${x.done}" aria-label="${x.done ? "Mark not done" : "Mark done"}: ${esc(x.title)}"></button>
       <div><button type="button" class="step" data-rm-learn="${esc(x.id)}" title="${esc(from(x.evidence))}">${esc(x.title)}</button>
@@ -262,34 +282,147 @@ function startLesson(id, title) {
   startNewChat(); lessonId = id || null; setMode("tutor");
   chatComposer.setText(`Let's start the lesson: ${title}`);
 }
-/* Dựng roadmap CHỈ từ tài liệu: syllabus / mục lục / danh sách bài trong tệp, hoặc danh sách người dùng dán vào.
-   POST /api/courses/:id/roadmap/generate {goal, lesson_list}. 422 = tài liệu không đủ -> hiện lý do ngay trong form. */
-const buildForm = () => `<form class="rm-build inline-form">
-    <span class="muted">${roadmapData?.items?.length ? "This replaces the current roadmap." : "No roadmap yet."} It's built only from your files: a syllabus, table of contents or lesson list.</span>
-    <label class="field"><span>Goal <small class="muted">(optional)</small></span><input name="goal" maxlength="200" placeholder="e.g. Pass the midterm on chapters 1–4" value="${esc(state.nb?.goal || "")}"></label>
+/* Dựng / tái tạo roadmap CHỈ từ tài liệu: syllabus / mục lục / danh sách bài trong tệp, hoặc danh sách người dùng dán vào.
+   Luôn preview trước khi lưu để người dùng quyết định giữ roadmap mới hay giữ bản hiện tại; các mốc đã hoàn thành được giữ nguyên. */
+let pendingRoadmapPreview = null;
+let lastRoadmapForm = { goal: "", duration_weeks: "", lessons: "" };
+
+const buildForm = (prefill = {}) => {
+  const hasExisting = Boolean(roadmapData?.items?.length);
+  const doneCount = (roadmapData?.items || []).filter(x => x.done).length;
+  const goalVal = prefill.goal !== undefined ? prefill.goal : (state.nb?.goal || "");
+  const weeksVal = prefill.duration_weeks !== undefined ? prefill.duration_weeks : (roadmapData?.totalWeeks || "");
+  const lessonsVal = prefill.lessons !== undefined ? prefill.lessons : "";
+  return `<form class="rm-build inline-form">
+    ${doneCount ? `<div class="notice ok small">${ico("check")}<span><b>${plural(doneCount, "completed milestone")} will be kept.</b> Only remaining lessons will be regenerated.</span></div>`
+      : `<span class="muted">${hasExisting ? "Preview a new roadmap before replacing your current one." : "No roadmap yet."} Built only from your files: a syllabus, table of contents or lesson list.</span>`}
+    <div class="two">
+      <label class="field"><span>Goal <small class="muted">(optional – e.g. "in 10 days" or "in 11 weeks")</small></span><input name="goal" maxlength="200" placeholder="e.g. Learn this in 10 days or 11 weeks" value="${esc(goalVal)}"></label>
+      <label class="field"><span>Target weeks <small class="muted">(&lt;3w = daily, 3w+ = weekly)</small></span><input name="duration_weeks" type="number" min="1" max="52" placeholder="e.g. 11" value="${esc(weeksVal)}"></label>
+    </div>
     <label class="field"><span>Lesson list <small class="muted">(optional – paste one if your files don't have it)</small></span>
-      <textarea name="lessons" rows="3" maxlength="8000" placeholder="Week 1: Introduction&#10;Week 2: Recursion&#10;…"></textarea></label>
+      <textarea name="lessons" rows="3" maxlength="8000" placeholder="Week 1: Introduction&#10;Week 2: Recursion&#10;…">${esc(lessonsVal)}</textarea></label>
     <p class="rm-msg notice warn small" role="alert" hidden></p>
-    <button class="btn small primary">Build roadmap</button></form>`;
-document.addEventListener("click", (e) => {
-  if (!e.target.closest("[data-rm-rebuild]")) return;
-  openSheet(`Rebuild the roadmap for ${state.nb.name}`, buildForm());
-});
+    <button class="btn small primary">${hasExisting ? "Generate preview" : "Build roadmap"}</button></form>`;
+};
+
+function renderRoadmapPreview(rm) {
+  const lessons = rm?.lessons || [];
+  const isDaily = rm?.pace_unit === "days";
+  const keptDone = lessons.filter(l => l.status === "done");
+  const upcoming = lessons.filter(l => l.status !== "done");
+  const byBucket = new Map();
+  for (const l of lessons) {
+    const k = isDaily ? (Number(l.day_number) || 1) : (Number(l.week_number) || 1);
+    if (!byBucket.has(k)) byBucket.set(k, []);
+    byBucket.get(k).push(l);
+  }
+  const bucketLabel = isDaily ? "Day" : "Week";
+  const spanLabel = isDaily
+    ? plural(rm.total_days || byBucket.size, "day")
+    : plural(rm.total_weeks || byBucket.size, "week");
+  const blocks = [...byBucket.entries()].sort((a, b) => a[0] - b[0]).map(([n, list]) => `
+    <div class="rm-preview-week">
+      <div class="rm-preview-wk-head"><b>${bucketLabel} ${n}</b><small class="muted">${plural(list.length, "lesson")}</small></div>
+      <ul class="plain-list rm-preview-list">${list.map(l => `
+        <li class="${l.status === "done" ? "done" : ""}">
+          <span class="chip ${l.status === "done" ? "green" : ""}">${l.status === "done" ? "Kept · Done" : "New"}</span>
+          <span class="grow">${esc(lessonTitle(l.title, state.nb?.course))}</span>
+          ${l.evidence?.source_name ? `<small class="muted">${esc(l.evidence.source_name)}${l.evidence.page ? ` p.${esc(l.evidence.page)}` : ""}</small>` : ""}
+        </li>`).join("")}</ul>
+    </div>`).join("");
+  return `<div class="rm-preview">
+    <div class="rm-preview-meta">
+      <span class="chip">${spanLabel} (${isDaily ? "daily plan" : "weekly plan"})</span>
+      <span class="chip">${plural(lessons.length, "lesson")}</span>
+      ${keptDone.length ? `<span class="chip green">${ico("check")} ${plural(keptDone.length, "completed kept")}</span>` : ""}
+      ${upcoming.length ? `<span class="chip">${plural(upcoming.length, "upcoming")}</span>` : ""}
+    </div>
+    <p class="muted small" style="margin:6px 0 12px">Review the generated plan below. Your current roadmap stays untouched until you choose <b>Keep new roadmap</b>.</p>
+    <div class="rm-preview-scroll">${blocks}</div>
+    <div class="actions">
+      <button type="button" class="btn ghost" id="rmKeepCurrent">Keep current</button>
+      <button type="button" class="btn" id="rmEditAgain">${ico("refresh")}Adjust &amp; regenerate</button>
+      <button type="button" class="btn green" id="rmApplyNew">${ico("check")}Keep new roadmap</button>
+    </div>
+  </div>`;
+}
+
+document.addEventListener("click", safe(async (e) => {
+  if (e.target.closest("[data-rm-rebuild]")) {
+    if (!state.nb?.course) return;
+    pendingRoadmapPreview = null;
+    openSheet(`Regenerate roadmap – ${state.nb.name}`, buildForm());
+    return;
+  }
+  if (e.target.closest("[data-rm-repace]")) {
+    if (!state.nb?.course) return;
+    pendingRoadmapPreview = null;
+    const st = roadmapData?.scheduleStatus;
+    const prefill = st?.pace_unit === "days" && st.suggested_remaining_days
+      ? { goal: `Finish remaining topics in ${st.suggested_remaining_days} days`, duration_weeks: "" }
+      : { goal: state.nb?.goal || "", duration_weeks: st?.suggested_remaining_weeks || "" };
+    openSheet(`Re-pace remaining roadmap – ${state.nb.name}`, buildForm(prefill));
+    return;
+  }
+  if (e.target.closest("#rmKeepCurrent")) {
+    pendingRoadmapPreview = null;
+    $("#sheet").close();
+    toast("Kept your current roadmap");
+    return;
+  }
+  if (e.target.closest("#rmEditAgain")) {
+    openSheet(`Regenerate roadmap – ${state.nb.name}`, buildForm(lastRoadmapForm));
+    return;
+  }
+  const applyBtn = e.target.closest("#rmApplyNew");
+  if (applyBtn && pendingRoadmapPreview) {
+    applyBtn.disabled = true;
+    applyBtn.textContent = "Saving…";
+    try {
+      const saved = await API.saveRoadmap(state.nb.id, pendingRoadmapPreview);
+      if (lastRoadmapForm.goal && lastRoadmapForm.goal !== state.nb.goal) {
+        await saveGoal(lastRoadmapForm.goal).catch(() => {});
+      }
+      pendingRoadmapPreview = null;
+      $("#sheet").close();
+      await Promise.all([loadRoadmap(), loadCourses()]);
+      const spanText = saved.pace_unit === "days"
+        ? plural(saved.total_days || 1, "day")
+        : plural(saved.total_weeks || 1, "week");
+      toast(`Roadmap updated – ${plural(saved.lessons?.length || 0, "lesson")} across ${spanText}`);
+    } catch (err) {
+      applyBtn.disabled = false;
+      applyBtn.textContent = "Keep new roadmap";
+      throw err;
+    }
+  }
+}));
+
 document.addEventListener("submit", safe(async (e) => {
   if (!e.target.matches(".rm-build")) return;
   e.preventDefault();
-  const f = e.target, goal = f.goal.value.trim(), btn = $("button.primary", f), msg = $(".rm-msg", f);
+  const f = e.target;
+  const goal = f.goal.value.trim();
+  const durationWeeks = f.duration_weeks?.value ? Number(f.duration_weeks.value) : null;
+  const lessons = f.lessons.value.trim();
+  const btn = $("button.primary", f), msg = $(".rm-msg", f);
+  const prevLabel = btn.textContent;
   btn.disabled = true; btn.textContent = "Reading your files…"; msg.hidden = true;
   try {
-    if (goal && goal !== state.nb.goal) await saveGoal(goal);
-    const rm = await API.generateRoadmap(state.nb.id, { goal: goal || undefined, lesson_list: f.lessons.value.trim() || undefined });
-    toast(`Roadmap ready – ${plural(rm.lessons?.length || 0, "lesson")} from your files`);
-    if (f.closest("#sheet")) $("#sheet").close();
-    await loadRoadmap();
+    lastRoadmapForm = { goal, duration_weeks: durationWeeks || "", lessons };
+    const rm = await API.generateRoadmap(state.nb.id, {
+      goal: goal || undefined,
+      duration_weeks: durationWeeks || undefined,
+      lesson_list: lessons || undefined,
+      preview: true,
+    });
+    pendingRoadmapPreview = rm;
+    openSheet(`Review new roadmap – ${state.nb.name}`, renderRoadmapPreview(rm));
   } catch (err) {
     if (err.status !== 422) throw err;
     msg.textContent = err.message; msg.hidden = false;   // từ chối có lý do: không đủ tài liệu
-  } finally { btn.disabled = false; btn.textContent = "Build roadmap"; }
+  } finally { btn.disabled = false; btn.textContent = prevLabel; }
 }));
 
 /* =====================================================================
@@ -298,7 +431,7 @@ document.addEventListener("submit", safe(async (e) => {
 const TOOL_STATUS = {
   search_study_materials: "Searching your files…", create_flashcards: "Making flashcards…", generate_practice_quiz: "Writing a quiz…",
   export_dot_map: "Mapping what you know…", generate_study_roadmap: "Planning a roadmap…",
-  set_session_checklist: "Setting up this session…", update_session_checklist: "Ticking off a step…",
+  set_session_checklist: "Setting up this session…", update_session_checklist: "Checking step progress…",
 };
 const emptyChat = () => `<div class="empty-chat"><span class="hand">${state.nb?.course ? `Let's study ${esc(state.nb.name)}` : "Ask me anything"}</span>
   ${state.nb?.course ? "Answers use the files ticked in Resources. Switch on <b>Tutor</b> to be guided step by step, or pick a lesson from the Roadmap."
@@ -321,7 +454,7 @@ function messageHTML(m, i) {
       ${state.nb?.course && !isGuest() ? `<button type="button" data-save-note="${i}" ${m.saved ? "disabled" : ""}>${ico(m.saved ? "check" : "bookmark")}${m.saved ? "Saved" : "Save to notes"}</button>` : ""}
       <button type="button" data-fb="${i}:1" class="${m.useful === true ? "on" : ""}" aria-label="Helpful" title="Helpful">${ico("thumb-up")}</button>
       <button type="button" data-fb="${i}:0" class="${m.useful === false ? "on" : ""}" aria-label="Not helpful" title="Not helpful">${ico("thumb-down")}</button></div>`;
-  return `<div class="msg bot"><div class="bubble">${meta ? `<div class="msg-meta">${meta}</div>` : ""}<div class="md">${richText(m.text)}</div>
+  return `<div class="msg bot"><div class="bubble">${meta ? `<div class="msg-meta">${meta}</div>` : ""}<div class="md" data-msg-md="${i}">${richText(m.text)}</div>
     ${cites ? `<div class="cites">${cites}</div>` : ""}
     ${m.warning ? `<div class="notice warn" style="margin-top:10px">${ico("alert")}<span>${esc(m.warning)}</span></div>` : ""}${widgets}${actions}</div></div>`;
 }
@@ -335,14 +468,31 @@ const BIG_WIDGET = {
 };
 function widgetHTML(w, i, j) {
   const key = `${i}:${j}`;
-  if (w.kind === "checklist") return `<div class="w-card"><b>${ico("check")}${esc(w.goal_title)}</b>
-      <ul class="w-check">${w.items.map(it => `<li class="${it.done ? "done" : ""}"><span class="tick">${it.done ? ico("check") : ""}</span><span>${esc(it.title)}</span></li>`).join("")}</ul>
-      <small class="muted">${w.items.filter(x => x.done).length} of ${w.items.length} done</small></div>`;
+  if (w.kind === "checklist") {
+    const sid = w.session_id || state.chatId || "";
+    const pendingCount = w.items.filter(x => x.pending_confirm && !x.done).length;
+    return `<div class="w-card"><b>${ico("check")}${esc(w.goal_title)}</b>
+      <ul class="w-check">${w.items.map(it => {
+        const isPending = Boolean(it.pending_confirm && !it.done);
+        return `<li class="${it.done ? "done" : ""} ${isPending ? "pending" : ""}">
+          <button type="button" class="tick" data-cl-toggle="${esc(sid)}:${esc(it.id)}" data-cl-done="${it.done ? "1" : "0"}" aria-pressed="${it.done}" title="${it.done ? "Mark not done" : "Mark understood"}">${it.done ? ico("check") : ""}</button>
+          <span class="grow">${esc(it.title)}</span>
+          ${isPending ? `<span class="w-check-confirm">
+            <button type="button" class="btn green small" data-cl-action="confirm" data-cl-sid="${esc(sid)}" data-cl-step="${esc(it.id)}" data-cl-title="${esc(it.title)}">${ico("check")}Got it</button>
+            <button type="button" class="btn ghost small" data-cl-action="reject" data-cl-sid="${esc(sid)}" data-cl-step="${esc(it.id)}" data-cl-title="${esc(it.title)}">Not yet</button>
+          </span>` : ""}</li>`;
+      }).join("")}</ul>
+      <small class="muted">${w.items.filter(x => x.done).length} of ${w.items.length} confirmed${pendingCount ? " · Confirm when you feel ready" : ""}</small></div>`;
+  }
   if (w.kind === "concepts") return `<div class="concept-chips" aria-label="New concepts">${w.concepts.map((c, k) =>
       `<button type="button" class="concept-chip" data-concept="${key}:${k}" title="What's this?">${esc(c.term)}</button>`).join("")}</div>`;
   if (w.kind === "quickcheck") {
-    if (w.result) return `<div class="w-card"><b>${ico("recall")}Quick check · ${esc(w.concept)}</b>
-        <div class="notice ${w.result.correct ? "ok" : "warn"}" style="margin-top:8px">${ico(w.result.correct ? "check" : "alert")}<span>${w.result.correct ? "Correct!" : "Not quite."} ${esc(w.explanation || "")}</span></div></div>`;
+    if (w.result) {
+      const fb = w.result.feedback || w.explanation || "";
+      const ref = w.result.feedback && w.explanation && w.result.feedback !== w.explanation && !w.result.correct ? ` — Reference: ${w.explanation}` : "";
+      return `<div class="w-card"><b>${ico("recall")}Quick check · ${esc(w.concept)}${w.result.graded_by === "ai" ? ` <span class="chip">AI graded</span>` : ""}</b>
+        <div class="notice ${w.result.correct ? "ok" : "warn"}" style="margin-top:8px">${ico(w.result.correct ? "check" : "alert")}<span>${w.result.correct ? "Correct!" : "Not quite."} ${esc(fb)}${esc(ref)}</span></div></div>`;
+    }
     return `<div class="w-card"><b>${ico("recall")}Quick check${w.cross_course ? ` · from ${esc(w.source_course)}` : ""}</b><p style="margin-top:6px">${esc(w.question)}</p>
       ${w.question_type === "mcq" && w.options?.length ? w.options.map((o, k) => `<button type="button" class="option" data-qc="${key}" data-qc-opt="${k}">${esc(o)}</button>`).join("")
         : `<div class="inline-form" style="margin-top:8px"><input data-qc-input="${key}" maxlength="300" placeholder="Your answer" aria-label="Your answer"><button type="button" class="btn small" data-qc="${key}">Check</button></div>`}
@@ -368,10 +518,63 @@ function cacheChat() {
   Object.keys(all).slice(0, -12).forEach(k => delete all[k]);
   lsSet(CHAT_KEY, JSON.stringify(all));
 }
+/* Tô gạch chân chấm ngay trong chữ câu trả lời cho từng khái niệm mới (bỏ qua code / link / toán) */
+function applyInlineConcepts(root) {
+  msgStore.forEach((m, i) => {
+    const j = (m.widgets || []).findIndex(w => w.kind === "concepts" && w.concepts?.length);
+    if (j < 0) return;
+    const md = $(`[data-msg-md="${i}"]`, root);
+    if (!md) return;
+    const concepts = m.widgets[j].concepts;
+    const done = new Set();
+    const walker = document.createTreeWalker(md, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    for (let n; (n = walker.nextNode()); ) {
+      const p = n.parentElement;
+      if (!p || p.closest("code, pre, a, button, .math, .katex, script, style")) continue;
+      if (n.nodeValue && n.nodeValue.trim()) textNodes.push(n);
+    }
+    for (const node of textNodes) {
+      let current = node;
+      for (let k = 0; k < concepts.length; k += 1) {
+        if (done.has(k)) continue;
+        const term = String(concepts[k].term || "").trim();
+        if (term.length < 3) continue;
+        const txt = current.nodeValue || "";
+        const idx = txt.toLowerCase().indexOf(term.toLowerCase());
+        if (idx < 0) continue;
+        const before = txt.slice(0, idx), match = txt.slice(idx, idx + term.length), after = txt.slice(idx + term.length);
+        // Word-boundary check so short terms don't split inside another word
+        const leftOk = idx === 0 || !/[\p{L}\p{N}_]/u.test(before.slice(-1));
+        const rightOk = !after || !/[\p{L}\p{N}_]/u.test(after[0]);
+        if (!leftOk || !rightOk) continue;
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "concept-inline";
+        btn.dataset.concept = `${i}:${j}:${k}`;
+        btn.title = "Click for a short explanation";
+        btn.textContent = match;
+
+        const frag = document.createDocumentFragment();
+        if (before) frag.append(document.createTextNode(before));
+        frag.append(btn);
+        const tail = document.createTextNode(after);
+        if (after) frag.append(tail);
+        current.parentNode.replaceChild(frag, current);
+        current = tail;
+        done.add(k);
+        if (!after) break;
+      }
+    }
+  });
+}
+
 function renderMessages() {
   cacheChat();
   messagesEl.innerHTML = msgStore.map(messageHTML).join("") || emptyChat();
   typesetMath(messagesEl);
+  applyInlineConcepts(messagesEl);
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 function addMessage(m) { msgStore.push(m); renderMessages(); return m; }
@@ -516,47 +719,155 @@ messagesEl.addEventListener("click", safe(async (e) => {
   const wb = e.target.closest("[data-chat-widget]");
   if (wb) { const [i, j] = wb.dataset.chatWidget.split(":").map(Number); return openWidget(msgStore[i].widgets[j]); }
   const cc = e.target.closest("[data-concept]");
-  if (cc) { const [i, j, k] = cc.dataset.concept.split(":").map(Number); return openConcept(cc, msgStore[i].widgets[j].concepts[k]); }
+  if (cc) { const [i, j, k] = cc.dataset.concept.split(":").map(Number); return openConcept(cc, msgStore[i].widgets[j].concepts[k], msgStore[i]?.text || ""); }
   const qc = e.target.closest("[data-qc]");
   if (qc) return answerQuickCheck(qc);
+  const clAct = e.target.closest("[data-cl-action]");
+  if (clAct) return handleChecklistStep(clAct.dataset.clSid, clAct.dataset.clStep, { action: clAct.dataset.clAction }, clAct.dataset.clTitle, clAct);
+  const clTog = e.target.closest("[data-cl-toggle]");
+  if (clTog) {
+    const idx = clTog.dataset.clToggle.lastIndexOf(":");
+    const sid = clTog.dataset.clToggle.slice(0, idx), stepId = clTog.dataset.clToggle.slice(idx + 1);
+    return handleChecklistStep(sid, stepId, { done: clTog.dataset.clDone !== "1" }, "", clTog);
+  }
 }));
 
-/* Quick check trong bài học: chấm ở server (cập nhật mức thành thạo) */
-async function answerQuickCheck(btn) {
-  const [i, j] = btn.dataset.qc.split(":").map(Number), w = msgStore[i].widgets[j];
-  const body = { note_id: w.note_id, node_id: w.node_id, course: w.source_course || state.nb.course, concept: w.concept, expected_answer: w.expected_answer };
-  if ("qcOpt" in btn.dataset) Object.assign(body, { selected_index: +btn.dataset.qcOpt, answer_index: w.answer_index });
-  else { const v = $(`[data-qc-input="${i}:${j}"]`).value.trim(); if (!v) return toast("Type an answer first"); body.student_answer = v; }
-  btn.disabled = true;
-  const r = await API.quickCheck(body);
-  w.result = { correct: !!(r.correct ?? r.isCorrect) };
-  renderMessages();
+/* Xác nhận hoặc tự đánh dấu từng bước trong session checklist (trợ lý chỉ đề xuất, người học xác nhận mới tick) */
+async function handleChecklistStep(sessionId, stepId, payload, stepTitle, btn) {
+  if (!sessionId || !stepId) return;
+  if (btn) btn.disabled = true;
+  try {
+    const r = await API.updateChecklistStep(sessionId, stepId, payload);
+    const updatedPlan = r?.plan;
+    if (updatedPlan) {
+      for (const m of msgStore) {
+        for (const w of m.widgets || []) {
+          if (w.kind === "checklist" && (!w.session_id || w.session_id === sessionId)) {
+            w.items = updatedPlan.items || w.items;
+            w.goal_reached = !!updatedPlan.goal_reached;
+          }
+        }
+      }
+      renderMessages();
+    }
+    if (payload.action === "confirm") {
+      toast(stepTitle ? `Confirmed “${stepTitle}”` : "Step confirmed");
+    } else if (payload.action === "reject") {
+      toast("No worries — let's keep practicing this step");
+      if (stepTitle && typeof chatComposer?.setText === "function") {
+        chatComposer.setText(`I'm not quite confident on "${stepTitle}" yet — could you explain it another way or give me a quick example?`);
+      }
+    }
+    if (r?.goal_reached_widget) {
+      showGoalBar(toWidget(r.goal_reached_widget));
+      celebrate();
+    }
+  } catch (err) {
+    if (btn) btn.disabled = false;
+    throw err;
+  }
 }
 
-/* Khái niệm mới: bấm chip -> giải thích ngắn + Learn more (chat mới) / Save (lưu vào Little Facts) */
+/* Quick check trong bài học: chấm ở server (MCQ chấm ngay, câu tự luận do AI chấm theo nghĩa + cập nhật mức thành thạo) */
+async function answerQuickCheck(btn) {
+  const [i, j] = btn.dataset.qc.split(":").map(Number), w = msgStore[i].widgets[j];
+  const body = { note_id: w.note_id, node_id: w.node_id, course: w.source_course || state.nb.course, concept: w.concept, question: w.question, expected_answer: w.expected_answer };
+  const isMcq = "qcOpt" in btn.dataset;
+  if (isMcq) Object.assign(body, { selected_index: +btn.dataset.qcOpt, answer_index: w.answer_index });
+  else { const v = $(`[data-qc-input="${i}:${j}"]`).value.trim(); if (!v) return toast("Type an answer first"); body.student_answer = v; }
+  const prevText = btn.textContent;
+  btn.disabled = true;
+  if (!isMcq) btn.textContent = "Grading…";
+  try {
+    const r = await API.quickCheck(body);
+    w.result = { correct: !!(r.correct ?? r.isCorrect), feedback: r.feedback || "", graded_by: r.graded_by || null };
+    renderMessages();
+  } catch (err) {
+    btn.disabled = false;
+    if (!isMcq) btn.textContent = prevText;
+    throw err;
+  }
+}
+
+/* Khái niệm mới: bấm chữ gạch chân hoặc chip -> hiện giải thích ngắn + Learn more / Save */
 let conceptPop = null;
-function openConcept(chip, c) {
-  conceptPop?.remove();
-  conceptPop = Object.assign(document.createElement("div"), { className: "card concept-pop", popover: "auto" });
-  conceptPop.innerHTML = `<b>${esc(c.term)}</b><p class="muted small">${esc(c.short_explanation || "A new idea in this answer.")}</p>
-    <div class="actions" style="margin:0"><button type="button" class="btn small" data-c-save>${ico("bookmark")}Save</button><button type="button" class="btn primary small" data-c-learn>Learn more</button></div>`;
-  document.body.append(conceptPop); conceptPop.showPopover();
+function closeConceptPop() {
+  if (!conceptPop) return;
+  try { if (conceptPop.matches?.(":popover-open")) conceptPop.hidePopover?.(); } catch {}
+  conceptPop.remove();
+  conceptPop = null;
+}
+function positionConceptPop(pop, chip) {
   const r = chip.getBoundingClientRect();
-  conceptPop.style.left = Math.max(8, Math.min(innerWidth - conceptPop.offsetWidth - 8, r.left)) + "px";
-  conceptPop.style.top = (r.bottom + conceptPop.offsetHeight + 8 < innerHeight ? r.bottom + 6 : r.top - conceptPop.offsetHeight - 6) + "px";
-  conceptPop.onclick = safe(async (e) => {
+  const pw = pop.offsetWidth || 300, ph = pop.offsetHeight || 130;
+  const left = Math.max(8, Math.min(innerWidth - pw - 8, r.left));
+  const below = r.bottom + ph + 8 < innerHeight;
+  const top = below ? r.bottom + 6 : Math.max(8, r.top - ph - 6);
+  pop.style.left = left + "px";
+  pop.style.top = top + "px";
+}
+function openConcept(chip, c, msgText = "") {
+  if (!c) return;
+  const sameChip = conceptPop && conceptPop._anchor === chip;
+  closeConceptPop();
+  if (sameChip) return;
+
+  const pop = document.createElement("div");
+  pop.className = "card concept-pop open";
+  pop._anchor = chip;
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-label", c.term || "Concept explanation");
+  const canSave = !isGuest();
+  const needsExplain = !c._explained;
+  pop.innerHTML = `<div class="concept-pop-head"><b>${esc(c.term)}</b><button type="button" class="icon-btn concept-pop-close" data-c-close aria-label="Close">&times;</button></div>
+    <p class="muted small" data-c-body>${needsExplain ? `<span class="spinner" style="width:14px;height:14px;vertical-align:middle;margin-right:6px"></span>Explaining “${esc(c.term)}”…` : esc(c.short_explanation || "")}</p>
+    <div class="actions" style="margin:0">${canSave ? `<button type="button" class="btn small" data-c-save ${needsExplain ? "disabled" : ""}>${ico("bookmark")}Save</button>` : ""}<button type="button" class="btn primary small" data-c-learn>Learn more</button></div>`;
+  document.body.append(pop);
+  conceptPop = pop;
+  positionConceptPop(pop, chip);
+
+  if (needsExplain) {
+    API.explainConcept(c.term, state.nb?.course || "", msgText.slice(0, 800))
+      .then((res) => {
+        const exp = (res?.explanation || c.short_explanation || `Key concept: ${c.term}`).trim();
+        c.short_explanation = exp;
+        c._explained = true;
+        if (conceptPop !== pop) return;
+        const bodyEl = $("[data-c-body]", pop);
+        if (bodyEl) bodyEl.textContent = exp;
+        const saveBtn = $("[data-c-save]", pop);
+        if (saveBtn) saveBtn.disabled = false;
+        positionConceptPop(pop, chip);
+      })
+      .catch(() => {
+        const fallback = c.short_explanation || `Click "Learn more" to get a detailed explanation of "${c.term}".`;
+        if (conceptPop !== pop) return;
+        const bodyEl = $("[data-c-body]", pop);
+        if (bodyEl) bodyEl.textContent = fallback;
+        const saveBtn = $("[data-c-save]", pop);
+        if (saveBtn) saveBtn.disabled = false;
+        positionConceptPop(pop, chip);
+      });
+  }
+
+  pop.onclick = safe(async (e) => {
+    e.stopPropagation();
+    if (e.target.closest("[data-c-close]")) return closeConceptPop();
     if (e.target.closest("[data-c-save]")) {
-      // lưu vào notebook đang mở (notebook mặc định "Little Facts" của server không phải notebook nào của người dùng nên không ai thấy)
-      const into = state.nb.course || c.default_notebook || "Little Facts";
+      const into = state.nb?.course || c.default_notebook || "Little Facts";
       await API.saveConcept({ term: c.term, explanation: c.short_explanation, notebook: into, chat_id: state.chatId });
-      conceptPop.hidePopover(); toast(`Saved “${c.term}” to ${into} notes`);
+      closeConceptPop(); toast(`Saved “${c.term}” to ${into} notes`);
     }
     if (e.target.closest("[data-c-learn]")) {
-      const d = await API.discoverConcept(c.term, state.nb.course);
-      conceptPop.hidePopover(); startNewChat(); setMode("tutor"); sendMessage(d.initial_prompt || `Teach me ${c.term}`);
+      const d = isGuest() ? null : await API.discoverConcept(c.term, state.nb?.course || "GENERAL").catch(() => null);
+      closeConceptPop(); startNewChat(); setMode("tutor"); sendMessage(d?.initial_prompt || `Explain "${c.term}" clearly with a short example.`);
     }
   });
 }
+document.addEventListener("mousedown", (e) => {
+  if (conceptPop && !e.target.closest(".concept-pop, [data-concept]")) closeConceptPop();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeConceptPop(); });
 
 /* Chọn chữ trong câu trả lời -> thanh nhỏ: "Save to note" / "Explain more" */
 const selBar = Object.assign(document.createElement("div"), { className: "card concept-pop", popover: "manual" });
@@ -697,21 +1008,39 @@ function runReview(box, items, local = false) {
       $$(`[data-ans="${i}"]`, box).forEach(x => x.classList.toggle("picked", x === o));
       return;
     }
-    if (!e.target.closest("[data-submit-review]")) return;
+    const submitBtn = e.target.closest("[data-submit-review]");
+    if (!submitBtn) return;
     items.forEach((it, i) => {
       if (it.type === "short") answers[i] = $(`[data-short="${i}"]`, box).value.trim();
       if (it.type === "connect") answers[i] = it.terms.map((_, k) => { const v = $(`[data-conn="${i}:${k}"]`, box).value; return v === "" ? null : +v; });
     });
     const left = answers.filter(a => a === null || a === "" || (Array.isArray(a) && a.includes(null))).length;
     if (left) return toast(`Answer ${left === 1 ? "the last question" : `the ${left} remaining questions`} first`);
-    const graded = local ? items.map((it, i) => ({ correct: answers[i] === it.answer_index, explanation: it.explanation }))
-                         : (await API.gradeReview(state.nb.course, items, answers)).graded;
+    const hasShort = items.some(it => it.type === "short");
+    const prevHtml = submitBtn.innerHTML;
+    submitBtn.disabled = true;
+    submitBtn.textContent = hasShort && !local ? "AI grading written answers…" : "Checking…";
+    let graded;
+    try {
+      graded = local ? items.map((it, i) => ({ correct: answers[i] === it.answer_index, explanation: it.explanation }))
+                     : (await API.gradeReview(state.nb.course, items, answers)).graded;
+    } catch (err) {
+      submitBtn.disabled = false;
+      submitBtn.innerHTML = prevHtml;
+      throw err;
+    }
     graded.forEach((g, i) => {
       $$(`[data-q="${i}"] button, [data-q="${i}"] input, [data-q="${i}"] select`, box).forEach(x => (x.disabled = true));
       if (items[i].type === "mcq") $$(`[data-ans="${i}"]`, box)[items[i].answer_index]?.classList.add("right");
-      $(`[data-q="${i}"] .q-result`, box).innerHTML = `<div class="notice ${g.correct ? "ok" : "warn"}" style="margin-top:8px">${ico(g.correct ? "check" : "alert")}<span>${g.correct ? "Correct." : "Not quite."} ${esc(g.explanation || g.detail || "")}</span></div>`;
+      const mainMsg = g.graded_by === "ai"
+        ? (g.feedback || g.detail || g.explanation || "")
+        : (g.explanation || g.feedback || g.detail || "");
+      const refHint = g.graded_by === "ai" && !g.correct && g.explanation && g.explanation !== mainMsg
+        ? `<br><small class="muted">Reference: ${esc(g.explanation)}</small>` : "";
+      const aiBadge = g.graded_by === "ai" ? ` <span class="chip">AI graded</span>` : "";
+      $(`[data-q="${i}"] .q-result`, box).innerHTML = `<div class="notice ${g.correct ? "ok" : "warn"}" style="margin-top:8px">${ico(g.correct ? "check" : "alert")}<span><b>${g.correct ? "Correct." : "Not quite."}</b>${aiBadge} ${esc(mainMsg)}${refHint}</span></div>`;
     });
     const score = graded.filter(g => g.correct).length;
-    e.target.closest(".actions").innerHTML = `<b class="grow">You got ${score} / ${items.length}.</b>${local ? "" : `<button type="button" class="btn" data-review-home>Done</button>`}`;
+    submitBtn.closest(".actions").innerHTML = `<b class="grow">You got ${score} / ${items.length}.</b>${local ? "" : `<button type="button" class="btn" data-review-home>Done</button>`}`;
   });
 }

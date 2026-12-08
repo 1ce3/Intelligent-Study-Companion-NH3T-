@@ -74,7 +74,25 @@ const STOP_WORDS = new Set([
   'please', 'thanks', 'thank', 'great', 'awesome', 'ready', 'welcome', 'hello', 'below',
   'above', 'inside', 'outside', 'within', 'without', 'through', 'throughout', 'across',
   'along', 'around', 'toward', 'towards', 'against', 'during', 'among', 'behind', 'beyond',
+  'applying', 'apply', 'applied', 'solving', 'solve', 'solved', 'introducing', 'introduction',
+  'overview', 'basics', 'fundamentals', 'setting', 'display', 'displaying', 'exploring',
+  'explore', 'chapter', 'module', 'section', 'topic', 'topics', 'studying', 'practicing',
+  'reviewing', 'getting', 'started', 'today', 'welcome', 'objective', 'objectives',
+  // System / UI / tool vocabulary (must never be underlined as study concepts)
+  'checklist', 'flashcard', 'flashcards', 'widget', 'widgets', 'roadmap', 'notebook', 'notebooks',
+  'session', 'sessions', 'summary', 'quiz', 'quizzes', 'tutor', 'assistant', 'citation', 'citations',
+  'sources', 'source', 'document', 'documents', 'uploaded', 'highlight', 'highlights', 'quick',
+  'option', 'options', 'button', 'click', 'select', 'progress', 'tracker', 'goal', 'goals',
+  // Common Vietnamese prose stop-words (so Vietnamese replies only highlight real concepts)
+  'những', 'nhưng', 'trong', 'ngoài', 'không', 'được', 'rằng', 'nhiều', 'chúng', 'người',
+  'trước', 'thường', 'chính', 'giữa', 'dưới', 'trên', 'cùng', 'nhau', 'theo', 'khác',
+  'giống', 'quan', 'trọng', 'ví dụ', 'bước', 'phần', 'cách', 'điểm', 'điều', 'việc',
+  'giúp', 'dùng', 'chọn', 'thêm', 'xem', 'hiểu', 'nhớ', 'học', 'bài', 'môn', 'câu', 'hỏi',
+  'trả', 'lời', 'tuy', 'nhiên', 'vì', 'vậy', 'nên', 'khi', 'nếu', 'thì', 'một', 'hai', 'các',
+  'của', 'cho', 'với', 'này', 'kia', 'đây', 'đó', 'từ', 'đến', 'vào', 'ra', 'lại', 'hơn',
 ]);
+
+const UNICODE_WORD_CHAR_RE = /[\p{L}\p{N}_]/u;
 
 /**
  * Masks fenced code blocks, inline code, LaTeX math, markdown link URLs, and raw URLs
@@ -231,7 +249,7 @@ export class AhoCorasickMatcher {
     const scanSrc = maskedText !== null ? String(maskedText) : orig;
     const lower = scanSrc.toLowerCase();
     const len = lower.length;
-    const isWordChar = (c) => /[a-z0-9_]/i.test(c);
+    const isWordChar = (c) => Boolean(c) && UNICODE_WORD_CHAR_RE.test(c);
 
     const rawHits = [];
     let node = this.root;
@@ -295,21 +313,42 @@ export class AhoCorasickMatcher {
 export { AhoCorasickMatcher as ConceptTrie };
 
 function cleanCandidateTerm(raw) {
-  return String(raw || '')
+  let term = String(raw || '')
+    .normalize('NFC')
     .trim()
-    .replace(/^[^a-zA-Z0-9]+|[^a-zA-Z0-9]+$/g, '')
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}+#]+$/gu, '')
     .replace(/\s+/g, ' ');
+  // Strip leading agenda/action verbs from multi-word Title-Case phrases (e.g. "Applying Computational Thinking" -> "Computational Thinking")
+  term = term.replace(
+    /^(?:Applying|Using|Understanding|Learning|Exploring|Introducing|Building|Creating|Setting\s+Up|Getting\s+Started\s+With|Working\s+With|Week\s+\d+\s+Day\s+\d+[:\s-]*|Week\s+\d+[:\s-]*|Day\s+\d+[:\s-]*)\s+/i,
+    ''
+  ).trim();
+  return term;
 }
+
+// Only pure function words (articles, pronouns, prepositions, conjunctions) invalidate multi-word phrase edges;
+// domain noun-gerunds like "Thinking" ("Computational Thinking") or "Learning" ("Machine Learning") are valid!
+const PHRASE_EDGE_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'that', 'this', 'with', 'from', 'your', 'our', 'their', 'they', 'them',
+  'have', 'has', 'had', 'are', 'was', 'were', 'will', 'would', 'could', 'should', 'into', 'onto',
+  'about', 'there', 'then', 'than', 'when', 'where', 'what', 'which', 'while', 'also', 'more',
+  'most', 'some', 'such', 'only', 'very', 'just', 'like', 'does', 'done', 'each', 'over', 'after',
+  'before', 'between', 'under', 'above', 'here', 'these', 'those', 'being', 'been', 'because',
+  'however', 'therefore', 'actually', 'basically', 'simply', 'really', 'please', 'thanks',
+  'các', 'những', 'của', 'và', 'với', 'cho', 'từ', 'đến', 'trong', 'ngoài', 'trên', 'dưới',
+  'này', 'kia', 'đó', 'đây', 'là', 'được', 'không', 'khi', 'nếu', 'thì', 'một', 'nhưng',
+]);
 
 function isNoiseTerm(term) {
   const lower = term.toLowerCase();
   if (term.length < 3 || term.length > 48) return true;
   if (/^\d+(?:\.\d+)?$/.test(term)) return true;
+  if (/^(?:step|fc|q|part|week|day|lesson|chapter|module)[\s_-]?\d+(?:\s+(?:day|part)\s+\d+)?$/i.test(term)) return true;
   if (STOP_WORDS.has(lower)) return true;
   const words = lower.split(/\s+/);
   if (words.length > 5) return true;
-  if (words.every((w) => STOP_WORDS.has(w) || w.length < 3)) return true;
-  if (words.length > 1 && (STOP_WORDS.has(words[0]) || STOP_WORDS.has(words[words.length - 1]))) {
+  if (words.every((w) => STOP_WORDS.has(w) || w.length < 2)) return true;
+  if (words.length > 1 && (PHRASE_EDGE_STOP_WORDS.has(words[0]) || PHRASE_EDGE_STOP_WORDS.has(words[words.length - 1]))) {
     return true;
   }
   return false;
@@ -318,6 +357,7 @@ function isNoiseTerm(term) {
 /**
  * Precision-First New-Concept Extractor combining structural signals (bold, definitions,
  * technical multi-word phrases, uppercase acronyms) + corpus TF-IDF + expanded stoplist.
+ * Supports both English and Vietnamese (Unicode \p{L}\p{N}).
  */
 export function extractTfIdfConcepts(
   text = '',
@@ -339,36 +379,36 @@ export function extractTfIdfConcepts(
       prev.count += 1;
       prev.weight = Math.max(prev.weight, signalWeight);
       prev.structural = prev.structural || structural;
-      // Prefer capitalized form over all-lowercase
-      if (/[A-Z]/.test(term) && !/[A-Z]/.test(prev.term)) prev.term = term;
+      if (/\p{Lu}/u.test(term) && !/\p{Lu}/u.test(prev.term)) prev.term = term;
     }
   };
 
-  // Signal 1: Explicit bold emphasis `**Term**` inside prose
-  for (const m of prose.matchAll(/\*\*([A-Za-z][A-Za-z0-9\s-]{2,42})\*\*/g)) {
+  // Signal 1: Explicit bold emphasis `**Term**` inside prose (English + Vietnamese + C++/C#)
+  for (const m of prose.matchAll(/\*\*([\p{L}][\p{L}\p{N}\s+#-]{1,42})\*\*/gu)) {
     addCandidate(m[1], 2.6, true);
   }
 
-  // Signal 2: Definition patterns ("called X", "known as X", "X is defined as", "refers to X")
+  // Signal 2: Definition patterns (English & Vietnamese)
   const defPatterns = [
-    /\b(?:called|known as|termed|named)\s+(?:the\s+|an?\s+)?([A-Z][A-Za-z0-9-]+(?:\s+[A-Z][A-Za-z0-9-]+){0,3})/g,
-    /\b([A-Z][A-Za-z0-9-]+(?:\s+[A-Za-z0-9-]+){0,3})\s+(?:is defined as|refers to|is a technique|is an algorithm|is a theorem|is a law)\b/g,
+    /\b(?:called|known as|termed|named)\s+(?:the\s+|an?\s+)?([\p{Lu}][\p{L}\p{N}-]+(?:\s+[\p{Lu}][\p{L}\p{N}-]+){0,3})/gu,
+    /\b([\p{Lu}][\p{L}\p{N}-]+(?:\s+[\p{L}\p{N}-]+){0,3})\s+(?:is defined as|refers to|is a technique|is an algorithm|is a theorem|is a law)\b/gu,
+    /(?:gọi là|được gọi là|là khái niệm)\s+[“"']?([\p{L}][\p{L}\p{N}\s-]{2,36})[”"']?/giu,
   ];
   for (const re of defPatterns) {
     for (const m of prose.matchAll(re)) addCandidate(m[1], 2.3, true);
   }
 
-  // Signal 3: Technical multi-word Title Case phrases & uppercase acronyms (VBO, GLSL, BFS)
-  for (const m of prose.matchAll(/\b([A-Z][a-z]{2,}(?:\s+[A-Z][a-z]{2,}){1,2})\b/g)) {
+  // Signal 3: Technical multi-word Title Case phrases & uppercase acronyms (VBO, GLSL, BFS, DNA)
+  for (const m of prose.matchAll(/(?<!\p{L})([\p{Lu}][\p{Ll}]{2,}(?:\s+[\p{Lu}][\p{Ll}]{2,}){1,2})(?!\p{L})/gu)) {
     addCandidate(m[1], 1.9, true);
   }
   for (const m of prose.matchAll(/\b([A-Z]{3,6})\b/g)) {
-    if (!['THE', 'AND', 'FOR', 'NOT', 'BUT', 'YOU', 'ARE', 'ALL', 'ONE', 'TWO'].includes(m[1])) {
+    if (!['THE', 'AND', 'FOR', 'NOT', 'BUT', 'YOU', 'ARE', 'ALL', 'ONE', 'TWO', 'STEP', 'NOTE', 'TODO', 'DONE'].includes(m[1])) {
       addCandidate(m[1], 1.85, true);
     }
   }
 
-  // Signal 4: Corpus + Sentence TF-IDF (strictly gated against generic single prose words)
+  // Signal 4: Corpus + Sentence TF-IDF (Unicode-aware, gated against generic prose words)
   const cleanProse = prose.replace(/\*\*/g, '');
   const sentences = cleanProse.split(/[.!?\n]+/).map((s) => s.trim()).filter(Boolean);
   const corpusDocs = [
@@ -378,38 +418,60 @@ export function extractTfIdfConcepts(
   const totalDocs = Math.max(1, corpusDocs.length);
   const docFreq = new Map();
   const termFreq = new Map();
+  const tokenRe = /[\p{L}][\p{L}\p{N}-]{4,}/gu;
 
   for (const sent of sentences) {
-    const words = sent.toLowerCase().match(/[a-z][a-z0-9-]{5,}/g) || [];
+    const words = sent.toLowerCase().match(tokenRe) || [];
     for (const w of words) {
       if (STOP_WORDS.has(w)) continue;
       termFreq.set(w, (termFreq.get(w) || 0) + 1);
     }
   }
   for (const doc of corpusDocs) {
-    const words = new Set((doc.toLowerCase().match(/[a-z][a-z0-9-]{5,}/g) || []).filter((w) => !STOP_WORDS.has(w)));
+    const words = new Set((doc.toLowerCase().match(tokenRe) || []).filter((w) => !STOP_WORDS.has(w)));
     for (const w of words) docFreq.set(w, (docFreq.get(w) || 0) + 1);
   }
 
-  // Only admit non-structural single words when repeated in the reply (>= 2) OR corroborated by course corpus
   const corpusSet = new Set();
   if (Array.isArray(corpusTexts) && corpusTexts.length > 0) {
     for (const t of corpusTexts) {
-      for (const w of String(t || '').toLowerCase().match(/[a-z][a-z0-9-]{5,}/g) || []) {
+      for (const w of String(t || '').toLowerCase().match(tokenRe) || []) {
         if (!STOP_WORDS.has(w)) corpusSet.add(w);
       }
     }
   }
 
+  const structuralCount = candidateScores.size;
+  // Collect sub-words of multi-word structural candidates so we never split "Computational Thinking" into "computational"
+  const phraseSubWords = new Set();
+  for (const key of candidateScores.keys()) {
+    const parts = key.split(/\s+/);
+    if (parts.length > 1) {
+      for (const p of parts) phraseSubWords.add(p);
+    }
+  }
+
   for (const [word, tf] of termFreq.entries()) {
-    if (candidateScores.has(word)) continue;
+    if (candidateScores.has(word) || phraseSubWords.has(word)) continue;
+    // Skip standalone English gerunds/participles/adverbs (e.g. "applying", "running", "quickly")
+    if (/(?:ing|ed|ly)$/i.test(word) && !/^(?:string|spring|ring|king|wing|thing|seed|feed|speed|grid)$/i.test(word)) continue;
     const inCorpus = corpusSet.has(word);
-    if (tf < 2 && !inCorpus) continue;
+    // Allow single-mention domain terms (>= 8 chars) as fallback when reply has < 2 structural concepts
+    const isLongDomainFallback = structuralCount < 2 && word.length >= 8;
+    if (tf < 2 && !inCorpus && !isLongDomainFallback) continue;
     const df = docFreq.get(word) || 1;
     const idf = Math.log((totalDocs + 1) / (df + 0.5)) + 1;
     const tfidf = tf * idf * (inCorpus ? 1.35 : 1.0);
-    if (tfidf >= 2.2) {
+    if (tfidf >= (isLongDomainFallback ? 1.2 : 2.2)) {
       candidateScores.set(word, { term: word, count: tf, weight: tfidf / 2, structural: false });
+    }
+  }
+
+  // Final sub-term suppression: drop any single word that is already contained inside a stronger multi-word phrase
+  const multiWordKeys = [...candidateScores.keys()].filter((k) => k.includes(' '));
+  for (const key of [...candidateScores.keys()]) {
+    if (!key.includes(' ') && multiWordKeys.some((mk) => mk.split(/\s+/).includes(key))) {
+      candidateScores.delete(key);
     }
   }
 
@@ -429,24 +491,30 @@ export function extractTfIdfConcepts(
     .slice(0, maxTerms);
 }
 
+const META_SENTENCE_RE = /(?:hôm nay,?\s*mục tiêu|mục tiêu học tập|today'?s\s+(?:study\s+)?goal|week\s+\d+\s+day\s+\d+|chào mừng|let'?s\s+start\s+(?:today|with)|our\s+goal\s+today)/i;
+
 function snippetForTerm(text, term) {
   const cleanText = String(text || '')
     .replace(/```[\s\S]*?```/g, ' ')
-    .replace(/\*\*([^*]+)\*\*/g, '$1');
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[*_`#>]/g, '')
+    .replace(/\s+/g, ' ');
   const sentences = cleanText
     .split(/(?<=[.!?])\s+|\n+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length >= 12);
+    .map((s) => s.replace(/^[-•\d.)\s]+/, '').trim())
+    .filter((s) => s.length >= 12 && !META_SENTENCE_RE.test(s));
   const lower = term.toLowerCase();
 
-  // Prefer a definitional sentence containing the term
+  // Prefer a genuine definitional sentence containing the term (English or Vietnamese)
   const defHit = sentences.find(
-    (s) => s.toLowerCase().includes(lower) && /\b(?:is|are|refers to|means|defined as|represents|computes)\b/i.test(s)
+    (s) =>
+      s.toLowerCase().includes(lower) &&
+      /(?:\b(?:is|are|refers to|means|defined as|represents|computes|measures|converts|transforms)\b|\b(?:là|dùng để|giúp|biểu diễn|tính toán)\b)/i.test(s)
   );
   if (defHit) return defHit.slice(0, 220);
 
   const hit = sentences.find((s) => s.toLowerCase().includes(lower));
-  return hit ? hit.slice(0, 220) : `Key concept introduced in this lesson: ${term}.`;
+  return hit ? hit.slice(0, 220) : '';
 }
 
 function deterministicShuffle(arr, seedStr) {
@@ -490,11 +558,18 @@ function buildCourseraQuickCheck(matchedEntry, allNotes = []) {
     };
   }
 
-  // If the student has >= 3 other distinct saved notes with theory text, build a fast 1-click MCQ
+  // If the student has >= 3 other distinct saved notes with theory text, build a fast 1-click MCQ.
+  // Prioritize distractors from the SAME course first so MCQ choices stay domain-coherent.
   const distractors = [];
   const seenTheories = new Set([theory.slice(0, 110).toLowerCase()]);
   if (theory.length >= 10) {
-    for (const other of allNotes) {
+    const srcCourseLower = String(sourceCourse || '').trim().toLowerCase();
+    const orderedNotes = [...allNotes].sort((a, b) => {
+      const aSame = srcCourseLower && String(a.course || a.notebook_id || '').trim().toLowerCase() === srcCourseLower ? 1 : 0;
+      const bSame = srcCourseLower && String(b.course || b.notebook_id || '').trim().toLowerCase() === srcCourseLower ? 1 : 0;
+      return bSame - aSame;
+    });
+    for (const other of orderedNotes) {
       if (other.id === note?.id) continue;
       const otherTheory = (other.main_theory || other.text || '').replace(/^#+\s*/gm, '').trim();
       const shortOther = otherTheory.slice(0, 130);
@@ -682,7 +757,7 @@ export function createConceptHighlighter({
       const knownVariantSet = new Set();
       const activeCourseLower = String(courseTag || '').trim().toLowerCase();
 
-      // 1. Load Knowledge Graph nodes across ALL notebooks to look up mastery scores & cross-course nodes
+      // 1. Load Knowledge Graph nodes across ALL notebooks (Postgres requires non-null course_tag, so fan out per course!)
       const graphSource =
         storagePort && typeof storagePort.getKnowledgeSubgraph === 'function'
           ? storagePort
@@ -694,7 +769,32 @@ export function createConceptHighlighter({
       if (graphSource && userId) {
         try {
           const allGraph = await graphSource.getKnowledgeSubgraph(userId, null);
-          graphNodes = Array.isArray(allGraph?.nodes) ? allGraph.nodes : [];
+          const seenNodeIds = new Set();
+          const pushNodes = (arr) => {
+            for (const node of Array.isArray(arr) ? arr : []) {
+              if (!node || !node.id || seenNodeIds.has(node.id)) continue;
+              seenNodeIds.add(node.id);
+              graphNodes.push(node);
+            }
+          };
+          pushNodes(allGraph?.nodes);
+
+          // Postgres `WHERE lower(course_tag) = lower($2)` returns 0 rows for null, so also query user's courses
+          if (graphNodes.length === 0) {
+            const courseTags = new Set();
+            if (courseTag) courseTags.add(courseTag);
+            if (featureStore && typeof featureStore.listCourses === 'function') {
+              const userCourses = await featureStore.listCourses(userId).catch(() => []);
+              for (const c of userCourses || []) {
+                if (c?.name) courseTags.add(c.name);
+              }
+            }
+            const subgraphs = await Promise.all(
+              [...courseTags].slice(0, 12).map((tag) => graphSource.getKnowledgeSubgraph(userId, tag).catch(() => null))
+            );
+            for (const sg of subgraphs) pushNodes(sg?.nodes);
+          }
+
           for (const node of graphNodes) {
             const score = Number(node.mastery_score ?? 0.5);
             if (node.id) masteryByNodeId.set(node.id, score);
@@ -734,31 +834,37 @@ export function createConceptHighlighter({
           0.5;
 
         const basePriority = isSameCourse ? 30 : 20;
+        const titleWordCount = title.split(/\s+/).filter(Boolean).length;
 
-        // Index concise note titles (<= 6 words, <= 55 chars)
-        if (title.length >= 3 && title.length <= 55 && title.split(/\s+/).length <= 6) {
+        // Index concise note titles (<= 6 words, <= 55 chars).
+        // Cross-course recall requires specific multi-word concepts (>= 2 words, e.g. "Dot Product", "De Morgan's Law")
+        // so single-word homonyms across courses (e.g. "logic" in Discrete Math vs Computer Network) never collide!
+        if (title.length >= 3 && title.length <= 55 && titleWordCount <= 6 && (!crossCourse || titleWordCount >= 2)) {
           registerKnown(
             title,
-            { concept: title, note, nodeId, sourceCourse, crossCourse, mastery },
+            { concept: title, note, nodeId, sourceCourse, crossCourse, mastery, matchedByTag: false },
             basePriority
           );
         }
 
-        // Also index meaningful note tags so long lesson-summary titles still match their core concepts!
-        for (const rawTag of Array.isArray(note.tags) ? note.tags : []) {
-          const tag = String(rawTag || '').trim();
-          const tagLower = tag.toLowerCase();
-          if (
-            tag.length >= 3 &&
-            !GENERIC_NOTE_TAGS.has(tagLower) &&
-            tagLower !== sourceCourse.toLowerCase() &&
-            !STOP_WORDS.has(tagLower)
-          ) {
-            registerKnown(
-              tag,
-              { concept: title || tag, matchedTag: tag, note, nodeId, sourceCourse, crossCourse, mastery },
-              basePriority - 5
-            );
+        // Only index note tags within the SAME course (or General): single-word tags like "logic" on
+        // a Computer Network "Logic Gate" note must NEVER hijack recall in Discrete Math!
+        if (!crossCourse) {
+          for (const rawTag of Array.isArray(note.tags) ? note.tags : []) {
+            const tag = String(rawTag || '').trim();
+            const tagLower = tag.toLowerCase();
+            if (
+              tag.length >= 3 &&
+              !GENERIC_NOTE_TAGS.has(tagLower) &&
+              tagLower !== sourceCourse.toLowerCase() &&
+              !STOP_WORDS.has(tagLower)
+            ) {
+              registerKnown(
+                tag,
+                { concept: title || tag, matchedTag: tag, matchedByTag: true, note, nodeId, sourceCourse, crossCourse, mastery },
+                basePriority - 5
+              );
+            }
           }
         }
       }
@@ -766,12 +872,15 @@ export function createConceptHighlighter({
       // 3. Also index Knowledge Graph nodes not already covered by Notes
       for (const node of graphNodes) {
         const title = String(node.title || '').trim();
-        if (title.length < 3 || title.length > 55 || title.split(/\s+/).length > 6) continue;
+        const titleWordCount = title.split(/\s+/).filter(Boolean).length;
+        if (title.length < 3 || title.length > 55 || titleWordCount > 6) continue;
         const lower = title.toLowerCase();
         if (knownVariantSet.has(lower)) continue;
         const sourceCourse = String(node.course_tag || '').trim();
         const isSameCourse = Boolean(activeCourseLower && sourceCourse.toLowerCase() === activeCourseLower);
         const crossCourse = Boolean(activeCourseLower && activeCourseLower !== 'general' && sourceCourse && !isSameCourse);
+        // Same anti-homonym guard for cross-course graph nodes: require specific multi-word concepts (>= 2 words)
+        if (crossCourse && titleWordCount < 2) continue;
         registerKnown(
           title,
           {
@@ -781,6 +890,7 @@ export function createConceptHighlighter({
             sourceCourse,
             crossCourse,
             mastery: Number(node.mastery_score ?? 0.5),
+            matchedByTag: false,
           },
           isSameCourse ? 12 : 8
         );
@@ -847,18 +957,52 @@ export function createConceptHighlighter({
       const cooldownOk = !sessState || (sessState.turns - sessState.lastQuickCheckTurn >= quickCheckCooldownTurns);
 
       if (isTutorMode && cooldownOk && knownMatches.length > 0) {
+        // Contextual relevance check for cross-course recall:
+        // - Same-course concepts are always eligible.
+        // - Cross-course concepts must be specific multi-word terms (>= 2 words) matched by title (never tag)
+        //   AND either match a concept with >= 2 meaningful words or share domain context with the current reply.
+        const replyTokens = new Set(
+          origText
+            .toLowerCase()
+            .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+            .split(/\s+/)
+            .filter((w) => w.length >= 4 && !STOP_WORDS.has(w))
+        );
+        const isCrossCourseRelevant = (m) => {
+          if (!m.payload.crossCourse) return true;
+          if (m.payload.matchedByTag) return false;
+          const conceptWords = String(m.payload.concept || m.term || '')
+            .trim()
+            .split(/\s+/)
+            .filter((w) => w.length >= 2 && !STOP_WORDS.has(w.toLowerCase()));
+          if (conceptWords.length < 2) return false;
+          const noteText = String(m.payload.note?.main_theory || m.payload.note?.text || '').trim();
+          if (!noteText) return true;
+          const conceptWordSet = new Set(conceptWords.map((w) => w.toLowerCase()));
+          const theoryTokens = noteText
+            .toLowerCase()
+            .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+            .split(/\s+/)
+            .filter((w) => w.length >= 4 && !STOP_WORDS.has(w) && !conceptWordSet.has(w));
+          if (theoryTokens.length === 0) return true;
+          // Require at least 1 shared domain context token between current lesson text and the cross-course note
+          return theoryTokens.some((t) => replyTokens.has(t));
+        };
+
         const eligible = knownMatches.filter((m) => {
           const canon = String(m.payload.concept || m.term).toLowerCase();
-          return !sessState || !sessState.quizzedConcepts.has(canon);
+          if (sessState && sessState.quizzedConcepts.has(canon)) return false;
+          return isCrossCourseRelevant(m);
         });
 
         if (eligible.length > 0) {
           eligible.sort((a, b) => {
+            // Same-course concepts ALWAYS take priority over cross-course recall!
+            const courseDiff = Number(Boolean(a.payload.crossCourse)) - Number(Boolean(b.payload.crossCourse));
+            if (courseDiff !== 0) return courseDiff;
             const noteDiff = Number(Boolean(b.payload.note)) - Number(Boolean(a.payload.note));
             if (noteDiff !== 0) return noteDiff;
-            const masteryDiff = Number(a.payload.mastery ?? 0.5) - Number(b.payload.mastery ?? 0.5);
-            if (Math.abs(masteryDiff) > 0.01) return masteryDiff;
-            return Number(Boolean(a.payload.crossCourse)) - Number(Boolean(b.payload.crossCourse));
+            return Number(a.payload.mastery ?? 0.5) - Number(b.payload.mastery ?? 0.5);
           });
 
           const chosen = eligible[0];

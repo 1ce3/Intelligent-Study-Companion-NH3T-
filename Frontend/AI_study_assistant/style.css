@@ -333,16 +333,26 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--green-700)
 .w-card > b { display: flex; align-items: center; gap: 8px; }
 .w-card.row-line { flex-wrap: wrap; }
 .w-card.row-line .grow { min-width: 160px; }
-.w-check { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-direction: column; gap: 4px; }
-.w-check li { display: flex; gap: 8px; align-items: center; }
-.w-check li .tick { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid var(--rule-strong); background: var(--paper); flex: none; }
+.w-check { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-direction: column; gap: 6px; }
+.w-check li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 4px 6px; border-radius: 8px; transition: background var(--t-fast) var(--ease); }
+.w-check li.pending { background: var(--blue-50); border: 1px solid var(--blue-100); padding: 6px 8px; }
+.w-check li .tick { display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0; border-radius: 6px; border: 1.5px solid var(--rule-strong); background: var(--paper); flex: none; cursor: pointer; }
+.w-check li .tick:hover { border-color: var(--blue-600); }
+.w-check li.pending .tick { border-color: var(--blue-600); }
 .w-check li.done .tick { background: var(--green-500); border-color: var(--green-500); color: var(--on-accent); animation: tick-pop var(--t-panel) var(--ease); }
-.w-check li.done span { color: var(--ink-soft); text-decoration: line-through; }
+.w-check li.done > span.grow { color: var(--ink-soft); text-decoration: line-through; }
 .w-check .tick .ico { width: 14px; height: 14px; stroke-width: 2.5; }
+.w-check-confirm { display: inline-flex; gap: 4px; align-items: center; margin-left: auto; }
+.w-check-confirm .btn.small { min-height: 28px; padding: 0 10px; font-size: .8rem; }
 .concept-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
 .concept-chip { border: 0; border-bottom: 2px dotted var(--blue-600); background: var(--blue-50); color: var(--blue-700); border-radius: 6px 6px 2px 2px; padding: 2px 8px; font-weight: 700; font-size: .85rem; }
-.concept-pop { inset: auto; margin: 0; width: min(300px, 90vw); padding: 14px; display: none; flex-direction: column; gap: 8px; }
-.concept-pop:popover-open { display: flex; }
+.concept-chip:hover { background: var(--blue-100); }
+.concept-inline { display: inline; padding: 0 2px; border: 0; border-bottom: 2px dotted var(--blue-600); border-radius: 3px; background: color-mix(in srgb, var(--blue-50) 75%, transparent); color: inherit; font: inherit; cursor: pointer; }
+.concept-inline:hover { background: var(--blue-100); color: var(--blue-700); }
+.concept-pop { position: fixed; z-index: 1000; inset: auto; margin: 0; width: min(320px, 90vw); padding: 14px; display: none; flex-direction: column; gap: 8px; box-shadow: var(--shadow-lift); }
+.concept-pop.open, .concept-pop:popover-open { display: flex; }
+.concept-pop-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.concept-pop-close { width: 26px; height: 26px; font-size: 1.15rem; line-height: 1; }
 .option { display: block; width: 100%; text-align: left; margin-top: 6px; padding: 9px 12px; border: 1.5px solid var(--rule-strong); border-radius: 10px; background: var(--paper); }
 .option:hover:not(:disabled) { background: var(--blue-50); }
 .option.right { border-color: var(--green-500); background: var(--green-50); }
@@ -813,3 +823,31 @@ dialog[open]::backdrop { animation: fade-in .2s ease; }
 .map-link { stroke-width: 1.8; stroke-linecap: round; }
 .map-node text { font-size: 12px; stroke-width: 4px; }
 :root[data-theme="dark"] .map-link { stroke: #5a6b86; }
+
+/* ---------- notebook card top actions (rename / delete) ---------- */
+.tile[data-open-nb] { cursor: pointer; }
+.tile-head { display: flex; align-items: flex-start; gap: 6px; justify-content: space-between; }
+.tile-head .hand { flex: 1; min-width: 0; }
+.tile-actions { display: flex; gap: 2px; flex: none; margin: -4px -6px 0 0; }
+.tile-actions .icon-btn { width: 30px; height: 30px; border-radius: 8px; }
+.tile-actions .icon-btn .ico { width: 16px; height: 16px; }
+.tile-actions [data-delete-nb]:hover { background: var(--danger-50); color: var(--danger); }
+.tile.editing { cursor: default; }
+.tile.editing:hover { transform: none; }
+
+/* ---------- planner deadline row actions ---------- */
+.dl-actions { display: inline-flex; gap: 2px; margin-left: 4px; flex: none; }
+.dl-actions .icon-btn { width: 28px; height: 28px; border-radius: 8px; }
+.dl-actions .icon-btn .ico { width: 15px; height: 15px; }
+.dl-actions [data-del]:hover { background: var(--danger-50); color: var(--danger); }
+
+/* ---------- roadmap regenerate preview modal ---------- */
+.rm-preview-meta { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
+.rm-preview-scroll { max-height: 48vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 4px; }
+.rm-preview-week { border: 1px solid var(--rule); border-radius: var(--radius-sm); padding: 10px 12px; background: var(--desk); }
+.rm-preview-wk-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+.rm-preview-list li { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-top: 1px dashed var(--rule); font-size: .92rem; }
+.rm-preview-list li:first-child { border-top: 0; }
+.rm-preview-list li.done .grow { color: var(--ink-soft); }
+.rm-drift-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.rm-drift-actions .btn.small { min-height: 28px; padding: 0 10px; font-size: .8rem; }

@@ -121,7 +121,7 @@ function checkItem(it) {
 
 function renderReview(box) {
   const d = state.draft, chosen = d.items.filter(it => it.include);
-  const isMove = d.items.some(it => it.event_id);
+  const isRescheduleOnly = Boolean(d.items.length && d.items.every(it => it.event_id && !it.deadline_id));
   const mins = chosen.reduce((s, it) => s + (+it.minutes || 0), 0);
   const day = (s) => fmtDate(s, { weekday: "short", month: "short", day: "numeric" });
   box.innerHTML = `<div class="card-head"><h2 class="hand">Your draft week</h2></div>
@@ -146,7 +146,7 @@ function renderReview(box) {
     }).join("")}</div>
     <div class="review-actions">
       <button type="button" class="btn ghost small" id="discardDraft">Discard</button>
-      ${isMove ? "" : `<button type="button" class="btn small" id="regenDraft">${ico("refresh")}Regenerate</button>`}
+      ${isRescheduleOnly ? "" : `<button type="button" class="btn small" id="regenDraft">${ico("refresh")}Regenerate</button>`}
       <span class="grow"></span><small class="muted num">${chosen.length} selected · ${Math.round(mins / 6) / 10} h</small>
       <button type="button" class="btn green" id="approveDraft" ${chosen.length ? "" : "disabled"}>${ico("check")}Approve &amp; add</button></div>`;
 }
@@ -155,7 +155,9 @@ async function approveDraft() {
   const chosen = state.draft.items.filter(it => it.include);
   const bad = chosen.find(it => { const w = checkItem(it); return w && !w.startsWith("Same time"); });   // trùng giờ chỉ cảnh báo
   if (bad) return toast(`Fix “${bad.title || "untitled"}”: ${checkItem(bad)}`);
-  const items = chosen.map(({ tmp_id, title, course, date, time, minutes, reason, event_id, lesson_id }) => ({ tmp_id, title: title.trim(), course, date, time, minutes: +minutes, reason, event_id, lesson_id }));
+  const items = chosen.map(({ tmp_id, title, course, course_id, date, time, minutes, reason, event_id, lesson_id, deadline_id }) => ({
+    tmp_id, title: title.trim(), course, course_id, date, time, minutes: +minutes, reason, event_id, lesson_id, deadline_id,
+  }));
   const btn = $("#approveDraft"); btn.disabled = true; btn.textContent = "Saving…";
   try {
     const r = await API.approvePlan(state.draft.id, items);
@@ -174,7 +176,9 @@ async function approveDraft() {
 const CAL = { HOUR_PX: 34, MIN_BAR_PX: 18, MIN_SPAN: 8, DEFAULT_FROM: 8 };
 const toMin = (t) => { const [h, m] = (t || "09:00").split(":").map(Number); return h * 60 + (m || 0); };
 const weekStart = (d) => addDays(d, -((new Date(d + "T00:00:00").getDay() + 6) % 7));
-const canDelete = (ev) => !ev.draft && ["study", "activity"].includes(ev.kind);
+const canDelete = (ev) => !ev.draft;
+const canEdit = (ev) => !ev.draft;
+let editingEventId = null;
 
 function calBars(days, visible) {
   const draft = planner.step === 3 && state.draft
@@ -232,10 +236,14 @@ function renderCalendar() {
       <div class="body"><b>${esc(ev.title)}</b>${ev.description ? `<p>${esc(ev.description)}</p>` : ""}
         <small>${esc(ev.kind)} · ${esc(ev.course)}${ev.minutes ? ` · ${ev.minutes} min` : ""}</small></div>
       <small class="num">${esc(ev.time || "")}</small>
+      ${canEdit(ev) ? `<button type="button" class="icon-btn" data-edit-ev="${esc(ev.id)}" aria-label="Edit ${esc(ev.title)}" title="Edit">${ico("edit")}</button>` : ""}
       ${canDelete(ev) ? `<button type="button" class="icon-btn" data-del="${esc(ev.id)}" aria-label="Delete ${esc(ev.title)}" title="Delete">${ico("trash")}</button>` : ""}</div>`).join("")
     || (planner.step === 3 ? "" : `<p class="muted">Nothing scheduled on this day.</p>`);
 }
-$("#eventList").addEventListener("click", (e) => { const del = e.target.closest("[data-del]"); if (del) deleteEvent(del.dataset.del); });
+$("#eventList").addEventListener("click", (e) => {
+  const ed = e.target.closest("[data-edit-ev]"); if (ed) return openEventDialog(ed.dataset.editEv);
+  const del = e.target.closest("[data-del]"); if (del) deleteEvent(del.dataset.del);
+});
 $("#eventList").addEventListener("change", safe(async (e) => {
   const prev = e.target.dataset.prev; if (!e.target.dataset.ev) return;
   const r = await API.setEventStatus(e.target.dataset.ev, e.target.checked ? "done" : (prev === "done" ? "todo" : prev));
@@ -251,6 +259,7 @@ const deleteEvent = safe(async (id) => {
   newEventIds.delete(ev.id);
   state.events = await API.listEvents(); renderCalendar(); renderDeadlines();
   toast(`Deleted “${ev.title}”`);
+  if (planner.step === 3 && state.draft) await generateDraft(true);
 });
 
 /* Ô chi tiết của một thanh (popover gốc: Esc / bấm ra ngoài là đóng) */
@@ -264,14 +273,20 @@ function openCalPop(bar) {
     <small class="muted">${it.draft ? "Draft (not saved) · " : ""}${esc(it.kind)} · ${esc(it.course)}</small>
     <small class="muted num">${fmtDate(it.date, { weekday: "short", month: "short", day: "numeric" })}${it.time ? ` · ${esc(it.time)}` : ""}${it.minutes ? ` · ${it.minutes} min` : ""}</small>
     ${it.description ? `<p class="small">${esc(it.description)}</p>` : ""}
-    ${canDelete(it) ? `<button type="button" class="btn small" data-del="${esc(it.id)}">${ico("trash")}Delete</button>` : ""}`;
+    ${!it.draft ? `<div class="actions" style="margin-top:8px;justify-content:flex-start">
+      <button type="button" class="btn small" data-edit-ev="${esc(it.id)}">${ico("edit")}Edit</button>
+      <button type="button" class="btn small ghost" data-del="${esc(it.id)}">${ico("trash")}Delete</button>
+    </div>` : ""}`;
   popFrom = bar; pop.showPopover();
   const r = bar.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
   pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left)) + "px";
   pop.style.top = (r.bottom + h + 8 < innerHeight ? r.bottom + 4 : Math.max(8, r.top - h - 4)) + "px";
   $("button", pop)?.focus();
 }
-$("#calPop").addEventListener("click", (e) => { const del = e.target.closest("[data-del]"); if (del) { $("#calPop").hidePopover(); deleteEvent(del.dataset.del); } });
+$("#calPop").addEventListener("click", (e) => {
+  const ed = e.target.closest("[data-edit-ev]"); if (ed) { $("#calPop").hidePopover(); openEventDialog(ed.dataset.editEv); return; }
+  const del = e.target.closest("[data-del]"); if (del) { $("#calPop").hidePopover(); deleteEvent(del.dataset.del); }
+});
 $("#calPop").addEventListener("toggle", (e) => { if (e.newState === "closed" && popFrom?.isConnected) popFrom.focus(); });
 
 function gotoDate(d) { state.calDate = d; renderCalendar(); $(".calendar").scrollIntoView({ behavior: "smooth", block: "start" }); }
@@ -283,20 +298,55 @@ $("#calPrev").onclick = () => { state.calDate = addDays(state.calDate, -7); rend
 $("#calNext").onclick = () => { state.calDate = addDays(state.calDate, 7); renderCalendar(); };
 $("#calToday").onclick = () => { state.calDate = today(); renderCalendar(); };
 
-$("#createActivity").onclick = () => {
-  if (!state.courses.length) return toast("Create a notebook first");
-  $("#aCourse").innerHTML = state.courses.map(c => `<option>${esc(c.name)}</option>`).join("");
-  $("#aDate").value = state.calDate; $("#activityDialog").showModal();
-};
-$("#aCancel").onclick = () => $("#activityDialog").close();
+function openEventDialog(eventId = null) {
+  const ev = eventId ? state.events.find(x => String(x.id) === String(eventId)) : null;
+  if (!ev && !state.courses.length) return toast("Create a notebook first");
+  editingEventId = ev ? ev.id : null;
+  const courseNames = state.courses.map(c => c.name);
+  if (ev?.course && !courseNames.includes(ev.course)) courseNames.unshift(ev.course);
+  if (!courseNames.length) courseNames.push("General");
+  $("#aCourse").innerHTML = courseNames.map(name => `<option value="${esc(name)}">${esc(name)}</option>`).join("");
+  $("#activityDialogTitle").textContent = ev ? "Edit event" : "Add to calendar";
+  $("#aSaveBtn").textContent = ev ? "Save changes" : "Save";
+  $("#aKind").value = ev ? (ev.kind || "activity") : "activity";
+  $("#aTitle").value = ev ? (ev.title || "") : "";
+  $("#aDesc").value = ev ? (ev.description || "") : "";
+  $("#aCourse").value = ev ? (ev.course || courseNames[0]) : courseNames[0];
+  $("#aMinutes").value = ev ? (ev.minutes || 45) : 45;
+  $("#aDate").value = ev ? ev.date : state.calDate;
+  $("#aTime").value = ev ? (ev.time || "09:00") : "09:00";
+  $("#activityDialog").showModal();
+  $("#aTitle").focus();
+}
+$("#createActivity").onclick = () => openEventDialog(null);
+$("#aCancel").onclick = () => { editingEventId = null; $("#activityDialog").close(); };
 $("#activityForm").onsubmit = safe(async (e) => {
   const date = $("#aDate").value;
   const kind = $("#aKind").value, label = $("#aKind").selectedOptions[0]?.text.split(" (")[0] || "Item";   // server nhận deadline | test | activity | study
-  if ((kind === "deadline" || kind === "test") && daysFromToday(date) < 0
+  const minutes = Math.max(5, Math.min(480, Number($("#aMinutes").value) || 45));
+  const payload = {
+    kind,
+    title: $("#aTitle").value.trim(),
+    description: $("#aDesc").value.trim(),
+    course: $("#aCourse").value,
+    date,
+    time: $("#aTime").value || "09:00",
+    minutes,
+  };
+  if (!payload.title) return toast("Title is required");
+  if (!editingEventId && (kind === "deadline" || kind === "test") && daysFromToday(date) < 0
       && !(await ask(`That date has passed`, `Add a ${label.toLowerCase()} on ${fmtDate(date, { month: "short", day: "numeric" })} anyway?`, "Add anyway"))) return $("#activityDialog").showModal();
-  await API.addEvent({ kind, title: $("#aTitle").value.trim(), description: $("#aDesc").value.trim(), course: $("#aCourse").value, date, time: $("#aTime").value });
-  e.target.reset(); state.calDate = date; toast(`${label} added`);
+  if (editingEventId) {
+    await API.updateEvent(editingEventId, payload);
+    editingEventId = null;
+    toast(`${label} updated`);
+  } else {
+    await API.addEvent(payload);
+    toast(`${label} added`);
+  }
+  e.target.reset(); state.calDate = date;
   state.events = await API.listEvents(); renderCalendar(); renderDeadlines();
+  if (planner.step === 3 && state.draft) await generateDraft(true);
 });
 
 /* ================= DEADLINE + ĐỒNG BỘ GOOGLE ================= */
@@ -307,10 +357,21 @@ function renderDeadlines() {
     const k = daysFromToday(d.date), when = d.status === "done" ? "done" : k < 0 ? "overdue" : k === 0 ? "today" : `in ${k}d`;
     return `<div class="dl-row ${d.status === "done" ? "done" : ""}" data-goto-date="${esc(d.date)}" role="button" tabindex="0" title="Show on calendar">
       <span class="dl-date">${fmtDate(d.date, { month: "short", day: "numeric" })}</span><span class="dl-title">${esc(d.title)}</span>
-      <span class="dl-when ${k < 0 && d.status !== "done" ? "late" : ""}">${when}</span></div>`;
+      <span class="dl-when ${k < 0 && d.status !== "done" ? "late" : ""}">${when}</span>
+      <span class="dl-actions">
+        <button type="button" class="icon-btn" data-edit-ev="${esc(d.id)}" aria-label="Edit ${esc(d.title)}" title="Edit">${ico("edit")}</button>
+        <button type="button" class="icon-btn" data-del="${esc(d.id)}" aria-label="Delete ${esc(d.title)}" title="Delete">${ico("trash")}</button>
+      </span></div>`;
   }).join("") || `<p class="muted">No deadlines coming up.</p>`;
 }
-const gotoRow = (e) => { const r = e.target.closest("[data-goto-date]"); if (r && (e.type === "click" || e.key === "Enter")) gotoDate(r.dataset.gotoDate); };
+const gotoRow = (e) => {
+  const ed = e.target.closest("[data-edit-ev]");
+  if (ed) { e.stopPropagation(); if (e.type === "click") openEventDialog(ed.dataset.editEv); return; }
+  const del = e.target.closest("[data-del]");
+  if (del) { e.stopPropagation(); if (e.type === "click") deleteEvent(del.dataset.del); return; }
+  const r = e.target.closest("[data-goto-date]");
+  if (r && (e.type === "click" || e.key === "Enter")) gotoDate(r.dataset.gotoDate);
+};
 $("#deadlineBox").addEventListener("click", gotoRow);
 $("#deadlineBox").addEventListener("keydown", gotoRow);
 // Đồng bộ: thử sync; chưa kết nối (400) -> mở trang cho phép của Google ở tab mới

@@ -53,10 +53,12 @@ const API = {
   setRoadmapStatus: (nodeId, status) => request("PATCH", `/api/roadmap/nodes/${enc(nodeId)}`, { status }),
   setLessonStatus: (id, lessonId, status) => request("PATCH", `/api/courses/${enc(id)}/roadmap/lessons/${enc(lessonId)}`, { status }),
   graph:          (id)              => request("GET",    `/api/courses/${enc(id)}/graph`),
-  // {goal?, lesson_list?, duration_weeks?, days_per_week?} – AI đọc cả tài liệu nên cho chờ tới 2 phút; 422 = tài liệu không đủ
+  // {goal?, lesson_list?, duration_weeks?, days_per_week?, preview?} – AI đọc cả tài liệu nên cho chờ tới 2 phút; 422 = tài liệu không đủ
   generateRoadmap: (id, body)       => request("POST",   `/api/courses/${enc(id)}/roadmap/generate`, body, 120000),
+  saveRoadmap:    (id, roadmap)     => request("POST",   `/api/courses/${enc(id)}/roadmap/commit`, roadmap),
   adaptiveProfile: (id)             => request("GET",    `/api/courses/${enc(id)}/adaptive-profile`),
   checklist:      (sessionId)       => request("GET",    `/api/sessions/${enc(sessionId)}/checklist`),
+  updateChecklistStep: (sessionId, stepId, body) => request("PATCH", `/api/sessions/${enc(sessionId)}/checklist/${enc(stepId)}`, body),
   // Memory: điều trợ lý tự ghi nhớ về người học trong notebook (course notes) – người dùng chỉ xem / xóa / tắt
   memory:         (id)              => request("GET",    `/api/courses/${enc(id)}/notes`),   // -> {enabled, items:[{id, kind, text}]}
   setMemory:      (id, enabled)     => request("PUT",    `/api/courses/${enc(id)}/notes`, { enabled }),
@@ -78,7 +80,8 @@ const API = {
   moveChat:       (id, folder)      => request("PATCH",  `/api/chats/${enc(id)}`, { folder }),
   feedback:       (f)               => request("POST",   "/api/feedback", f),
   confirmGoal:    (sessionId, confirmed) => request("POST", `/api/sessions/${enc(sessionId)}/confirm-goal`, { confirmed }),
-  quickCheck:     (body)            => request("POST",   "/api/recall/quick-check", body),
+  quickCheck:     (body)            => request("POST",   "/api/recall/quick-check", body, 45000),
+  explainConcept: (term, course, context) => request("POST", "/api/concepts/explain", { term, course, context }, 12000),
   discoverConcept: (term, course)   => request("POST",   "/api/concepts/discover", { term, course }),
   saveConcept:    (body)            => request("POST",   "/api/concepts/save", body),   // {term, explanation, notebook}
   // ghi chú (notes có cấu trúc)
@@ -89,10 +92,11 @@ const API = {
   dueFlashcards:  (course)          => request("GET",    `/api/flashcards${qs({ course, due: "true" })}`),
   reviewFlashcard: (card_id, rating) => request("POST",  "/api/flashcards/review", { card_id, rating }),
   makeReview:     (course, form = "mix", count = 6) => request("POST", "/api/review/generate", { course, form, count }),
-  gradeReview:    (course, items, answers) => request("POST", "/api/review/grade", { course, items, answers }),
+  gradeReview:    (course, items, answers) => request("POST", "/api/review/grade", { course, items, answers }, 45000),
   // lịch + kế hoạch có xác nhận (lịch CHỈ đổi ở approve)
   listEvents:     ()                => request("GET",    "/api/events"),
   addEvent:       (ev)              => request("POST",   "/api/events", ev),
+  updateEvent:    (id, patch)       => request("PATCH",  `/api/events/${enc(id)}`, patch),
   setEventStatus: (id, status)      => request("PATCH",  `/api/events/${enc(id)}`, { status }),
   deleteEvent:    (id)              => request("DELETE", `/api/events/${enc(id)}`),
   draftPlan:      (p)               => request("POST",   "/api/plan/drafts", p),

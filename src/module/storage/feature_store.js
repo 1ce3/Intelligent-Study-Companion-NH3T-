@@ -212,24 +212,63 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     },
 
     async updateCourse(userId, courseId, patch = {}) {
+      const prev = await this.getCourse(userId, courseId);
+      if (!prev) return null;
+      const oldName = prev.name;
+      const cleanName = patch.name !== undefined ? String(patch.name || '').trim() : undefined;
+      if (cleanName !== undefined && cleanName.toLowerCase() === 'general') {
+        throw Object.assign(new Error('"General" is reserved'), { code: 'COURSE_EXISTS' });
+      }
+      const cascadeName = async (newName) => {
+        if (!newName || newName === oldName) return;
+        const rm = state.roadmaps[userId]?.[prev.id];
+        if (rm) rm.course_tag = newName;
+        for (const n of arrOf(state.notes, userId)) {
+          if (n.course && n.course.toLowerCase() === oldName.toLowerCase()) n.course = newName;
+          if (n.notebook_id && String(n.notebook_id).toLowerCase() === oldName.toLowerCase()) n.notebook_id = newName;
+        }
+        for (const e of arrOf(state.events, userId)) {
+          if (e.course && e.course.toLowerCase() === oldName.toLowerCase()) e.course = newName;
+        }
+        for (const s of arrOf(state.sources, userId)) {
+          if (s.course && s.course.toLowerCase() === oldName.toLowerCase()) s.course = newName;
+        }
+        for (const ch of state.chunks) {
+          if (ch.user_id === userId && ch.course_tag && ch.course_tag.toLowerCase() === oldName.toLowerCase()) ch.course_tag = newName;
+        }
+        const pref = state.preferences[userId];
+        if (pref?.confidence && Object.prototype.hasOwnProperty.call(pref.confidence, oldName)) {
+          pref.confidence[newName] = pref.confidence[oldName];
+          delete pref.confidence[oldName];
+        }
+        await flush();
+      };
       if (backing) {
-        // no rename: a notebook's name is the course_tag of its sources and chats
         const ok = await backing.updateCourse(userId, courseId, {
+          name: cleanName,
           goal: patch.goal !== undefined ? String(patch.goal).trim() : undefined,
           duration_weeks: patch.duration_weeks !== undefined ? clampWeeks(patch.duration_weeks, 4) : undefined,
           instructions: patch.rules !== undefined ? String(patch.rules).trim() : undefined,
         });
-        return ok ? this.getCourse(userId, courseId) : null;
+        if (!ok) return null;
+        if (cleanName && cleanName !== oldName) await cascadeName(cleanName);
+        return this.getCourse(userId, courseId);
       }
       const list = arrOf(state.courses, userId);
       const course = list.find((c) => String(c.id) === String(courseId));
       if (!course) return null;
-      if (patch.name !== undefined) course.name = String(patch.name).trim();
+      if (cleanName !== undefined) {
+        if (list.some((c) => String(c.id) !== String(courseId) && c.name.toLowerCase() === cleanName.toLowerCase())) {
+          throw Object.assign(new Error('A notebook with this name already exists'), { code: 'COURSE_EXISTS' });
+        }
+        course.name = cleanName;
+      }
       if (patch.goal !== undefined) course.goal = String(patch.goal).trim();
       if (patch.duration_weeks !== undefined) {
         course.duration_weeks = Math.max(1, Math.min(52, Number(patch.duration_weeks) || course.duration_weeks));
       }
       if (patch.rules !== undefined) course.rules = String(patch.rules).trim();
+      await cascadeName(cleanName);
       await flush();
       return { ...course };
     },
@@ -485,6 +524,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
         course: ev.course || '',
         course_id: ev.course_id || null,
         lesson_id: ev.lesson_id || null,
+        deadline_id: ev.deadline_id || null,
         date: ev.date,
         time: ev.time || '09:00',
         minutes: Number(ev.minutes ?? 45),
@@ -504,23 +544,31 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       await flush();
       return { ...ev };
     },
-    async moveEvent(userId, eventId, patch) {
+    async updateEvent(userId, eventId, patch = {}) {
       const ev = arrOf(state.events, userId).find((e) => String(e.id) === String(eventId));
       if (!ev) return null;
       if (patch.title !== undefined) ev.title = patch.title;
       if (patch.course !== undefined) ev.course = patch.course;
+      if (patch.course_id !== undefined) ev.course_id = patch.course_id;
+      if (patch.lesson_id !== undefined) ev.lesson_id = patch.lesson_id;
+      if (patch.deadline_id !== undefined) ev.deadline_id = patch.deadline_id;
       if (patch.date !== undefined) ev.date = patch.date;
       if (patch.time !== undefined) ev.time = patch.time;
       if (patch.minutes !== undefined) ev.minutes = Number(patch.minutes);
+      if (patch.description !== undefined) ev.description = patch.description;
+      if (patch.kind !== undefined) ev.kind = patch.kind;
+      if (patch.status !== undefined) ev.status = patch.status;
       if (patch.plan_id !== undefined) ev.plan_id = patch.plan_id;
       await flush();
       return { ...ev };
+    },
+    async moveEvent(userId, eventId, patch) {
+      return this.updateEvent(userId, eventId, patch);
     },
     async deleteEvent(userId, eventId) {
       const list = arrOf(state.events, userId);
       const idx = list.findIndex((e) => String(e.id) === String(eventId));
       if (idx === -1) return { deleted: false, reason: 'not_found' };
-      if (list[idx].kind === 'deadline') return { deleted: false, reason: 'deadline' };
       list.splice(idx, 1);
       await flush();
       return { deleted: true };
@@ -829,6 +877,7 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
             id: String(it.id || `step_${idx + 1}`),
             title: String(it.title || `Step ${idx + 1}`).trim(),
             done: Boolean(it.done),
+            pending_confirm: Boolean(it.pending_confirm && !it.done),
           }))
         : [];
       const goalReached = items.length > 0 && items.every((i) => i.done);
@@ -859,12 +908,19 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
       return structuredClone(publicPlan);
     },
 
-    async updateSessionChecklistItem(userId, sessionId, { stepId, done = true, draftSummary = null }) {
+    async updateSessionChecklistItem(userId, sessionId, { stepId, done = undefined, pendingConfirm = undefined, draftSummary = null }) {
       const existing = state.sessionPlans[sessionId];
       if (!existing || existing.userId !== userId) return null;
       const step = existing.items.find((i) => String(i.id) === String(stepId));
       if (!step) return null;
-      step.done = Boolean(done);
+      if (pendingConfirm !== undefined) {
+        // Agent proposing completion: never silently mark done; wait for student confirmation!
+        if (!step.done) step.pending_confirm = Boolean(pendingConfirm);
+      }
+      if (done !== undefined) {
+        step.done = Boolean(done);
+        step.pending_confirm = false;
+      }
       if (draftSummary && typeof draftSummary === 'object') {
         existing.draft_summary = structuredClone(draftSummary);
       }

@@ -344,7 +344,19 @@ export function createCoreToolHandlers({
           dropped,
         };
       }
-      const roadmap = layoutRoadmap({ courseId: course.id, courseName: course.name, goal: args.topic || course.goal || '', lessons: kept, origin: 'assistant_from_files' });
+      const existingRoadmap = await featureStore.getNotebookRoadmap(context.userId, course.id).catch(() => null);
+      const durationWeeks = args.days_until_exam && Number(args.days_until_exam) >= 1
+        ? Math.max(1, Math.min(52, Math.ceil(Number(args.days_until_exam) / 7)))
+        : null;
+      const roadmap = layoutRoadmap({
+        courseId: course.id,
+        courseName: course.name,
+        goal: args.topic || course.goal || '',
+        durationWeeks,
+        lessons: kept,
+        origin: 'assistant_from_files',
+        existingRoadmap,
+      });
       const saved = await featureStore.saveNotebookRoadmap(context.userId, course.id, roadmap);
       if (knowledgeGraphEngine?.buildStudyRoadmap) {
         await knowledgeGraphEngine.buildStudyRoadmap({ userId: context.userId, courseTag: course.name, topic: saved.title, nodes: saved.lessons }).catch(() => {});
@@ -413,8 +425,9 @@ export function createCoreToolHandlers({
 
     /**
      * Active Tool: `update_session_checklist`
-     * Ticks off a checklist item. When the LAST item is checked off, deterministically emits
-     * a `session_goal_reached` confirmation banner above the chat bar (NEVER mutating roadmap/calendar until user confirms!).
+     * Proposes a checklist item as ready for STUDENT confirmation (`pending_confirm: true`) instead of
+     * silently assuming mastery and auto-ticking it. The step only turns `done: true` once the student clicks
+     * "Got it" (or ticks it manually) via PATCH /api/sessions/:id/checklist/:stepId.
      */
     async [CORE_TOOL_NAMES.UPDATE_SESSION_CHECKLIST](args, context) {
       if (!featureStore || typeof featureStore.updateSessionChecklistItem !== 'function') {
@@ -442,9 +455,10 @@ export function createCoreToolHandlers({
         };
       }
 
+      const proposeDone = args.done !== false;
       const plan = await featureStore.updateSessionChecklistItem(context.userId, sessionId, {
         stepId: args.step_id,
-        done: args.done !== false,
+        ...(proposeDone ? { pendingConfirm: true } : { done: false, pendingConfirm: false }),
         draftSummary: safeSummary,
       });
 
@@ -452,28 +466,19 @@ export function createCoreToolHandlers({
         return { status: 'error', message: `Checklist or step "${args.step_id}" not found for this session.` };
       }
 
-      const extraWidgets = [];
-      if (plan.goal_reached && !plan.confirmed) {
-        extraWidgets.push({
-          widget_type: 'session_goal_reached',
-          session_id: plan.session_id,
-          course_tag: plan.course_tag,
-          lesson_id: plan.lesson_id,
-          event_id: plan.event_id,
-          goal_title: plan.goal_title,
-          banner_message: `Seems like today's goal for ${plan.course_tag} (${plan.goal_title}) has been reached. Do you want to tick off this item?`,
-          confirm_endpoint: `/api/sessions/${encodeURIComponent(plan.session_id)}/confirm-goal`,
-          draft_summary: plan.draft_summary,
-        });
-      }
+      const targetStep = plan.items.find((i) => String(i.id) === String(args.step_id));
+      const alreadyDone = Boolean(targetStep?.done);
 
       return {
         ...plan,
+        awaiting_user_confirmation: proposeDone && !alreadyDone,
+        note_for_assistant: proposeDone && !alreadyDone
+          ? `Step "${targetStep?.title || args.step_id}" is now marked pending student confirmation. Ask the student to click "Got it" on the checklist once they feel confident, or "Not yet" if they want more practice.`
+          : undefined,
         ui_widget: {
           widget_type: 'session_checklist',
           ...plan,
         },
-        ...(extraWidgets.length ? { extra_ui_widgets: extraWidgets } : {}),
       };
     },
 

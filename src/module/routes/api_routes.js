@@ -9,7 +9,7 @@
  */
 
 import { ingestDocument, parseMultipartFormData } from '../rag/document_ingestor.js';
-import { generateNotebookRoadmap, loadRoadmapMaterial, RoadmapDeclined } from '../roadmap/roadmap_generator.js';
+import { generateNotebookRoadmap, loadRoadmapMaterial, RoadmapDeclined, assessRoadmapScheduleDrift } from '../roadmap/roadmap_generator.js';
 import { findMaterial } from '../external_hub/material_finder.js';
 import {
   buildWeeklyDraft,
@@ -22,6 +22,8 @@ import {
   buildPreLessonCheckIn,
   buildReviewSet,
   gradeReviewSet,
+  gradeReviewSetWithAI,
+  gradeWrittenAnswersWithAI,
 } from '../review/review_generator.js';
 import { gradeQuickCheckAnswer } from '../knowledge_graph/concept_highlighter.js';
 import {
@@ -69,6 +71,7 @@ function readRawBody(req, maxBytes = MAX_UPLOAD_BYTES + 256 * 1024) {
 
 const MATERIAL_TTL_MS = 24 * 60 * 60 * 1000;
 const materialJobs = new Set();   // `${userId}:${courseId}` đang tìm – không chạy trùng
+const conceptExplainCache = new Map(); // `${lang}:${course}:${term}` -> short 1-2 sentence definition (LRU max 500)
 
 export function createApiRouter({
   storage,
@@ -178,7 +181,10 @@ export function createApiRouter({
 
       const body = await readJsonBody(req);
       const goal = sanitizePlainText(body.goal || course.goal || '', { maxLength: 500 });
-      const durationWeeks = body.duration_weeks ? Number(body.duration_weeks) : null;   // không ghi -> đọc từ mục tiêu ("in 3 months")
+      const durationWeeks = body.duration_weeks ? Number(body.duration_weeks) : null;   // không ghi -> đọc từ mục tiêu ("in 10 days", "in 2 weeks", "in 11 weeks", "11 tuần")
+      const durationDays = body.duration_days ? Number(body.duration_days) : null;
+      const isPreview = Boolean(body.preview);
+      const existingRoadmap = await featureStore.getNotebookRoadmap(uid, course.id);
       // tài liệu = chữ trong tệp của notebook (syllabus trước) + danh sách bài người dùng dán (lesson_list)
       const material = await loadRoadmapMaterial({
         storage, userId: uid, courseName: course.name,
@@ -194,15 +200,29 @@ export function createApiRouter({
           courseName: course.name,
           goal,
           durationWeeks,
+          durationDays,
           material,
           daysPerWeek: Number(body.days_per_week || 3),
           aiClient: llm,
+          existingRoadmap,
         });
       } catch (err) {
         if (err instanceof RoadmapDeclined) { fail(res, 422, err.code, err.message); return true; }
         throw err;
       }
+      if (isPreview) {
+        sendJson(res, 200, {
+          ...roadmap,
+          preview: true,
+          has_existing_roadmap: Boolean(existingRoadmap?.lessons?.length),
+          current_lesson_count: existingRoadmap?.lessons?.length || 0,
+        });
+        return true;
+      }
       const saved = await featureStore.saveNotebookRoadmap(uid, course.id, roadmap);
+      if (roadmap.total_weeks) {
+        await featureStore.updateCourse(uid, course.id, { duration_weeks: roadmap.total_weeks }).catch(() => {});
+      }
       if (knowledgeGraphEngine) {
         await knowledgeGraphEngine.buildStudyRoadmap({
           userId: uid,
@@ -212,6 +232,81 @@ export function createApiRouter({
         }).catch(() => {});
       }
       sendJson(res, 201, saved);
+      return true;
+    }
+
+    const roadmapCommitMatch = path.match(/^\/api\/courses\/([^/]+)\/roadmap\/commit$/);
+    if (roadmapCommitMatch && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const course = await featureStore.getCourse(uid, decodeURIComponent(roadmapCommitMatch[1]));
+      if (!course) { fail(res, 404, 'NOT_FOUND', 'Notebook not found'); return true; }
+
+      const body = await readJsonBody(req);
+      if (!body || !Array.isArray(body.lessons) || !body.lessons.length) {
+        fail(res, 400, 'BAD_ROADMAP', 'Roadmap must include at least one lesson'); return true;
+      }
+      const paceUnit = body.pace_unit === 'days' ? 'days' : 'weeks';
+      const cleanLessons = body.lessons.slice(0, 60).map((l, idx) => {
+        const w = Math.max(1, Math.min(52, Number(l.week_number) || 1));
+        const d = Math.max(1, Math.min(paceUnit === 'days' ? 20 : 7, Number(l.day_number) || 1));
+        return {
+          ...l,
+          id: String(l.lesson_id || l.id || `lesson_${idx + 1}`),
+          lesson_id: String(l.lesson_id || l.id || `lesson_${idx + 1}`),
+          title: sanitizePlainText(l.title || `Lesson ${idx + 1}`, { maxLength: 160 }),
+          description: sanitizePlainText(l.description || '', { maxLength: 400 }),
+          week_number: w,
+          day_number: d,
+          schedule_label: paceUnit === 'days' ? `Day ${d}` : `Week ${w}`,
+          order_index: idx + 1,
+          status: ['todo', 'in_progress', 'done'].includes(l.status) ? l.status : 'todo',
+        };
+      });
+      const weeks = [];
+      for (const l of cleanLessons) (weeks[l.week_number - 1] ||= { week_number: l.week_number, lessons: [] }).lessons.push(l);
+      const days = [];
+      if (paceUnit === 'days') {
+        for (const l of cleanLessons) (days[l.day_number - 1] ||= { day_number: l.day_number, lessons: [] }).lessons.push(l);
+      }
+      const totalDays = paceUnit === 'days'
+        ? Math.max(1, Math.min(20, Number(body.total_days) || cleanLessons.reduce((m, l) => Math.max(m, l.day_number), 1)))
+        : null;
+      const totalWeeks = paceUnit === 'days'
+        ? Math.max(1, Math.ceil(totalDays / 7))
+        : Math.max(1, Math.min(52, Number(body.total_weeks) || cleanLessons.reduce((m, l) => Math.max(m, l.week_number), 1)));
+      const goal = sanitizePlainText(body.goal || course.goal || '', { maxLength: 500 });
+      const roadmapToSave = {
+        roadmap_id: body.roadmap_id || undefined,
+        course_id: course.id,
+        course_tag: course.name,
+        title: sanitizePlainText(body.title || (goal ? `${course.name}: ${goal}` : `${course.name} roadmap`), { maxLength: 200 }),
+        goal: goal || course.name,
+        pace_unit: paceUnit,
+        total_weeks: totalWeeks,
+        total_days: totalDays,
+        grounded: body.grounded !== false,
+        origin: body.origin || 'files',
+        cycles_removed: Number(body.cycles_removed || 0),
+        lessons: cleanLessons,
+        weeks: weeks.filter(Boolean),
+        ...(paceUnit === 'days' ? { days: days.filter(Boolean) } : {}),
+        edges: Array.isArray(body.edges) ? body.edges : [],
+        created_at: body.created_at || new Date().toISOString(),
+      };
+      const saved = await featureStore.saveNotebookRoadmap(uid, course.id, roadmapToSave);
+      await featureStore.updateCourse(uid, course.id, {
+        ...(goal ? { goal } : {}),
+        duration_weeks: totalWeeks,
+      }).catch(() => {});
+      if (knowledgeGraphEngine) {
+        await knowledgeGraphEngine.buildStudyRoadmap({
+          userId: uid,
+          courseTag: course.name,
+          topic: saved.title,
+          nodes: saved.lessons,
+        }).catch(() => {});
+      }
+      sendJson(res, 200, saved);
       return true;
     }
 
@@ -239,7 +334,11 @@ export function createApiRouter({
       const uid = requireAuth(req, res); if (!uid) return true;
       const rm = await featureStore.getNotebookRoadmap(uid, decodeURIComponent(roadmapGetMatch[1]));
       if (!rm) { fail(res, 404, 'ROADMAP_NOT_FOUND', 'No roadmap generated for this notebook yet'); return true; }
-      sendJson(res, 200, rm);
+      const evs = await featureStore.listEvents(uid).catch(() => []);
+      sendJson(res, 200, {
+        ...rm,
+        schedule_status: assessRoadmapScheduleDrift({ roadmap: rm, events: evs, courseName: rm.course_tag }),
+      });
       return true;
     }
 
@@ -328,11 +427,24 @@ export function createApiRouter({
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
       const patch = {};
-      if (body.name !== undefined) patch.name = sanitizePlainText(body.name, { maxLength: 60, allowEmpty: false });
+      if (body.name !== undefined) {
+        patch.name = sanitizePlainText(body.name, { maxLength: 60, allowEmpty: false });
+        if (patch.name.toLowerCase() === 'general') {
+          fail(res, 409, 'COURSE_EXISTS', '"General" is reserved'); return true;
+        }
+      }
       if (body.goal !== undefined) patch.goal = sanitizePlainText(body.goal, { maxLength: 500 });
       if (body.rules !== undefined) patch.rules = sanitizePlainText(body.rules, { maxLength: MAX_INSTRUCTIONS_CHARS });
       if (body.duration_weeks !== undefined) patch.duration_weeks = Number(body.duration_weeks);
-      const updated = await featureStore.updateCourse(uid, decodeURIComponent(courseIdMatch[1]), patch);
+      let updated;
+      try {
+        updated = await featureStore.updateCourse(uid, decodeURIComponent(courseIdMatch[1]), patch);
+      } catch (err) {
+        if (err.code === 'COURSE_EXISTS') {
+          fail(res, 409, 'COURSE_EXISTS', err.message || 'A notebook with this name already exists'); return true;
+        }
+        throw err;
+      }
       if (!updated) { fail(res, 404, 'NOT_FOUND', 'Notebook not found'); return true; }
       sendJson(res, 200, updated);
       return true;
@@ -425,6 +537,45 @@ export function createApiRouter({
       const plan = await featureStore.getSessionPlan(uid, decodeURIComponent(sessionChecklistMatch[1]));
       if (!plan) { fail(res, 404, 'CHECKLIST_NOT_FOUND', 'No checklist found for this session'); return true; }
       sendJson(res, 200, plan);
+      return true;
+    }
+
+    const sessionChecklistStepMatch = path.match(/^\/api\/sessions\/([^/]+)\/checklist\/([^/]+)$/);
+    if (sessionChecklistStepMatch && method === 'PATCH') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const sessionId = decodeURIComponent(sessionChecklistStepMatch[1]);
+      const stepId = decodeURIComponent(sessionChecklistStepMatch[2]);
+      const body = await readJsonBody(req);
+      let done;
+      if (body.action === 'confirm') done = true;
+      else if (body.action === 'reject') done = false;
+      else if (typeof body.done === 'boolean') done = body.done;
+      else { fail(res, 400, 'BAD_ACTION', 'Provide action ("confirm"|"reject") or boolean done'); return true; }
+
+      const plan = await featureStore.updateSessionChecklistItem(uid, sessionId, {
+        stepId,
+        done,
+        pendingConfirm: false,
+      });
+      if (!plan) { fail(res, 404, 'CHECKLIST_STEP_NOT_FOUND', 'Checklist step not found'); return true; }
+
+      const goalReachedWidget = plan.goal_reached && !plan.confirmed ? {
+        widget_type: 'session_goal_reached',
+        session_id: plan.session_id,
+        course_tag: plan.course_tag,
+        lesson_id: plan.lesson_id,
+        event_id: plan.event_id,
+        goal_title: plan.goal_title,
+        banner_message: `You confirmed all steps for ${plan.course_tag} (${plan.goal_title}). Do you want to mark this lesson done?`,
+        confirm_endpoint: `/api/sessions/${encodeURIComponent(plan.session_id)}/confirm-goal`,
+        draft_summary: plan.draft_summary,
+      } : null;
+
+      sendJson(res, 200, {
+        ok: true,
+        plan,
+        ...(goalReachedWidget ? { goal_reached_widget: goalReachedWidget } : {}),
+      });
       return true;
     }
 
@@ -600,6 +751,87 @@ export function createApiRouter({
       return true;
     }
 
+    if (path === '/api/concepts/explain' && method === 'POST') {
+      // On-click short glossary definition (cached in-memory; works for signed-in users and guests)
+      const uid = sessionUserId(req);
+      const body = await readJsonBody(req);
+      const term = sanitizePlainText(body.term, { maxLength: 80, allowEmpty: false });
+      const courseTag = sanitizePlainText(body.course || body.course_tag || '', { maxLength: 100 });
+      const contextSnippet = sanitizePlainText(body.context || '', { maxLength: 800 });
+
+      // 1. Check if the signed-in student already has a saved note for this exact term
+      if (uid && typeof featureStore.listNotes === 'function') {
+        const notes = await featureStore.listNotes(uid, {}).catch(() => []);
+        const exactNote = notes.find((n) => String(n.title || '').trim().toLowerCase() === term.toLowerCase());
+        const savedDef = (exactNote?.main_theory || '').trim();
+        if (savedDef.length >= 15) {
+          sendJson(res, 200, { term, explanation: savedDef.slice(0, 320), source: 'note', cached: true });
+          return true;
+        }
+      }
+
+      // Detect language from context + term (Vietnamese diacritics -> concise Vietnamese definition)
+      const isVietnamese = /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(
+        `${term} ${contextSnippet}`
+      );
+      const lang = isVietnamese ? 'vi' : 'en';
+      const cacheKey = `${lang}:${courseTag.toLowerCase() || 'general'}:${term.toLowerCase()}`;
+      if (conceptExplainCache.has(cacheKey)) {
+        sendJson(res, 200, { term, explanation: conceptExplainCache.get(cacheKey), source: 'cache', cached: true });
+        return true;
+      }
+
+      // 2. Call the fast LLM route on-demand for a crisp 1-2 sentence definition
+      let explanation = '';
+      const llm = getAiClient ? await getAiClient('default').catch(() => null) : aiClient;
+      if (llm && typeof llm.streamChatStep === 'function') {
+        try {
+          const langName = isVietnamese ? 'Vietnamese' : 'English';
+          const sys = `You are a concise study glossary. Define the concept "${term}" in 1–2 clear, student-friendly sentences in ${langName}. Explain what it is and why it matters${courseTag ? ` in ${courseTag}` : ''}. Plain text only: no headings, no bullet points, no markdown bold, and never repeat lesson greeting text.`;
+          const usr = contextSnippet
+            ? `Concept: ${term}\nContext where it appeared: ${contextSnippet.slice(0, 450)}`
+            : `Concept: ${term}`;
+          let raw = '';
+          const streamRun = (async () => {
+            for await (const ch of llm.streamChatStep({
+              messages: [{ role: 'system', content: sys }, { role: 'user', content: usr }],
+              tools: [],
+            })) {
+              if (ch?.type === 'text_delta' && typeof ch.delta === 'string') raw += ch.delta;
+            }
+          })();
+          await Promise.race([
+            streamRun,
+            new Promise((_, rej) => setTimeout(() => rej(new Error('explain timeout')), 8000)),
+          ]);
+          explanation = raw
+            .replace(/```[\s\S]*?```/g, ' ')
+            .replace(/[*_`#>]/g, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 320);
+        } catch {
+          explanation = '';
+        }
+      }
+
+      if (explanation.length >= 12) {
+        if (conceptExplainCache.size >= 500) {
+          conceptExplainCache.delete(conceptExplainCache.keys().next().value);
+        }
+        conceptExplainCache.set(cacheKey, explanation);
+        sendJson(res, 200, { term, explanation, source: 'llm', cached: false });
+        return true;
+      }
+
+      // 3. Offline/fallback when no LLM is configured
+      const fallback = isVietnamese
+        ? `"${term}" là một khái niệm chính trong bài học này${courseTag ? ` (${courseTag})` : ''}. Nhấn "Learn more" để trợ lý giải thích chi tiết kèm ví dụ.`
+        : `"${term}" is a key concept in this lesson${courseTag ? ` (${courseTag})` : ''}. Click "Learn more" to explore it with examples.`;
+      sendJson(res, 200, { term, explanation: fallback, source: 'fallback', cached: false });
+      return true;
+    }
+
     if (path === '/api/concepts/discover' && method === 'POST') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
@@ -692,15 +924,59 @@ export function createApiRouter({
     if (eventIdMatch && method === 'PATCH') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
-      const status = String(body.status || '');
-      if (!['todo', 'in_progress', 'done', 'missed'].includes(status)) {
-        fail(res, 400, 'BAD_STATUS', 'Invalid event status'); return true;
+      const patch = {};
+      if (body.status !== undefined) {
+        const status = String(body.status || '');
+        if (!['todo', 'in_progress', 'done', 'missed'].includes(status)) {
+          fail(res, 400, 'BAD_STATUS', 'Invalid event status'); return true;
+        }
+        patch.status = status;
       }
-      const updated = await featureStore.updateEventStatus(uid, decodeURIComponent(eventIdMatch[1]), status);
+      if (body.title !== undefined) {
+        patch.title = sanitizePlainText(body.title, { maxLength: 120, allowEmpty: false });
+      }
+      if (body.description !== undefined) {
+        patch.description = sanitizePlainText(body.description || '', { maxLength: 400 });
+      }
+      if (body.course !== undefined) {
+        patch.course = sanitizePlainText(body.course || '', { maxLength: 100 });
+      }
+      if (body.kind !== undefined) {
+        const kind = String(body.kind || '');
+        if (!['deadline', 'study', 'activity', 'test'].includes(kind)) {
+          fail(res, 400, 'BAD_KIND', 'Invalid event type'); return true;
+        }
+        patch.kind = kind;
+      }
+      if (body.date !== undefined) {
+        const date = String(body.date || '');
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+          fail(res, 400, 'BAD_DATE', 'Date must be YYYY-MM-DD'); return true;
+        }
+        patch.date = date;
+      }
+      if (body.time !== undefined) {
+        const time = String(body.time || '');
+        if (time && !/^\d{2}:\d{2}$/.test(time)) {
+          fail(res, 400, 'BAD_TIME', 'Time must be HH:MM'); return true;
+        }
+        patch.time = time || '09:00';
+      }
+      if (body.minutes !== undefined) {
+        const mins = Number(body.minutes);
+        if (!Number.isFinite(mins) || mins < 5 || mins > 480) {
+          fail(res, 400, 'BAD_MINUTES', 'Duration must be between 5 and 480 minutes'); return true;
+        }
+        patch.minutes = Math.round(mins);
+      }
+      if (!Object.keys(patch).length) {
+        fail(res, 400, 'EMPTY_PATCH', 'No fields provided to update'); return true;
+      }
+      const updated = await featureStore.updateEvent(uid, decodeURIComponent(eventIdMatch[1]), patch);
       if (!updated) { fail(res, 404, 'NOT_FOUND', 'Event not found'); return true; }
 
       let streakUpdate = null;
-      if (status === 'done') {
+      if (patch.status === 'done') {
         streakUpdate = await evaluateDailyStreaks({ featureStore, userId: uid, dateStr: updated.date });
       }
       sendJson(res, 200, { ok: true, event: updated, streak_update: streakUpdate });
@@ -710,7 +986,6 @@ export function createApiRouter({
       const uid = requireAuth(req, res); if (!uid) return true;
       const resDel = await featureStore.deleteEvent(uid, decodeURIComponent(eventIdMatch[1]));
       if (!resDel.deleted) {
-        if (resDel.reason === 'deadline') { fail(res, 400, 'DEADLINE_PROTECTED', "Deadlines can't be deleted"); return true; }
         fail(res, 404, 'NOT_FOUND', 'Event not found'); return true;
       }
       sendJson(res, 200, { ok: true });
@@ -788,6 +1063,7 @@ export function createApiRouter({
           const moved = await featureStore.moveEvent(uid, it.event_id, {
             title: sanitizePlainText(it.title, { maxLength: 120 }),
             course: sanitizePlainText(it.course || '', { maxLength: 100 }),
+            ...(it.deadline_id ? { deadline_id: it.deadline_id } : {}),
             date: it.date,
             time: it.time,
             minutes: Number(it.minutes || 45),
@@ -800,6 +1076,7 @@ export function createApiRouter({
             course: sanitizePlainText(it.course || '', { maxLength: 100 }),
             course_id: it.course_id || null,
             lesson_id: it.lesson_id || null,
+            deadline_id: it.deadline_id || null,
             date: it.date,
             time: it.time,
             minutes: Number(it.minutes || 45),
@@ -867,9 +1144,15 @@ export function createApiRouter({
       const body = await readJsonBody(req);
       const courseTag = sanitizePlainText(body.course || 'GENERAL', { maxLength: 100 }) || 'GENERAL';
       const items = Array.isArray(body.items) ? body.items : [];
-      const result = gradeReviewSet({
+      const hasShort = items.some((it) => it?.type === 'short');
+      const llm = hasShort
+        ? (getAiClient ? await getAiClient('default').catch(() => null) : aiClient)
+        : null;
+      const result = await gradeReviewSetWithAI({
         items,
         answers: Array.isArray(body.answers) ? body.answers : [],
+        courseTag,
+        aiClient: llm,
       });
       await featureStore.recordReviewAttempt(uid, {
         course: courseTag,
@@ -909,25 +1192,58 @@ export function createApiRouter({
       return true;
     }
 
-    // Coursera-style In-Lesson Quick Check (graded against saved Note + Subject Checker + updates Graph mastery & roadmap)
+    // Coursera-style In-Lesson Quick Check (MCQ = instant exact; written answers = fast exact/math check -> AI semantic grading)
     if (path === '/api/recall/quick-check' && method === 'POST') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const body = await readJsonBody(req);
       const note = body.note_id ? await featureStore.getNoteById(uid, body.note_id) : null;
-      const graded = gradeQuickCheckAnswer({
+      let graded = gradeQuickCheckAnswer({
         studentAnswer: body.student_answer,
         expectedAnswer: body.expected_answer,
         selectedIndex: body.selected_index,
         answerIndex: body.answer_index,
         note,
       });
+      const isWrittenAnswer = (body.selected_index === undefined || body.selected_index === null)
+        && String(body.student_answer || '').trim().length > 0;
+      const qcCourse = sanitizePlainText(body.course || note?.course || '', { maxLength: 100 });
+      const qcConcept = sanitizePlainText(body.concept || note?.title || '', { maxLength: 120 });
+
+      // For written answers that aren't already an exact formula/value match, use AI semantic grading
+      // so valid paraphrases in English or Vietnamese are graded fairly with tailored feedback!
+      if (isWrittenAnswer && graded.match_type !== 'exact' && graded.match_type !== 'numeric_tolerance' && graded.match_type !== 'algebraic_equivalence' && graded.match_type !== 'si_unit_equivalence') {
+        const llm = getAiClient ? await getAiClient('default').catch(() => null) : aiClient;
+        if (llm) {
+          const aiMap = await gradeWrittenAnswersWithAI({
+            aiClient: llm,
+            courseTag: qcCourse || 'General',
+            entries: [{
+              index: 0,
+              concept: qcConcept,
+              question: sanitizePlainText(body.question || `Explain "${qcConcept}"`, { maxLength: 260 }),
+              expected_answer: graded.reference_answer || body.expected_answer || note?.main_theory || note?.text || '',
+              student_answer: String(body.student_answer || '').trim(),
+            }],
+          });
+          const aiRes = aiMap?.get(0);
+          if (aiRes) {
+            graded = {
+              ...graded,
+              correct: aiRes.correct,
+              ai_score: aiRes.score,
+              match_type: 'ai_semantic',
+              graded_by: 'ai',
+              feedback: aiRes.feedback || graded.feedback,
+            };
+          }
+        }
+      }
+      if (!graded.graded_by) graded.graded_by = graded.match_type === 'mcq_index' ? 'exact' : 'fallback';
       let updatedNode = null;
       if (body.node_id) {
         updatedNode = await featureStore.updateNodeMastery(uid, body.node_id, graded.correct ? 0.1 : -0.05);
       }
 
-      const qcCourse = sanitizePlainText(body.course || note?.course || '', { maxLength: 100 });
-      const qcConcept = sanitizePlainText(body.concept || note?.title || '', { maxLength: 120 });
       let adaptiveUpdate = null;
       if (qcCourse && (body.node_id || qcConcept)) {
         adaptiveUpdate = await applyAdaptiveMasteryUpdate({

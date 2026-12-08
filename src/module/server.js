@@ -29,7 +29,7 @@ import { formatSSEPacket } from './agent_orchestrator/sse_stream_emitter.js';
 import { createToolRegistry } from './tool_registry/core_tool_handlers.js';
 import { createKnowledgeGraphEngine } from './knowledge_graph/auto_linker.js';
 import { createConceptHighlighter } from './knowledge_graph/concept_highlighter.js';
-import { formatRoadmapForSystemPrompt } from './roadmap/roadmap_generator.js';
+import { formatRoadmapForSystemPrompt, assessRoadmapScheduleDrift } from './roadmap/roadmap_generator.js';
 import {
   buildAdaptiveLearnerProfile,
   formatAdaptivePromptBlock,
@@ -200,7 +200,16 @@ export function createAppServer({
   toolRegistry.registerTool(CREATE_VISUAL_TOOL_SCHEMA, createVisualHandler());               // biểu đồ / sơ đồ / hình SVG đã lọc
   toolRegistry.registerTool(REMEMBER_CONCEPTS_TOOL_SCHEMA, createRememberConceptsHandler({ featureStore, knowledgeGraphEngine }));   // nút bản đồ kiến thức
   const runtime = config || createRuntimeConfig({ storage, env: {}, warn: () => {} });
-  const apiRoutes = createApiRoutes({ storage, config: runtime, lessonRoadmap: (uid, cid) => featureStore.getNotebookRoadmap(uid, cid) });
+  const apiRoutes = createApiRoutes({
+    storage,
+    config: runtime,
+    lessonRoadmap: async (uid, cid) => {
+      const rm = await featureStore.getNotebookRoadmap(uid, cid);
+      if (!rm) return null;
+      const evs = await featureStore.listEvents(uid).catch(() => []);
+      return { ...rm, schedule_status: assessRoadmapScheduleDrift({ roadmap: rm, events: evs, courseName: rm.course_tag }) };
+    },
+  });
   const secret = sessionSecret || randomBytes(32).toString('hex');
   const loginLimiter = createLoginLimiter();
   const chatRateLimiter = createPerUserRateLimiter({ cachePort: cache, maxRequests: chatRateLimitMax, windowSeconds: 60 });
@@ -367,7 +376,8 @@ export function createAppServer({
             })
           : null,
       ]);
-      roadmapContext = formatRoadmapForSystemPrompt(roadmap, lessonId);
+      const scheduleStatus = assessRoadmapScheduleDrift({ roadmap, events: userEvents, courseName: courseTag });
+      roadmapContext = formatRoadmapForSystemPrompt(roadmap, lessonId, scheduleStatus);
       adaptiveContext = formatAdaptivePromptBlock(adaptiveProfile);
       resourceNames = (courseSources || []).map((s) => s.name);
       customInstructions = [prefs?.instructions, courseObj?.rules].filter(Boolean).join(' | ') || null;
@@ -398,14 +408,14 @@ export function createAppServer({
             `SESSION PLAN PROTOCOL: Today's goal for ${courseTag} is "${goalTitle}"` +
             `${targetLesson ? ` (lesson_id: ${targetLesson.lesson_id})` : ''}. ` +
             `Before diving into teaching, FIRST call \`set_session_checklist\` to create an ordered 3–5 step checklist for this session, then guide the student starting with Step 1. ` +
-            `As the student completes each step, call \`update_session_checklist\` to tick it off; on the final step include \`draft_summary\` (main_theory, formulas, ref_links, subject tags) so the server prompts the student to confirm ticking off today's goal.`;
+            `NEVER assume the student understands a step automatically: only call \`update_session_checklist\` after checking their understanding — it marks the step as pending student confirmation so the student can click "Got it" or "Not yet" themselves. On the final step include \`draft_summary\` (main_theory, formulas, ref_links, subject tags).`;
         } else {
           const itemsStr = sessionPlan.items
-            .map((i) => `[${i.done ? 'x' : ' '}] ${i.id}: ${i.title}`)
+            .map((i) => `[${i.done ? 'x' : i.pending_confirm ? 'pending confirm' : ' '}] ${i.id}: ${i.title}`)
             .join('; ');
           sessionChecklistContext =
             `ACTIVE SESSION CHECKLIST for "${sessionPlan.goal_title}": ${itemsStr}. ` +
-            `Continue teaching the next unchecked step and call \`update_session_checklist\` when the student completes it (attach \`draft_summary\` on the last unchecked step).`;
+            `Continue teaching the next unchecked step. Only call \`update_session_checklist\` after the student demonstrates understanding (the student will confirm with a button before it is ticked off; attach \`draft_summary\` on the last unchecked step).`;
         }
       }
     }
