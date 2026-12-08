@@ -819,7 +819,7 @@ export const StudyChatPanel: React.FC = () => {
               <div
                 className={`max-w-full sm:max-w-[85ch] min-w-0 ${
                   isStudent
-                    ? 'rounded-3xl rounded-br-md px-4 py-3 text-white bg-gradient-to-b from-[#1e96e0] to-[#0569b8] shadow-md'
+                    ? 'aero-student-bubble rounded-3xl rounded-br-md px-4 py-3 text-white bg-gradient-to-b from-[#1e96e0] to-[#0569b8] shadow-md'
                     : `${tc.cardSoft} px-4 sm:px-5 py-4 space-y-3 w-full`
                 }`}
               >

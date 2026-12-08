@@ -295,6 +295,21 @@
   font-weight: 700;
 }
 
+.aero-student-bubble .aero-chat-prose .aero-chat-ul li::marker,
+.aero-student-bubble .aero-chat-prose .aero-chat-ol li::marker {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.aero-student-bubble .aero-chat-prose .aero-chat-h2,
+.aero-student-bubble .aero-chat-prose .aero-chat-h3 {
+  color: #ffffff;
+}
+
+.aero-student-bubble .aero-chat-prose .aero-chat-hr {
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+}
+
 .aero-chat-prose .aero-chat-hr {
   border: 0;
   height: 1px;
