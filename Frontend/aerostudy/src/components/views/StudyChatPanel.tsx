@@ -19,6 +19,11 @@ import {
   History,
   Folder,
   Sparkles,
+  Square,
+  RotateCcw,
+  Brain,
+  Layers,
+  GraduationCap,
 } from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
 import { Api } from '../../api/client';
@@ -460,6 +465,9 @@ export const StudyChatPanel: React.FC = () => {
     updateChecklistStep,
     confirmSessionGoal,
     sendMessage,
+    stopGenerating,
+    retryLastReply,
+    startFeynmanCheck,
     rateMessage,
     rateConcept,
     openCitation,
@@ -579,6 +587,7 @@ export const StudyChatPanel: React.FC = () => {
   const latestCompanionId = [...activeCourse.messages]
     .reverse()
     .find((m) => m.sender === 'companion')?.id;
+  const hasReasoningModel = models.some((m) => m.id === 'reasoning');
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -995,6 +1004,64 @@ export const StudyChatPanel: React.FC = () => {
                   </div>
                 )}
 
+                {/* Item #18: Chat flow controls under latest finished assistant reply */}
+                {!isStudent && msg.id === latestCompanionId && !isTyping && (
+                  <div
+                    role="group"
+                    aria-label="Follow-up study actions"
+                    data-tour="chat-flow-controls"
+                    className="flex flex-wrap items-center gap-2 pt-2 border-t border-black/10"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClick('click');
+                        retryLastReply();
+                      }}
+                      className={`${tc.btnSecondary} inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold cursor-pointer`}
+                    >
+                      <RotateCcw size={13} aria-hidden="true" />
+                      <span>Retry</span>
+                    </button>
+                    {hasReasoningModel && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClick('click');
+                          retryLastReply('reasoning');
+                        }}
+                        className={`${tc.btnSecondary} inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold cursor-pointer`}
+                      >
+                        <Brain size={13} aria-hidden="true" />
+                        <span>Try Reasoning</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClick('click');
+                        sendMessage('Make 3 flashcards from your last answer.');
+                      }}
+                      className={`${tc.btnPrimary} inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold cursor-pointer`}
+                    >
+                      <Layers size={13} aria-hidden="true" />
+                      <span>Make 3 Flashcards</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClick('pop');
+                        const topic = msg.concepts?.[0] || activeChecklist?.goalTitle || activeCourse.title;
+                        startFeynmanCheck(topic);
+                      }}
+                      className={`${tc.btnGreen} inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold cursor-pointer`}
+                    >
+                      <GraduationCap size={13} aria-hidden="true" />
+                      <span>Feynman Check</span>
+                    </button>
+                  </div>
+                )}
+
                 {!isStudent && (
                   <div
                     className="flex flex-wrap items-center gap-2 pt-1"
@@ -1079,9 +1146,20 @@ export const StudyChatPanel: React.FC = () => {
         })}
 
         {isTyping && (
-          <div className={`${tc.cardSoft} inline-flex items-center gap-2.5 px-4 py-3 text-sm font-medium`}>
+          <div className={`${tc.cardSoft} inline-flex flex-wrap items-center gap-3 px-4 py-3 text-sm font-medium`}>
             <ThemeIcon theme={activeTheme} name="sparkle" size={16} />
             <span>{enabledFileCount > 0 ? 'Checking your class notes…' : 'Thinking…'}</span>
+            <button
+              type="button"
+              onClick={() => {
+                playClick('click');
+                stopGenerating();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#fee2e2] text-[#991b1b] border border-[#fca5a5] hover:bg-[#fecaca] cursor-pointer transition"
+            >
+              <Square size={11} className="fill-current" aria-hidden="true" />
+              <span>Stop</span>
+            </button>
           </div>
         )}
         <div ref={endRef} />
@@ -1189,14 +1267,28 @@ export const StudyChatPanel: React.FC = () => {
               placeholder={`Ask anything about ${activeCourse.title}…`}
               className={`${tc.input} flex-1 min-w-0 px-3.5 py-2.5 text-base resize-none focus:outline-none`}
             />
-            <button
-              type="submit"
-              disabled={!draft.trim() || isTyping}
-              className={`${tc.btnPrimary} hit-target px-5 py-3 inline-flex items-center gap-2 text-sm sm:text-base cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`}
-            >
-              <span>Ask</span>
-              <Send size={16} aria-hidden="true" />
-            </button>
+            {isTyping ? (
+              <button
+                type="button"
+                onClick={() => {
+                  playClick('click');
+                  stopGenerating();
+                }}
+                className="hit-target px-5 py-3 rounded-full inline-flex items-center gap-2 text-sm sm:text-base font-bold bg-[#fee2e2] text-[#991b1b] border border-[#f87171] hover:bg-[#fecaca] shadow-sm cursor-pointer transition"
+              >
+                <Square size={14} className="fill-current" aria-hidden="true" />
+                <span>Stop</span>
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!draft.trim()}
+                className={`${tc.btnPrimary} hit-target px-5 py-3 inline-flex items-center gap-2 text-sm sm:text-base cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`}
+              >
+                <span>Ask</span>
+                <Send size={16} aria-hidden="true" />
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
