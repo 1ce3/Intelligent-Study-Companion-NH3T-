@@ -2,7 +2,8 @@
 
 > **Reader:** Antigravity, acting as the dedicated UI/UX designer for AeroStudy (`Frontend/aerostudy/`).
 > **Logic owner:** Claude Code. Every data, state, API, or backend change goes through Claude Code, never through you.
-> **Background:** read [../ui_overhaul_handoff.md](../ui_overhaul_handoff.md) §3 (file map), §4 (backlog), §5 (contracts). This file overrides it where they differ.
+> **Background:** [../ui_overhaul_handoff.md](../ui_overhaul_handoff.md) §3 (file map) and §5 (contracts); [UI_UX_ISSUES_HANDOFF.md](UI_UX_ISSUES_HANDOFF.md) (backend dev's Round 2 issue list, full detail per issue). This file overrides both where they differ.
+> **Current round:** Round 2 (§7 items 11–22). Round 1 (items 1–10) is done and merged.
 
 ---
 
@@ -65,38 +66,52 @@ Do not implement the logic yourself, even if it looks small.
 ## 6. Done criteria (every change)
 
 1. `cd Frontend/aerostudy && npm run build` exits 0 with **0 TypeScript errors**.
-2. Browser agent check of each changed view at **375px, 768px, 1440px**.
+2. Browser agent check of each changed view at **375px, 768px, 1080px, 1440px** (1080px = standard laptop), and at **900px viewport height** for any modal.
 3. Re-check with **Reduced motion** and **Large text** toggled on (Settings → Comfort & Accessibility).
 4. **0 console errors** on the changed views.
-5. Report: files changed, screenshots at the 3 widths, any new `TODO(logic)` rows added.
+5. Report: files changed, screenshots at the 4 widths, any new `TODO(logic)` rows added.
 
 The full end-to-end flows (upload, chat, Feynman, etc.) need the live backend and are verified by Claude Code, not you. For UI-only checks, `npm run dev` is enough; views that need backend data may show empty states.
 
 ## 7. Backlog (work in this order)
 
-From [../ui_overhaul_handoff.md](../ui_overhaul_handoff.md) §4. When you finish an item, set its **Status** to `Done (<commit sha>)` in the same commit. Take the first `Open` row.
+Round 1 (items 1–10: Aqua Buddy dock, sub-tab bar, weekly grid, chat markdown, sign-up copy, roadmap cards, Feynman sheet, onboarding, PDF controls, theme polish) is **done and merged** (`f9895f1`). Do not redo it.
 
-| # | Item | Files | Spec | Status |
+**Round 2.** Full problem statements, file:line pointers and acceptance criteria are in [UI_UX_ISSUES_HANDOFF.md](UI_UX_ISSUES_HANDOFF.md) (`#N` = its issue number). Logic you need already exists: use the hooks in §8 instead of stubbing. When you finish an item, set its **Status** to `Done (<commit sha>)` in the same commit. Take the first `Open` row.
+
+| # | Item | Files | What done looks like | Status |
 |---|---|---|---|---|
-| 1 | **Aqua Buddy overlap** | `CompanionOverlay.tsx` | bottom-right button covers controls on small viewports/modals. Dock on mobile, collapsible, or more safe-area spacing. | Done (`fdf2608`) |
-| 2 | **Course sub-tab bar** | `CourseWorkspaceView.tsx` | wraps to 2 rows at 768–1024px and crowds the sticky nav. Compact sticky icon+label bar. | Done (`4635654`) |
-| 3 | **Weekly plan desktop grid** | `WeeklyPlanView.tsx` | use a 7-column calendar grid at ≥1280px instead of stacked daily tabs. | Done (`d558b01`) |
-| 4 | **Chat rhythm & KaTeX** | `StudyChatPanel.tsx` + CSS | style lists and fenced code blocks (monospace card + copy button); clean spacing and horizontal scroll for display math on narrow screens. Copy-button click logic is UI-only and allowed (`navigator.clipboard`). | Done (`a29558f`) |
-| 5 | **Sign-up copy** | `SignInView.tsx` | `Your name` → `Display name`; inline password hint text. Strength scoring that needs new rules = `TODO(logic)`. | Done (`3ec2673`) |
-| 6 | **Roadmap cards** | `NotebookBoardPanel.tsx` | make the quality card (`Score 100/100 (Grade A)`) and `Document-Grounded` vs `Self-Study Plan` pill visually distinct. Drag-and-drop reorder = `TODO(logic)`; keep the working ↑/↓ buttons. | Done (`9390807`) |
-| 7 | **Feynman recall** | `QuizPanel.tsx` | distraction-free "blank sheet" look, word-count indicator, clear split between `Remembered Well` and `Gaps to Review`. "Retry after peeking" button = `TODO(logic)`. | Done (`030ad18`) |
-| 8 | **Empty states & onboarding** | `TodayView.tsx`, `NotebookBoardPanel.tsx` | show the two paths clearly: "Upload Class Slides/PDF" or "Self-Study Any Skill (No Files Needed)". Wire buttons only to handlers that already exist. | Done (`99a0f23`) |
-| 9 | **PDF viewer controls** | `ReadingDrawer.tsx` | zoom `- / 100% / +` and `Go to page [__]` UI. Keep the `<canvas>` ref and pdfjs worker setup untouched; render/scale wiring = `TODO(logic)`. | Done (`2ecb362`) |
-| 10 | **Theme polish** | `aero.css`, `themeTokens.ts` | consolidate tokens; remove remaining `webcore` branches. | Done (`af41cce`) |
+| 11 | **Aqua Buddy panel placement** (#1) | `CompanionOverlay.tsx` | Open panel anchors to the right edge (popover above the trigger or right slide-over), visible `×` + `Esc` + click-outside close, never covers the top-left nav; tucked tab never overlaps bottom-right buttons at 1440px; the 19 "Point out a feature" buttons grouped into 3 collapsible groups (Getting Started / Study Tools / Planning & Progress) | Open |
+| 12 | **Weekly grid from 1024px + Week/Day toggle** (#2) | `WeeklyPlanView.tsx` | 7-column grid shows at ≥1024px; header `Week` / `Day` toggle pill lets narrower screens see the full week (horizontal scroll) | Open |
+| 13 | **Roadmap builder modal layout** (#3) | `NotebookBoardPanel.tsx` | `max-h-[85vh] flex flex-col`: fixed header, one scrolling lesson list, sticky footer; `Back` / `Save N lessons` fully visible at 900px height; no nested scrollbars. Keep the drag grip + ↑/↓ wiring | Open |
+| 14 | **Concept chips must not break markdown** (#4) | `StudyChatPanel.tsx`, `components/chat/ChatMessageContent.tsx`, CSS | No literal `**`, `###` or `---` leaks around concept chips (test with a reply containing `**Định nghĩa:**` and a highlighted word inside bold). Apply chip highlighting to plain-text leaves after markdown parsing, or move chips to a "Key concepts" tray under the bubble. Do not change KaTeX options | Open |
+| 15 | **Course confidence 1–5 on Board Home** (#5) | `NotebookBoardPanel.tsx`, `SettingsView.tsx` | 5-step selector on Board Home (Adaptive Study Focus card or course header) reading `preferences.confidence[activeCourse.title]` and saving via `updatePreferences({ confidence: { ...preferences.confidence, [title]: n } })` (same call Settings uses); persists across reload; Settings keeps a control or read-only summary | Open |
+| 16 | **Concept chip feedback + manual text-selection popover** (#6) | `StudyChatPanel.tsx` | (a) Concept chip popover + footer concept list get `👎 Not a concept (hide)` → `rateConcept(term, 'not_a_concept')` (chip disappears immediately everywhere) and optional `👍 Helpful` → `rateConcept(term, 'helpful')`. (b) Selecting text inside an assistant bubble shows a floating pill: `Explain` → `sendMessage('Explain "<selection>" simply with an example.')`; `Save to Bookmarks` → `addCustomNote(sel.slice(0, 60), sel, 'Chat selection')`; `Make Flashcard` → `sendMessage('Make one flashcard for "<selection>".')`. Pill closes on outside click / `Esc`; keyboard reachable | Open |
+| 17 | **Reminder copy** (#7) | `TodayView.tsx`, `CompanionOverlay.tsx` | Single title + compact time badge: `[Tomorrow · 19:00] **Title**`. Backend `reminder.message` is now time-only (`"Today at 19:00"`, `"Tomorrow at 19:00"`, `"In 2 days (2026-12-10 · 19:00)"`); never print the title twice | Open |
+| 18 | **Chat flow controls** (#8) | `StudyChatPanel.tsx` | While `isTyping`: `Stop` button → `stopGenerating()`. Under the latest finished assistant reply: `Retry` → `retryLastReply()`, `Try Reasoning` → `retryLastReply('reasoning')` (show only if `/api/models` list from the existing model picker contains `reasoning`), `Make 3 Flashcards` → `sendMessage('Make 3 flashcards from your last answer.')`, `Feynman Check` → `startFeynmanCheck(<topic>)` (topic = active lesson/concept title, else course title) | Open |
+| 19 | **🔊 Listen (browser TTS)** (#9) | `FlashcardsPanel.tsx`, `StudyChatPanel.tsx` | `🔊` on flashcard front/back (optional on chat replies) using `window.speechSynthesis` (UI-only, 0 tokens, like the clipboard button): pick `vi-VN` if text has Vietnamese diacritics, `ja-JP` for kana/kanji, else `en-US`; second click stops; hide the button when `speechSynthesis` is unavailable | Open |
+| 20 | **Settings label** (#10) | `SettingsView.tsx` | Profile label `Your name` → `Display name` | Open |
+| 21 | **Numbered lists in student bubbles** (found in Claude Code check) | `ChatMessageContent.tsx` / CSS | `1.` `2.` markers readable (white/high contrast) inside the blue student bubble | Open |
+| 22 | **Today checklist empty-state copy** (found in Claude Code check) | `TodayView.tsx` | With `0 of 0` items the hero must not say "You finished every checklist item for today!"; use a neutral line (e.g. "Nothing planned yet — pick a notebook or plan your week") | Open |
+| 23 | **PDF OCR button styling** (backend dev's optional OCR) | `ReadingDrawer.tsx` | Restyle the plain `Read this page with AI (scanned pages)` button and its result box to match the PDF toolbar. Keep `onClick={readPageWithOcr}`, `ocrBusy`, `ocr` usage exactly | Open |
 
-## 8. Logic requests
+## 8. Ready-made logic (use these, don't stub)
 
-Antigravity appends here; Claude Code marks each row done.
+All from `useStudy()` unless noted. Added by Claude Code for Round 2; tested by Claude Code at merge time.
+
+| Hook | What it does |
+|---|---|
+| `isTyping` | `true` while a reply is streaming |
+| `stopGenerating()` | Aborts the streaming reply; shows a "Reply stopped" toast |
+| `retryLastReply(model?)` | Removes the last reply and re-asks the latest student message; `model` = id from `/api/models` (`'reasoning'`, `'default'`, …) |
+| `sendMessage(text, mode?, { model?, resend? })` | Existing send; new optional third arg |
+| `rateConcept(term, 'helpful' \| 'not_a_concept')` | Calls `POST /api/concepts/feedback`; `not_a_concept` turns that term's chips into plain text everywhere and removes it from `concepts` |
+| `startFeynmanCheck(topic)` | Switches to Quiz and opens Feynman Recall with `topic` pre-filled (QuizPanel already consumes it) |
+| `addCustomNote(title, body, source?)` | Existing: saves a note/bookmark |
+| `updatePreferences({ confidence })` | Existing: persists per-course confidence |
+| `readPageWithOcr()` / `ocr` / `ocrBusy` | Local to `PdfPageViewer` in `ReadingDrawer.tsx` |
+
+If something is still missing, stub it with `// TODO(logic): …` and add a row here:
 
 | # | View / file:line | What the UI needs | Placeholder used | Status |
 |---|---|---|---|---|
-| 1 | `components/mascot/CompanionOverlay.tsx:359` | Persisted `companionTucked` boolean + `setCompanionTucked` from `useStudy()` (stored in `study_companion_ui_v3`) so desktop tucked state survives page reload | Local `useState(false)` (session-only) | Done (Claude Code): `companionTucked` / `setCompanionTucked` in `StudyContext`, persisted in `study_companion_ui_v3`; TODO stub removed |
-| 2 | `components/views/SignInView.tsx:25` | Password strength evaluator returning `{ score: 0 \| 1 \| 2 \| 3, label: string } \| null` based on backend/shared password rules | `null` placeholder (3-segment neutral bar hidden/muted until wired) | Done (Claude Code): `scorePassword()` in `SignInView.tsx`; only rule enforced server-side is ≥ 8 chars, the 0–3 score is guidance |
-| 3 | `components/views/NotebookBoardPanel.tsx:1383` | Drag-and-drop reorder handler for `draftLessons` in Roadmap Builder preview (pointer/HTML5 DnD + accessible keyboard announcement) | Visual grip icon (`cursor-not-allowed`) + working `↑` / `↓` buttons | Done (Claude Code): HTML5 drag on the grip reorders `draftLessons`; keyboard users keep ↑/↓ |
-| 4 | `components/views/QuizPanel.tsx:659` | "Retry after peeking" handler in Feynman Recall results (open ReadingDrawer for topic/gaps, clear `feynmanDraft` + `feynmanResult`, track retry) | Disabled secondary button (`cursor-not-allowed`) | Done (Claude Code): clears draft + result (keeps topic) and opens the Readings drawer |
-| 5 | `components/views/ReadingDrawer.tsx:36` | `pdfZoom` state + zoom `-`/`+` handlers wired into `PdfPageViewer` pdfjs viewport scale render effect, plus validated `Go to page` submit handler | Placeholder `pdfZoom = 100`, local `pageJumpDraft`, disabled zoom & Go buttons | Done (Claude Code): zoom 50–200% in 25% steps (click % to reset), `Go to page` validated 1..numPages; zoomed canvas scrolls horizontally |

@@ -38,6 +38,35 @@ const PdfPageViewer: React.FC<{
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const pdfDocRef = useRef<any>(null);
   const [pdfZoom, setPdfZoom] = useState(100);
+  const [ocr, setOcr] = useState<{ page: number; text: string; cached: boolean } | null>(null);
+  const [ocrBusy, setOcrBusy] = useState(false);
+
+  // Scanned / formula pages have no text layer: render the page sharply off-screen and ask the vision route once.
+  const readPageWithOcr = async () => {
+    const doc = pdfDocRef.current;
+    if (!doc || ocrBusy) return;
+    setOcrBusy(true);
+    setErrMsg(null);
+    try {
+      const page = await doc.getPage(pageNum);
+      const base = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(3, 1600 / base.width) });
+      const off = document.createElement('canvas');
+      off.width = viewport.width;
+      off.height = viewport.height;
+      const ctx = off.getContext('2d');
+      if (!ctx) throw new Error('Canvas not available');
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      let dataUrl = off.toDataURL('image/png');
+      if (dataUrl.length * 0.75 > 4.5 * 1024 * 1024) dataUrl = off.toDataURL('image/jpeg', 0.85); // server cap 4.5 MB
+      const res = await Api.ocrSourcePage(sourceId, pageNum, dataUrl);
+      setOcr({ page: res.page, text: res.text, cached: res.cached });
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : 'Could not read this page');
+    } finally {
+      setOcrBusy(false);
+    }
+  };
   const [pageJumpDraft, setPageJumpDraft] = useState('');
   const jumpTarget = Number.parseInt(pageJumpDraft, 10);
   const jumpValid = Number.isInteger(jumpTarget) && jumpTarget >= 1 && (numPages === 0 || jumpTarget <= numPages);
@@ -213,6 +242,24 @@ const PdfPageViewer: React.FC<{
           </button>
         </form>
       </div>
+
+      {/* Logic wired by Claude Code; restyle freely, keep onClick + ocr/ocrBusy usage. */}
+      <div className="flex items-center justify-end">
+        <button
+          type="button"
+          onClick={readPageWithOcr}
+          disabled={ocrBusy || loading}
+          className="px-2.5 py-1 rounded-full bg-[#e0f2fe] border border-[#7cc6ec] text-[#0c4a6e] font-bold text-[11px] disabled:opacity-55 cursor-pointer disabled:cursor-not-allowed"
+        >
+          {ocrBusy ? 'Reading page…' : 'Read this page with AI (scanned pages)'}
+        </button>
+      </div>
+      {ocr && ocr.page === pageNum && (
+        <div className="rounded-xl bg-[#f0f9ff] border border-[#bae6fd] p-2.5 text-xs whitespace-pre-wrap max-h-48 overflow-y-auto">
+          <p className="font-bold mb-1">Page {ocr.page} text{ocr.cached ? ' (saved earlier)' : ''}</p>
+          {ocr.text}
+        </div>
+      )}
 
       {loading && <p className="text-xs opacity-70 py-8 text-center">Rendering PDF page…</p>}
       {errMsg && <p className="text-xs text-[#b91c1c] bg-[#fee2e2] p-2.5 rounded-lg">{errMsg}</p>}

@@ -52,6 +52,8 @@ export const QuizPanel: React.FC = () => {
     playClick,
     reducedMotion,
     setReadingDrawerOpen,
+    feynmanPrefill,
+    clearFeynmanPrefill,
   } = useStudy();
 
   const [form, setForm] = useState<ReviewFormType>('mcq');
@@ -89,6 +91,17 @@ export const QuizPanel: React.FC = () => {
   const [feynmanBusy, setFeynmanBusy] = useState(false);
   const [feynmanResult, setFeynmanResult] = useState<BeFeynmanResult | null>(null);
   const [feynmanError, setFeynmanError] = useState<string | null>(null);
+
+  // "Feynman Check" from chat: open the blank sheet with that topic, once.
+  useEffect(() => {
+    if (feynmanPrefill === null) return;
+    setFeynmanTopic(feynmanPrefill);
+    setFeynmanDraft('');
+    setFeynmanResult(null);
+    setFeynmanError(null);
+    setFeynmanOpen(true);
+    clearFeynmanPrefill();
+  }, [feynmanPrefill, clearFeynmanPrefill]);
 
   const optionRefs = useRef<Record<string, Array<HTMLButtonElement | null>>>({});
 
