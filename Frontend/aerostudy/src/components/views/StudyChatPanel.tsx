@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import * as Popover from '@radix-ui/react-popover';
 import { motion } from 'motion/react';
 import {
@@ -43,11 +44,13 @@ const ConceptChipPopover: React.FC<{
     concepts,
     saveConceptToNotes,
     walkThroughConcept,
+    rateConcept,
     playClick,
     advanceTutorialIfStep,
     tutorialActive,
   } = useStudy();
   const [open, setOpen] = useState(false);
+  const [rated, setRated] = useState<'helpful' | null>(null);
   const lastToggleAtRef = useRef(0);
   const tc = getThemeClasses(activeTheme);
   const def = concepts[conceptKey];
@@ -136,6 +139,35 @@ const ConceptChipPopover: React.FC<{
             >
               <Compass size={14} aria-hidden="true" />
               Walk me through it
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-black/10">
+            <button
+              type="button"
+              aria-pressed={rated === 'helpful'}
+              onClick={() => {
+                playClick('click');
+                setRated('helpful');
+                void rateConcept(conceptKey, 'helpful');
+              }}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold cursor-pointer transition ${
+                rated === 'helpful' ? tc.badgeSuccess : `${tc.btnSecondary}`
+              }`}
+            >
+              <ThumbsUp size={12} aria-hidden="true" />
+              <span>{rated === 'helpful' ? 'Marked helpful' : 'Helpful'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                playClick('click');
+                setOpen(false);
+                void rateConcept(conceptKey, 'not_a_concept');
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold text-[#991b1b] bg-[#fee2e2]/85 hover:bg-[#fee2e2] border border-[#fca5a5] cursor-pointer transition"
+            >
+              <ThumbsDown size={12} aria-hidden="true" />
+              <span>Not a concept (hide)</span>
             </button>
           </div>
           <Popover.Arrow className="fill-current opacity-20" />
@@ -429,6 +461,7 @@ export const StudyChatPanel: React.FC = () => {
     confirmSessionGoal,
     sendMessage,
     rateMessage,
+    rateConcept,
     openCitation,
     setReadingDrawerOpen,
     addCustomNote,
@@ -441,6 +474,14 @@ export const StudyChatPanel: React.FC = () => {
   const [draft, setDraft] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [folderDraft, setFolderDraft] = useState('');
+  const [selectionPill, setSelectionPill] = useState<{
+    text: string;
+    top: number;
+    left: number;
+    placeAbove: boolean;
+  } | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const selectionPillRef = useRef<HTMLDivElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const tc = getThemeClasses(activeTheme);
   const enabledFileCount = activeCourse ? activeCourse.files.filter((f) => f.enabled).length : 0;
@@ -451,6 +492,87 @@ export const StudyChatPanel: React.FC = () => {
       block: 'nearest',
     });
   }, [activeCourse?.messages.length, isTyping, reducedMotion]);
+
+  // Item #16: Manual text-selection floating pill inside assistant bubbles
+  const clearSelectionPill = (clearNative = false) => {
+    setSelectionPill(null);
+    if (clearNative && typeof window !== 'undefined') {
+      window.getSelection()?.removeAllRanges();
+    }
+  };
+
+  const evaluateAssistantSelection = () => {
+    if (typeof window === 'undefined') return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      setSelectionPill(null);
+      return;
+    }
+    const text = sel.toString().replace(/\s+/g, ' ').trim();
+    if (text.length < 2 || text.length > 500) {
+      setSelectionPill(null);
+      return;
+    }
+    const findBubble = (node: Node | null): HTMLElement | null => {
+      let el: Node | null = node;
+      while (el) {
+        if (el instanceof HTMLElement && el.dataset.assistantBubble === 'true') return el;
+        el = el.parentNode;
+      }
+      return null;
+    };
+    const anchorBubble = findBubble(sel.anchorNode);
+    const focusBubble = findBubble(sel.focusNode);
+    if (!anchorBubble || !focusBubble) {
+      setSelectionPill(null);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    const rect = range.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) {
+      setSelectionPill(null);
+      return;
+    }
+    const vw = window.innerWidth;
+    const centerX = rect.left + rect.width / 2;
+    const halfMargin = Math.min(220, vw / 2 - 8);
+    const clampedLeft = vw < 520 ? vw / 2 : Math.max(halfMargin, Math.min(vw - halfMargin, centerX));
+    const placeAbove = rect.top > 136;
+    const top = placeAbove
+      ? Math.max(120, rect.top - 10)
+      : Math.min(window.innerHeight - 96, Math.max(76, rect.bottom + 10));
+    setSelectionPill({ text, top, left: clampedLeft, placeAbove });
+  };
+
+  useEffect(() => {
+    if (!selectionPill) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        clearSelectionPill(true);
+      }
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (selectionPillRef.current && target && selectionPillRef.current.contains(target)) {
+        return;
+      }
+      setSelectionPill(null);
+    };
+    const onViewportChange = () => setSelectionPill(null);
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('scroll', onViewportChange, { passive: true });
+    const container = messagesContainerRef.current;
+    container?.addEventListener('scroll', onViewportChange, { passive: true });
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('resize', onViewportChange);
+      window.removeEventListener('scroll', onViewportChange);
+      container?.removeEventListener('scroll', onViewportChange);
+    };
+  }, [selectionPill]);
 
   if (!activeCourse) return null;
 
@@ -651,6 +773,10 @@ export const StudyChatPanel: React.FC = () => {
 
       {/* Chat Messages Container */}
       <div
+        ref={messagesContainerRef}
+        onMouseUp={() => window.setTimeout(evaluateAssistantSelection, 10)}
+        onKeyUp={() => window.setTimeout(evaluateAssistantSelection, 10)}
+        onTouchEnd={() => window.setTimeout(evaluateAssistantSelection, 20)}
         className={`${tc.card} p-4 sm:p-6 space-y-5 min-h-[340px] max-h-[calc(100vh-340px)] overflow-y-auto`}
         aria-live="polite"
         aria-label="Study conversation"
@@ -724,7 +850,10 @@ export const StudyChatPanel: React.FC = () => {
                   </div>
                 )}
 
-                <div className="aero-chat-prose text-sm sm:text-base leading-relaxed min-w-0 break-words">
+                <div
+                  data-assistant-bubble={!isStudent ? 'true' : undefined}
+                  className="aero-chat-prose text-sm sm:text-base leading-relaxed min-w-0 break-words"
+                >
                   <ChatRichMessage
                     segments={msg.segments}
                     renderConcept={renderConceptLeaf}
@@ -839,13 +968,29 @@ export const StudyChatPanel: React.FC = () => {
                   <div className="flex flex-wrap items-center gap-2 pt-1" aria-label="Tap a key term to explore">
                     <span className={`text-xs font-bold ${tc.muted}`}>Key ideas:</span>
                     {msg.concepts.map((key, cIdx) => (
-                      <ConceptChipPopover
+                      <span
                         key={key}
-                        conceptKey={key}
-                        label={key}
-                        inline={false}
-                        tourTarget={msg.id === latestCompanionId && cIdx === 0 ? 'first-concept-chip' : undefined}
-                      />
+                        className="inline-flex items-center gap-0.5 rounded-full bg-white/70 border border-[#72c6f4]/55 pr-1"
+                      >
+                        <ConceptChipPopover
+                          conceptKey={key}
+                          label={key}
+                          inline={false}
+                          tourTarget={msg.id === latestCompanionId && cIdx === 0 ? 'first-concept-chip' : undefined}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClick('click');
+                            void rateConcept(key, 'not_a_concept');
+                          }}
+                          aria-label={`Not a concept — hide "${key}"`}
+                          title="Not a concept (hide)"
+                          className="w-6 h-6 rounded-full inline-flex items-center justify-center text-[#52606d] hover:text-[#991b1b] hover:bg-[#fee2e2] cursor-pointer transition"
+                        >
+                          <X size={12} aria-hidden="true" />
+                        </button>
+                      </span>
                     ))}
                   </div>
                 )}
@@ -941,6 +1086,72 @@ export const StudyChatPanel: React.FC = () => {
         )}
         <div ref={endRef} />
       </div>
+
+      {/* Item #16: Floating manual text-selection action pill for assistant replies (portaled to body to avoid fixed-position ancestor traps) */}
+      {selectionPill &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={selectionPillRef}
+            role="toolbar"
+            aria-label="Actions for selected text"
+            data-selection-popover="true"
+            style={{
+              top: `${selectionPill.top}px`,
+              left: `${selectionPill.left}px`,
+              transform: selectionPill.placeAbove ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
+            }}
+            className={`fixed z-[75] ${tc.popover} w-max max-w-[calc(100vw-1rem)] px-2.5 py-1.5 flex flex-wrap items-center justify-center gap-1.5 shadow-xl`}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                const sel = selectionPill.text;
+                playClick('click');
+                clearSelectionPill(true);
+                sendMessage(`Explain "${sel}" simply with an example.`);
+              }}
+              className={`${tc.btnPrimary} px-2.5 py-1 text-xs font-bold inline-flex items-center gap-1 cursor-pointer`}
+            >
+              <Sparkles size={12} aria-hidden="true" />
+              <span>Explain</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const sel = selectionPill.text;
+                playClick('pop');
+                addCustomNote(sel.slice(0, 60), sel, 'Chat selection');
+                clearSelectionPill(true);
+              }}
+              className={`${tc.btnGreen} px-2.5 py-1 text-xs font-bold inline-flex items-center gap-1 cursor-pointer`}
+            >
+              <BookmarkPlus size={12} aria-hidden="true" />
+              <span>Save to Bookmarks</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const sel = selectionPill.text;
+                playClick('click');
+                clearSelectionPill(true);
+                sendMessage(`Make one flashcard for "${sel}".`);
+              }}
+              className={`${tc.btnSecondary} px-2.5 py-1 text-xs font-bold inline-flex items-center gap-1 cursor-pointer`}
+            >
+              <span>Make Flashcard</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => clearSelectionPill(true)}
+              aria-label="Close selection toolbar"
+              className="w-7 h-7 rounded-full hover:bg-black/8 inline-flex items-center justify-center cursor-pointer"
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>,
+          document.body,
+        )}
 
       {/* Starter prompts + Composer */}
       <div data-tour="chat-ask-area" className="space-y-3">
