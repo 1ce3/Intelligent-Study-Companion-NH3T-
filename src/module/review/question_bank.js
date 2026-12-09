@@ -18,6 +18,7 @@ import { detectLanguage, getLangPack, foldVietnamese, tokenizeUnicode, combinedS
 import { compressChunkForQuery } from '../rag/text_compressor.js';
 import { verifyQuizQuestionsWithSubjectChecker } from '../study_and_gamification/quiz_and_diagnostic.js';
 import { conceptNodeId } from '../knowledge_graph/node_edge_manager.js';
+import { repairSplitVietnameseGlyphs } from '../source_upload.js';
 
 function stableHash(str) {
   return createHash('sha256').update(String(str || '')).digest('hex').slice(0, 16);
@@ -74,7 +75,7 @@ export function isHeadingOnlyText(title, text) {
 
 /** Joins soft single-newline line wraps from PDF slides while preserving bullet points & paragraph breaks. */
 function cleanSlideTextToSentences(raw) {
-  const normalized = String(raw || '')
+  const normalized = repairSplitVietnameseGlyphs(String(raw || ''))
     .normalize('NFC')
     .replace(/\r/g, '')
     .replace(/(?<![.!?:\n])\n(?!\s*(?:[-•*▪◦]|\d+[.)\s]|$))/g, ' ');
@@ -82,6 +83,34 @@ function cleanSlideTextToSentences(raw) {
     .split(/(?:\n\s*)+|(?<=[.!?])\s+/)
     .map((s) => s.replace(/^[-•*▪◦\s]+/, '').replace(/\s+/g, ' ').trim())
     .filter((s) => s.length >= 26 && s.length <= 280 && !/[\uE000-\uF8FF]/.test(s));
+}
+
+const ACTION_TITLE_RE =
+  /^(?:phân tích|xét|tính|tìm|chọn|chứng minh|so sánh|ví dụ|bài tập|câu hỏi|giải|áp dụng|nhận xét|chú ý|từ đó|suy ra|analyze|consider|calculate|find|given|suppose|prove|compare|solve|note that|example)\b/iu;
+const DANGLING_MATH_RE =
+  /(?:[:,]\s*$|\b(?:ta có|suy ra|do đó|ta được|khi đó|vậy ta có|follows that|we have|we get)\s*:?\s*$|\b(?:với|theo|của|tại|bằng|giữa)\s+(?:và|,|\.)|\s{2,}(?:và|hay|hoặc|là|bằng|,|\.)|(?:và|hoặc|với)\s*$)/iu;
+
+/** Rejects broken slide fragments, dangling MathType holes, or action clauses that produce nonsense MCQs. */
+export function isGarbageReviewFragment(title, theory) {
+  const t = String(title || '').trim();
+  const body = String(theory || '').trim();
+  if (t.length < 3 || body.length < 24) return true;
+  if (ACTION_TITLE_RE.test(t)) return true;
+  if (DANGLING_MATH_RE.test(body)) return true;
+  const bodyWords = body.split(/\s+/).filter(Boolean);
+  if (bodyWords.length < 5) return true;
+  return false;
+}
+
+/** Cleans a predicate/option text so it never starts awkwardly with "là " or "is ". */
+export function cleanOptionStatement(text) {
+  const cleaned = repairSplitVietnameseGlyphs(String(text || ''))
+    .replace(/^(?:là|được định nghĩa là|is defined as|refers to|is|are|means)\s+/iu, '')
+    .replace(/^[:–—,\-]\s*/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
 }
 
 /**
@@ -222,9 +251,11 @@ export function extractFactsFromSourceChunks(sourceChunks = [], maxFacts = 18) {
       if (facts.length >= maxFacts) break;
       const m = s.match(defLineRe);
       if (!m) continue;
-      const title = m[1].trim().replace(/^(?:the|a|an|một|các)\s+/iu, '').trim();
-      const theory = m[2].trim().replace(/\s+/g, ' ');
+      const title = repairSplitVietnameseGlyphs(m[1].trim().replace(/^(?:the|a|an|một|các)\s+/iu, '').trim());
+      const rawTheory = repairSplitVietnameseGlyphs(m[2].trim().replace(/\s+/g, ' '));
+      const cleanAnswer = cleanOptionStatement(rawTheory);
       if (title.length < 3 || title.length > 52) continue;
+      if (isGarbageReviewFragment(title, rawTheory) || cleanAnswer.length < 22) continue;
       const words = tokenizeUnicode(title, { minLen: 2 }).filter((w) => !stopWords.has(w));
       if (!words.length) continue;
       const key = normalizeKey(title);
@@ -236,10 +267,11 @@ export function extractFactsFromSourceChunks(sourceChunks = [], maxFacts = 18) {
       seen.add(key);
 
       // Detect inline formula like F = ma or O(n log n)
-      const formulaMatch = theory.match(/\b([A-Za-z][A-Za-z0-9_]*\s*=\s*[^,.;]{2,36}|O\([^)]{1,20}\))/);
+      const formulaMatch = rawTheory.match(/\b([A-Za-z][A-Za-z0-9_]*\s*=\s*[^,.;]{2,36}|O\([^)]{1,20}\))/);
       facts.push({
         title,
-        theory,
+        theory: cleanAnswer,
+        answer: cleanAnswer,
         formula: formulaMatch ? formulaMatch[1].trim() : null,
         lesson_id: ch.lesson_id || null,
         source_file: ch.file_name || ch.file || null,

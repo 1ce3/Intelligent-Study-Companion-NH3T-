@@ -14,12 +14,37 @@ const CodeBlockCard: React.FC<{ language: string; code: string }> = ({ language,
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
+    let ok = false;
     try {
-      await navigator.clipboard.writeText(code);
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(code);
+        ok = true;
+      }
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      let ta: HTMLTextAreaElement | null = null;
+      try {
+        ta = document.createElement('textarea');
+        ta.value = code;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '-9999px';
+        ta.style.opacity = '0';
+        ta.style.pointerEvents = 'none';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+      } catch {
+        ok = false;
+      } finally {
+        if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
+      }
+    }
+    if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // Clipboard unavailable in restricted contexts — fail silently
     }
   };
 

@@ -169,6 +169,63 @@ function extractDocxPages(buf) {
   }
 }
 
+/**
+ * Repairs split Vietnamese syllables caused by legacy PDF font-switch glyph runs
+ * (e.g. "ph ầ n" -> "phần", "v ớ i" -> "với", "n ằ m" -> "nằm", "véct ơ" -> "véctơ").
+ * Only merges vowelless consonant onsets before an accented Vietnamese vowel + valid Vietnamese coda
+ * so real standalone words (like "ở", "ý", "ô") are never falsely glued.
+ */
+export function repairSplitVietnameseGlyphs(text) {
+  const s = String(text || '').normalize('NFC');
+  if (!s) return s;
+  const VI_ACCENTED_VOWEL =
+    '[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴ]';
+  const CONSONANT_ONSET = '(?:ngh|ng|nh|ch|gh|gi|kh|ph|qu|th|tr|[bcdfghklmnpqrstvwxzđBCDFGHKLMNPQRSTVWXZĐ])';
+  const VI_CODA = '(?:ng|nh|ch|[inmtcpuyoINMTCPUYO])';
+  const splitSyllableRe = new RegExp(
+    `(?<![\\p{L}])(${CONSONANT_ONSET})[ \\t]+(${VI_ACCENTED_VOWEL})(?:[ \\t]+(${VI_CODA})(?![\\p{L}]))?`,
+    'gu'
+  );
+  return s
+    .replace(splitSyllableRe, (_, a, b, c) => `${a}${b}${c || ''}`)
+    .replace(/(?<![\p{L}])(v[eé]ct)[ \t]+(ơ)(?![\p{L}])/giu, '$1$2')
+    .replace(/[ \t]{2,}/g, ' ');
+}
+
+function joinPdfTextItems(items = []) {
+  let out = '';
+  let prev = null;
+  for (const item of Array.isArray(items) ? items : []) {
+    const str = String(item?.str || '');
+    if (!str) {
+      if (item?.hasEOL && out && !out.endsWith('\n')) out += '\n';
+      continue;
+    }
+    if (prev && out && !out.endsWith('\n') && !out.endsWith(' ') && !str.startsWith(' ')) {
+      const prevX = Number(prev.transform?.[4] ?? 0);
+      const prevY = Number(prev.transform?.[5] ?? 0);
+      const prevW = Number(prev.width ?? 0);
+      const curX = Number(item.transform?.[4] ?? 0);
+      const curY = Number(item.transform?.[5] ?? 0);
+      const fontH = Math.max(8, Number(item.height || prev.height || 12));
+      const sameLine = Math.abs(curY - prevY) <= fontH * 0.6;
+      if (!sameLine) {
+        out += '\n';
+      } else {
+        const gap = curX - (prevX + prevW);
+        if (gap > fontH * 0.18) out += ' ';
+      }
+    }
+    out += str;
+    if (item?.hasEOL && !out.endsWith('\n')) out += '\n';
+    prev = item;
+  }
+  return repairSplitVietnameseGlyphs(out)
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 /** → string[] (one entry per page, Unicode NFC normalized). Never throws for a damaged file. */
 export async function extractPages(type, data) {
   if (type === 'txt' || type === 'md') {
@@ -197,9 +254,7 @@ export async function extractPages(type, data) {
     const pages = [];
     for (let i = 1; i <= Math.min(doc.numPages, MAX_PDF_PAGES); i += 1) {
       const content = await (await doc.getPage(i)).getTextContent();
-      let line = '';
-      for (const item of content.items) line += item.str + (item.hasEOL ? '\n' : ' ');
-      pages.push(line.normalize('NFC').replace(/[ \t]+\n/g, '\n').trim());
+      pages.push(joinPdfTextItems(content.items));
     }
     await task.destroy();
     return pages;

@@ -53,7 +53,7 @@ export const SignInView: React.FC = () => {
 
   const handleStart = async (choice: GuideVariant | 'skip') => {
     if (!hasValidEmailDomain(email)) {
-      setError('Please enter a full email address with a domain (for example, you@school.edu).');
+      setError('Please enter a real email address with a domain (for example, you@gmail.com).');
       return;
     }
     setSubmitting(true);
@@ -173,7 +173,7 @@ export const SignInView: React.FC = () => {
                   aria-invalid={emailHasDomainIssue || undefined}
                   aria-describedby={emailHasDomainIssue ? 'signin-email-hint' : undefined}
                   value={email}
-                  placeholder="you@school.edu"
+                  placeholder="you@gmail.com"
                   onChange={(e) => {
                     setEmail(e.target.value);
                     if (error) setError(null);
@@ -182,7 +182,7 @@ export const SignInView: React.FC = () => {
                 />
                 {emailHasDomainIssue && (
                   <p id="signin-email-hint" role="status" className="text-[11px] font-semibold text-[#b45309] leading-snug">
-                    Include a full domain like you@school.edu
+                    Use a real email domain, e.g. you@gmail.com
                   </p>
                 )}
               </div>

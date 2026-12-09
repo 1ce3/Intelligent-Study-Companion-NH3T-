@@ -86,6 +86,33 @@ const STOP_WORDS = new Set([
   'overview', 'basics', 'fundamentals', 'setting', 'display', 'displaying', 'exploring',
   'explore', 'chapter', 'module', 'section', 'topic', 'topics', 'studying', 'practicing',
   'reviewing', 'getting', 'started', 'today', 'welcome', 'objective', 'objectives',
+  // Common academic 3rd-person singular & prose verbs that leak into Key ideas (#17)
+  'identifies', 'identify', 'diverges', 'diverge', 'converges', 'converge', 'provides', 'provide',
+  'explains', 'describes', 'defines', 'compares', 'compare', 'contains', 'contain', 'requires', 'require',
+  'includes', 'include', 'produces', 'produce', 'involves', 'involve', 'determines', 'determine',
+  'represents', 'represent', 'indicates', 'indicate', 'suggests', 'suggest', 'demonstrates', 'demonstrate',
+  'illustrates', 'illustrate', 'applies', 'relies', 'rely', 'implies', 'imply', 'verifies', 'verify',
+  'evaluates', 'evaluate', 'analyzes', 'analyze', 'analyses', 'analyse', 'reduces', 'reduce',
+  'increases', 'increase', 'decreases', 'decrease', 'enables', 'enable', 'prevents', 'prevent',
+  'combines', 'combine', 'connects', 'connect', 'separates', 'separate', 'distinguishes', 'distinguish',
+  'depends', 'depend', 'focuses', 'assumes', 'considers', 'handles', 'handle', 'supports', 'support',
+  'offers', 'offer', 'presents', 'present', 'introduces', 'introduce', 'explores', 'discusses', 'discuss',
+  'emphasizes', 'emphasize', 'specifies', 'specify', 'classifies', 'classify', 'clarifies', 'clarify',
+  'simplifies', 'simplify', 'modifies', 'modify', 'generates', 'generate', 'measures', 'measure',
+  'calculates', 'calculate', 'computes', 'compute', 'corresponds', 'correspond', 'refers', 'refer',
+  'relates', 'relate', 'occurs', 'occur', 'appears', 'appear', 'remains', 'remain', 'ensures', 'ensure',
+  'maintains', 'maintain', 'operates', 'operate', 'performs', 'perform', 'establishes', 'establish',
+  'reflects', 'reflect', 'highlights', 'outlines', 'outline', 'summarizes', 'summarize',
+  'examines', 'examine', 'investigates', 'investigate', 'addresses', 'address', 'observes', 'observe',
+  'predicts', 'predict', 'concludes', 'conclude', 'proposes', 'propose', 'reveals', 'reveal',
+  'confirms', 'confirm', 'validates', 'validate', 'contrasts', 'contrast', 'expands', 'expand',
+  'extends', 'extend', 'replaces', 'replace', 'removes', 'remove', 'accepts', 'accept',
+  'rejects', 'reject', 'selects', 'assigns', 'assign', 'returns', 'return', 'updates', 'update',
+  'deletes', 'delete', 'converts', 'convert', 'transforms', 'transform', 'divides', 'divide',
+  'multiplies', 'multiply', 'subtracts', 'subtract', 'equals', 'exceeds', 'exceed', 'reaches', 'reach',
+  'follows', 'follow', 'precedes', 'precede', 'differs', 'differ', 'varies', 'vary',
+  'persists', 'persist', 'exists', 'exist', 'belongs', 'belong', 'consists', 'consist',
+  'affects', 'affect', 'causes', 'cause', 'leads', 'yields', 'yield', 'uses', 'gets', 'makes', 'says', 'tells',
   // System / UI / tool vocabulary (must never be underlined as study concepts)
   'checklist', 'flashcard', 'flashcards', 'widget', 'widgets', 'roadmap', 'notebook', 'notebooks',
   'session', 'sessions', 'summary', 'quiz', 'quizzes', 'tutor', 'assistant', 'citation', 'citations',
@@ -470,9 +497,18 @@ export function extractTfIdfConcepts(
     if (isVietnameseProse && !word.includes(' ') && (VI_DIACRITIC_RE.test(word) || word.length <= 7)) continue;
     // Skip standalone English gerunds/participles/adverbs (e.g. "applying", "running", "quickly")
     if (/(?:ing|ed|ly)$/i.test(word) && !/^(?:string|spring|ring|king|wing|thing|seed|feed|speed|grid)$/i.test(word)) continue;
+    // Skip standalone English 3rd-person singular -ies verbs (e.g. "identifies", "applies") while preserving STEM plural nouns
+    if (
+      /ies$/i.test(word) &&
+      !/^(?:series|species|properties|velocities|frequencies|energies|theories|boundaries|quantities|trajectories|identities|probabilities|categories|strategies|bodies|calories|queries|studies|entries|singularities|symmetries|equalities|inequalities|anomalies|capacities|densities|intensities|polarities|topologies|currencies)$/i.test(word)
+    ) {
+      continue;
+    }
     const inCorpus = corpusSet.has(word);
-    // Allow single-mention domain terms (>= 8 chars) as fallback when reply has < 2 structural concepts
-    const isLongDomainFallback = structuralCount < 2 && word.length >= 8;
+    // Allow single-mention domain nouns (>= 8 chars) as fallback when reply has < 2 structural concepts,
+    // excluding generic plural/3rd-person -s/-es words unless they have scientific noun suffixes (-sis, -ics, -us, -is, -ss)
+    const isLikelyBareVerbOrPlural = /s$/i.test(word) && !/(?:sis|ics|us|is|ss|ous)$/i.test(word);
+    const isLongDomainFallback = structuralCount < 2 && word.length >= 8 && !isLikelyBareVerbOrPlural;
     if (tf < 2 && !inCorpus && !isLongDomainFallback) continue;
     const df = docFreq.get(word) || 1;
     const idf = Math.log((totalDocs + 1) / (df + 0.5)) + 1;

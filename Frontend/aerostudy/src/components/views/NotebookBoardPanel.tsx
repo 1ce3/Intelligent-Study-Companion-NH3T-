@@ -236,7 +236,7 @@ export const NotebookBoardPanel: React.FC = () => {
       id: 'quiz',
       title: 'Practice Quiz',
       desc: 'MCQ, T/F, short answer & pre-lesson check-in',
-      badge: `${activeCourse.quiz.length} Qs`,
+      badge: `${Math.max(activeCourse.quiz.length, activeCourse.questionsCount ?? 0)} Qs`,
       icon: 'quiz',
       action: () => setCourseTab('quiz'),
     },

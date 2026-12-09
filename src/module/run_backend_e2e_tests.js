@@ -22,7 +22,7 @@ import { createOpenAICompatibleClient } from './dev_adapters/openai_compatible_c
 import { createFakeOpenAIServer } from './dev_adapters/fake_openai_server.js';
 import { createToolRegistry } from './tool_registry/core_tool_handlers.js';
 import { createKnowledgeGraphEngine } from './knowledge_graph/auto_linker.js';
-import { createConceptHighlighter } from './knowledge_graph/concept_highlighter.js';
+import { createConceptHighlighter, extractTfIdfConcepts } from './knowledge_graph/concept_highlighter.js';
 import { verifyAssistantReply } from './security/hallucination_checker.js';
 import { runAgentChatTurn } from './agent_orchestrator/agent_runner_loop.js';
 import { formatLocalDate, addDaysToDateStr } from './planner/weekly_scheduler.js';
@@ -986,4 +986,178 @@ test('Concept Highlighter v2 fixes: Vietnamese Unicode terms, Postgres per-cours
     text: 'Lighting uses the Dot Product to compute diffuse intensity.',
   });
   assert.ok(pgRes.known_matches.some((m) => m.concept === 'Dot Product' && m.cross_course === true));
+});
+
+test('1ce Regression Suite: Flashcards review persistence & dedup, English verb concept filter, and zero-event Streak/Readiness', async () => {
+  // 1. English 3rd-person academic verb filter (#17)
+  const verbTerms = extractTfIdfConcepts(
+    'This section identifies how photosynthesis diverges from respiration and provides a clear overview. It explains and describes how energy transfer requires chlorophyll.',
+    { maxTerms: 6 }
+  ).map((t) => t.term.toLowerCase());
+  for (const junk of ['identifies', 'diverges', 'provides', 'explains', 'describes', 'requires']) {
+    assert.ok(!verbTerms.includes(junk), `Junk English verb "${junk}" must not leak into concepts: ${JSON.stringify(verbTerms)}`);
+  }
+  assert.ok(verbTerms.includes('photosynthesis'), `Real STEM noun "photosynthesis" should survive: ${JSON.stringify(verbTerms)}`);
+
+  // 2. HTTP E2E: Quiz -> Flashcards persistence + dedup + SM-2 review + zero-event Streak / Sessions Done / Readiness
+  await withStack(async ({ appUrl }) => {
+    const { cookie, user } = await signUp(appUrl, 'Reg User', 'reg1ce@gmail.com');
+
+    const created = await api(appUrl, 'POST', '/api/courses', { name: 'Physics Reg 101', goal: 'Master kinematics' }, cookie);
+    assert.equal(created.res.status, 201);
+    const courseId = created.json.id;
+
+    // Upload a source with concrete definitions so 0-note flashcard generation works from source chunks
+    const srcText = [
+      'Kinematics Fundamentals: Kinematics is the branch of mechanics that describes motion of points and bodies using position, velocity, and acceleration.',
+      'Tangential Acceleration: Tangential acceleration measures the rate of change of the magnitude of velocity along the path: a_t = dv/dt.',
+      'Normal Acceleration: Normal acceleration points toward the center of curvature and measures the change in velocity direction: a_n = v^2 / R.',
+    ].join('\n\n');
+    const uploadForm = new FormData();
+    uploadForm.append('course', 'Physics Reg 101');
+    uploadForm.append('file', new Blob([srcText], { type: 'text/plain' }), 'kinematics_notes.txt');
+    const up = await api(appUrl, 'POST', '/api/sources', uploadForm, cookie);
+    assert.equal(up.res.status, 201);
+
+    // Generate flashcards via POST /api/review/generate (form: 'flashcards')
+    const gen1 = await api(
+      appUrl,
+      'POST',
+      '/api/review/generate',
+      { course: 'Physics Reg 101', course_id: courseId, form: 'flashcards', count: 8 },
+      cookie
+    );
+    assert.equal(gen1.res.status, 201);
+    assert.ok(Array.isArray(gen1.json.items) && gen1.json.items.length >= 2, 'Expected persisted flashcards');
+    const fronts1 = gen1.json.items.map((c) => c.front.toLowerCase());
+    assert.equal(new Set(fronts1).size, fronts1.length, 'Generated flashcards must have zero duplicate fronts');
+    for (const card of gen1.json.items) {
+      assert.equal(card.user_id, user.id, 'Flashcard user_id must be signed-in user, never "review"');
+      assert.equal(card.course_tag, 'Physics Reg 101', 'Flashcard course_tag must match notebook');
+    }
+
+    // Verify GET /api/flashcards?course=...&due=true immediately returns the persisted deck
+    const deckRes = await api(
+      appUrl,
+      'GET',
+      `/api/flashcards?course=${encodeURIComponent('Physics Reg 101')}&due=true`,
+      null,
+      cookie
+    );
+    assert.equal(deckRes.res.status, 200);
+    assert.equal(deckRes.json.length, gen1.json.items.length, 'Due flashcards deck must immediately show persisted cards');
+
+    // Review first card via SM-2 (must succeed 200, not 404, and trigger study streak even with 0 calendar events!)
+    const firstCardId = deckRes.json[0].id;
+    const revCard = await api(
+      appUrl,
+      'POST',
+      '/api/flashcards/review',
+      { card_id: firstCardId, rating: 'good' },
+      cookie
+    );
+    assert.equal(revCard.res.status, 200);
+    assert.equal(revCard.json.repetitions, 1);
+
+    // Regenerating flashcards must NOT duplicate existing cards in GET /api/flashcards and reports added_count === 0 (R-10)
+    const gen2 = await api(
+      appUrl,
+      'POST',
+      '/api/review/generate',
+      { course: 'Physics Reg 101', course_id: courseId, form: 'flashcards', count: 8 },
+      cookie
+    );
+    assert.equal(gen2.res.status, 201);
+    assert.equal(gen2.json.added_count, 0, 'Duplicate regeneration must report added_count === 0');
+    const allAfter = await api(
+      appUrl,
+      'GET',
+      `/api/flashcards?course=${encodeURIComponent('Physics Reg 101')}`,
+      null,
+      cookie
+    );
+    assert.equal(allAfter.res.status, 200);
+    assert.equal(allAfter.json.length, deckRes.json.length, 'Regenerating flashcards must deduplicate by course + front');
+
+    // Empty notebook (0 files, 0 notes, 0 roadmap) must return 422 INSUFFICIENT_CONTENT instead of saving fake "Core Concept" (R-03)
+    const emptyNb = await api(appUrl, 'POST', '/api/courses', { name: 'Empty Course 101' }, cookie);
+    assert.equal(emptyNb.res.status, 201);
+    const emptyGen = await api(
+      appUrl,
+      'POST',
+      '/api/review/generate',
+      { course: 'Empty Course 101', course_id: emptyNb.json.id, form: 'flashcards', count: 4 },
+      cookie
+    );
+    assert.equal(emptyGen.res.status, 422, 'Empty notebook flashcard generation must reject with 422');
+    const emptyDeck = await api(
+      appUrl,
+      'GET',
+      `/api/flashcards?course=${encodeURIComponent('Empty Course 101')}`,
+      null,
+      cookie
+    );
+    assert.equal(emptyDeck.json.length, 0, 'Empty notebook must not get polluted with synthetic Core Concept card');
+
+    // Monotonic readiness check (R-06) + Streak non-rewind check (R-07)
+    const { computeBlendedReadinessPercent } = await import('./adaptive/learner_profile.js');
+    const r0 = computeBlendedReadinessPercent({ doneLessons: 0, totalLessons: 10, masteryPct: 100 });
+    const r1 = computeBlendedReadinessPercent({ doneLessons: 1, totalLessons: 10, masteryPct: 100 });
+    assert.ok(r1 >= r0, `Completing lesson 1 must never drop readiness (${r0}% -> ${r1}%)`);
+    const { computeNextStreak } = await import('./streaks/streak_evaluator.js');
+    const noRewind = computeNextStreak(
+      { current_streak: 4, longest_streak: 4, last_completed_date: '2026-12-10' },
+      '2026-12-09'
+    );
+    assert.equal(noRewind.current_streak, 4, 'Earlier-dated activity must not reset a future-dated streak');
+    assert.equal(noRewind.last_completed_date, '2026-12-10');
+
+    // Grade a real MCQ review (still 0 calendar events!)
+    const mcq = await api(
+      appUrl,
+      'POST',
+      '/api/review/generate',
+      { course: 'Physics Reg 101', course_id: courseId, form: 'mcq', count: 3 },
+      cookie
+    );
+    assert.equal(mcq.res.status, 201);
+    const graded = await api(
+      appUrl,
+      'POST',
+      '/api/review/grade',
+      { course: 'Physics Reg 101', items: mcq.json.items, answers: mcq.json.items.map((it) => it.answer_index ?? 0) },
+      cookie
+    );
+    assert.equal(graded.res.status, 200);
+
+    // Verify zero-event Streak, Today Sessions Done, and Board Readiness / questions_count (#2 & #20)
+    const streakRes = await api(appUrl, 'GET', '/api/streaks/me', null, cookie);
+    assert.equal(streakRes.res.status, 200);
+    assert.ok((streakRes.json.user_streak?.current_streak || 0) >= 1, 'Study activity must advance streak without calendar events');
+
+    const dashRes = await api(appUrl, 'GET', '/api/dashboard', null, cookie);
+    assert.equal(dashRes.res.status, 200);
+    const sessionsStat = dashRes.json.stats.find((s) => s.id === 'session');
+    assert.ok(Number(sessionsStat?.value || 0) >= 1, `Sessions Done must be >= 1 after quiz+flashcards, got ${sessionsStat?.value}`);
+
+    const coursesRes = await api(appUrl, 'GET', '/api/courses', null, cookie);
+    assert.equal(coursesRes.res.status, 200);
+    const physCourse = coursesRes.json.find((c) => c.id === courseId);
+    assert.ok(Number(physCourse?.readiness_percent || 0) > 0, `Course readiness_percent must be > 0, got ${physCourse?.readiness_percent}`);
+    assert.ok(Number(physCourse?.questions_count || 0) >= 1, `Course questions_count must be >= 1, got ${physCourse?.questions_count}`);
+
+    // Vietnamese PDF split-glyph repair + garbage slide fragment filter
+    const { repairSplitVietnameseGlyphs } = await import('./source_upload.js');
+    const repaired = repairSplitVietnameseGlyphs('Phân tích véct ơ thành hai thành ph ầ n vuông góc v ớ i nhau và n ằ m dọc theo quỹ đạo ở P.');
+    assert.ok(repaired.includes('véctơ'), `Expected véctơ in: ${repaired}`);
+    assert.ok(repaired.includes('phần'), `Expected phần in: ${repaired}`);
+    assert.ok(repaired.includes('với'), `Expected với in: ${repaired}`);
+    assert.ok(repaired.includes('nằm'), `Expected nằm in: ${repaired}`);
+    assert.ok(repaired.includes('ở P'), `Must preserve standalone Vietnamese word "ở": ${repaired}`);
+
+    const { isGarbageReviewFragment } = await import('./review/question_bank.js');
+    assert.equal(isGarbageReviewFragment('Phân tích véctơ thành hai thành phần', 'song song với quỹ đạo'), true);
+    assert.equal(isGarbageReviewFragment('Gia tốc pháp tuyến', 'vuông góc với và nằm dọc theo , ta có:'), true);
+    assert.equal(isGarbageReviewFragment('Gia tốc tiếp tuyến', 'Đặc trưng cho sự biến thiên độ lớn của vận tốc theo thời gian.'), false);
+  });
 });

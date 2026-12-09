@@ -31,7 +31,7 @@ import {
 import { useStudy } from '../../context/StudyContext';
 import { Api } from '../../api/client';
 import { getThemeClasses } from '../../utils/themeTokens';
-import { ChatRichMessage, detectContentLang } from '../chat/ChatMessageContent';
+import { ChatRichMessage, ChatTextSegment, detectContentLang } from '../chat/ChatMessageContent';
 import type {
   ChatInlineFlashcards,
   ChatInlineQuiz,
@@ -323,7 +323,7 @@ const InlineVisualWidget: React.FC<{ visual: ChatVisual }> = ({ visual }) => {
 
 // A3 Inline Practice Quiz Widget (writes graded results back into BKT mastery + roadmap priorities)
 const InlineChatQuizWidget: React.FC<{ quiz: ChatInlineQuiz }> = ({ quiz }) => {
-  const { activeTheme, activeCourse } = useStudy();
+  const { activeTheme, activeCourse, refreshCourseAndProgress } = useStudy();
   const [picks, setPicks] = useState<Record<number, number>>({});
   const [savedScore, setSavedScore] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -348,6 +348,7 @@ const InlineChatQuizWidget: React.FC<{ quiz: ChatInlineQuiz }> = ({ quiz }) => {
       const answers = visibleQuestions.map((_, i) => picks[i]);
       const res = await Api.gradeChatQuiz(activeCourse.title, quiz.topic || activeCourse.title, payloadQs, answers);
       setSavedScore(`${res.score}/${res.total} (${res.percent}%) — Mastery updated!`);
+      void refreshCourseAndProgress(activeCourse.id);
     } catch {
       setSavedScore('Recorded locally');
     } finally {
@@ -1033,8 +1034,8 @@ export const StudyChatPanel: React.FC = () => {
                 )}
 
                 {msg.followUpQuestion && (
-                  <div className="p-3 rounded-xl text-sm font-medium bg-[#e7f7ef] border border-[#7adca4] text-[#0c4a26]">
-                    {msg.followUpQuestion}
+                  <div className="aero-chat-prose p-3 rounded-xl text-sm font-medium bg-[#e7f7ef] border border-[#7adca4] text-[#0c4a26]">
+                    <ChatTextSegment text={msg.followUpQuestion} />
                   </div>
                 )}
 

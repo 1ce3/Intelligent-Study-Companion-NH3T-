@@ -112,6 +112,38 @@ function pickNextRecommendedLesson(roadmap) {
  * @param {Object|null} [params.knowledgeGraphEngine=null]
  * @param {Date} [params.now=new Date()]
  */
+/**
+ * Strictly monotonic blended readiness percentage across roadmap lessons, BKT mastery,
+ * recent review scores, and SM-2 flashcard review progress (R-06).
+ * Completing an additional roadmap lesson NEVER decreases readiness.
+ */
+export function computeBlendedReadinessPercent({
+  doneLessons = 0,
+  totalLessons = 0,
+  masteryPct = null,
+  recentReviewAvg = null,
+  reviewedCards = 0,
+  totalCards = 0,
+} = {}) {
+  const roadmapPct = totalLessons > 0 ? Math.round((doneLessons / totalLessons) * 100) : null;
+  const cardPct = totalCards > 0 && reviewedCards > 0 ? Math.round((reviewedCards / totalCards) * 100) : null;
+  const signalPct =
+    masteryPct !== null
+      ? Math.round(masteryPct)
+      : recentReviewAvg !== null
+        ? Math.round(recentReviewAvg)
+        : cardPct;
+  let readiness = 0;
+  if (roadmapPct !== null && signalPct !== null) {
+    readiness = Math.round(roadmapPct * 0.5 + signalPct * 0.5);
+  } else if (roadmapPct !== null) {
+    readiness = roadmapPct;
+  } else if (signalPct !== null) {
+    readiness = signalPct;
+  }
+  return Math.max(0, Math.min(100, readiness));
+}
+
 export async function buildAdaptiveLearnerProfile({
   userId,
   courseTag,
@@ -351,11 +383,37 @@ export async function buildAdaptiveLearnerProfile({
     });
   }
 
+  // Compute strictly monotonic blended readiness across roadmap progress, BKT concept mastery, reviews, and flashcards (R-06)
+  const roadmapLessons = Array.isArray(roadmap?.lessons) ? roadmap.lessons : [];
+  const doneRoadmapLessons = roadmapLessons.filter((l) => l.status === 'done').length;
+  const practicedConcepts = concepts.filter((c) => c.p_known !== undefined);
+  const masteryPct = practicedConcepts.length > 0
+    ? Math.round((practicedConcepts.reduce((sum, c) => sum + Number(c.mastery_score || 0), 0) / practicedConcepts.length) * 100)
+    : null;
+  const allFlashcards = Array.isArray(flashcards) ? flashcards : [];
+  const reviewedCardsCount = allFlashcards.filter((c) => Number(c.repetitions || 0) > 0).length;
+  const readinessPercent = computeBlendedReadinessPercent({
+    doneLessons: doneRoadmapLessons,
+    totalLessons: roadmapLessons.length,
+    masteryPct,
+    recentReviewAvg,
+    reviewedCards: reviewedCardsCount,
+    totalCards: allFlashcards.length,
+  });
+
+  const questionsAnswered = (Array.isArray(reviewHistory) ? reviewHistory : []).reduce(
+    (sum, r) => sum + Math.max(1, Number(r.total || r.count || 1)),
+    0
+  );
+
   return {
     user_id: userId,
     course_id: resolvedCourseId,
     course: resolvedCourseName,
     confidence,
+    readiness_percent: readinessPercent,
+    questions_answered: questionsAnswered,
+    reviewed_flashcards_count: reviewedCardsCount,
     adaptive_strategy: adaptiveStrategy,
     recent_review_avg: recentReviewAvg,
     recent_review_count: recentAttempts.length,

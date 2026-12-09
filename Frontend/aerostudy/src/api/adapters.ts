@@ -170,12 +170,15 @@ export function toFlashcard(c: BeFlashcard): Flashcard {
   const now = Date.now();
   const nextTs = c.next_review_at ? Date.parse(c.next_review_at) : 0;
   const isDue = !c.next_review_at || (Number.isFinite(nextTs) && nextTs <= now);
+  const citation =
+    c.source_citation ||
+    (c.source_file ? (c.page != null ? `${c.source_file} · p. ${c.page}` : c.source_file) : '');
   return {
     id: c.id || c.card_id || '',
     front: c.front,
     back: c.back,
     hint: '',
-    sourceLabel: c.topic || c.course_tag || 'Flashcards',
+    sourceLabel: citation || c.topic || c.course_tag || 'Flashcards',
     status: reps === 0 ? 'new' : (c.interval_days ?? 0) >= 3 ? 'got-it' : 'learning',
     difficulty: c.difficulty,
     intervalDays: c.interval_days,
@@ -505,12 +508,23 @@ export function toGraphNodes(graph: BeGraph | null): ConceptNode[] {
   });
 }
 
+/** Removes duplicate inline prose source tags like `*(Source: file.pdf, Page 52)*` when structured citation pills exist (R-09). */
+export function stripInlineProseCitations(text: string): string {
+  return String(text || '')
+    .replace(
+      /[ \t]*\*{0,2}\(\s*(?:Source|Nguồn)\s*:[^\n)]*(?:\.(?:pdf|txt|docx?|pptx?|md)|(?:page|p\.|trang|slide|section|ch\.)\s*\d+)[^\n)]*\)\*{0,2}/gi,
+      ''
+    )
+    .replace(/[ \t]+\n/g, '\n')
+    .trimEnd();
+}
+
 /** Plain assistant text -> segments, marking known concept terms outside LaTeX math spans. */
 export function toSegments(text: string, terms: string[]): ChatSegment[] {
   const sorted = [...new Set(terms)].filter(Boolean).sort((a, b) => b.length - a.length);
   if (!sorted.length) return [{ type: 'text', content: text }];
-  // Protect LaTeX display/inline math spans so concept chips never split inside $...$, $$...$$, \(...\), \[...\]
-  const mathRe = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([^)\n]+\\\)|\$(?!\s)[^$\n]+?(?<!\s)\$)/g;
+  // Protect LaTeX display/inline math spans (including nested parens inside \(...\)) so concept chips never split inside math
+  const mathRe = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\((?:[^\\\n]|\\(?!\)))+\\\)|\$(?!\s)[^$\n]+?(?<!\s)\$)/g;
   const termRe = new RegExp(
     `(?:\\*\\*)?\\b(${sorted.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b(?:\\*\\*)?`,
     'gi'
@@ -574,8 +588,9 @@ export function toHistory(messages: BeHistoryMessage[], terms: string[]): ChatMe
         label: `${c.source.replace(/\.[a-z]+$/i, '').split(' — ')[0]} · p. ${c.page}`,
         quote: c.quote || '',
       }));
+    const displayBody = citationRefs.length > 0 ? stripInlineProseCitations(m.text) : m.text;
     const segments: ChatSegment[] = [
-      ...toSegments(m.text, [...(meta?.concepts || []).map((c) => c.term), ...terms]),
+      ...toSegments(displayBody, [...(meta?.concepts || []).map((c) => c.term), ...terms]),
       ...citationRefs.flatMap((r): ChatSegment[] => [
         { type: 'text', content: ' ' },
         { type: 'citation', content: r.label, citationId: r.id },
@@ -635,7 +650,20 @@ export function toCourseData(c: BeCourse, p: CourseParts): CourseData {
     adaptiveProfile: toAdaptiveProfile(p.adaptiveProfile ?? null),
     recommendations: toRecommendations(p.recommendations || []),
     recommendationsRefreshing: Boolean(p.recommendationsRefreshing),
-    progress: roadmap.length ? Math.round((done / roadmap.length) * 100) : 0,
+    progress:
+      typeof p.adaptiveProfile?.readiness_percent === 'number'
+        ? p.adaptiveProfile.readiness_percent
+        : typeof c.readiness_percent === 'number'
+          ? c.readiness_percent
+          : roadmap.length
+            ? Math.round((done / roadmap.length) * 100)
+            : 0,
+    questionsCount: Math.max(
+      p.quiz.length,
+      Number(p.adaptiveProfile?.questions_answered || 0),
+      Number(c.questions_count || 0),
+      roadmap.length
+    ),
     nextLesson:
       roadmap.find((s) => s.status !== 'done')?.title ||
       (roadmap.length > 0

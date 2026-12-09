@@ -28,10 +28,11 @@ import {
   validatePreferencesPayload,
   formatLocalDate,
 } from '../planner/weekly_scheduler.js';
-import { evaluateDailyStreaks } from '../streaks/streak_evaluator.js';
+import { evaluateDailyStreaks, recordStudyActivityStreak } from '../streaks/streak_evaluator.js';
 import {
   buildPreLessonCheckIn,
   buildReviewSet,
+  buildReviewSetWithAI,
   gradeReviewSet,
   gradeReviewSetWithAI,
   gradeWrittenAnswersWithAI,
@@ -56,6 +57,7 @@ import { calculateNextFlashcardReview, getDueFlashcards } from '../study_and_gam
 import {
   buildAdaptiveLearnerProfile,
   applyAdaptiveMasteryUpdate,
+  computeBlendedReadinessPercent,
 } from '../adaptive/learner_profile.js';
 import {
   updateBktMastery,
@@ -179,15 +181,61 @@ export function createApiRouter({
     if (path === '/api/courses' && method === 'GET') {
       const uid = requireAuth(req, res); if (!uid) return true;
       const q = urlObj.searchParams.get('q') || null;
-      const list = await featureStore.listCourses(uid, { q });
-      // Attach roadmap progress summary to each notebook card (đọc tất cả roadmap một lần – trước: 1 lần tra notebook mỗi thẻ)
-      const maps = new Map((await featureStore.listAllUserRoadmaps(uid)).map((r) => [String(r.course_id), r]));
-      const enriched = list.map((c) => {
+      const [list, allRoadmaps, allReviews, allFlashcards] = await Promise.all([
+        featureStore.listCourses(uid, { q }),
+        featureStore.listAllUserRoadmaps(uid),
+        featureStore.listReviewHistory(uid).catch(() => []),
+        featureStore.listFlashcards(uid).catch(() => []),
+      ]);
+      // Attach roadmap progress + blended readiness & practice question count to each notebook card (#2 / B-22)
+      const maps = new Map(allRoadmaps.map((r) => [String(r.course_id), r]));
+      const enriched = await Promise.all(list.map(async (c) => {
         const rm = maps.get(String(c.id));
         const total = rm?.lessons?.length || 0;
         const done = rm?.lessons?.filter((l) => l.status === 'done').length || 0;
-        return { ...c, roadmap_progress: { done, total } };
-      });
+        const courseKey = String(c.name || '').trim().toLowerCase();
+        const masteryMap = typeof featureStore.getCourseMasteryMap === 'function'
+          ? await featureStore.getCourseMasteryMap(uid, c.name).catch(() => ({}))
+          : {};
+        const bktEntries = Object.values(masteryMap || {}).filter((r) => r && r.p_known !== undefined);
+        const nowRef = new Date();
+        const masteryPct = bktEntries.length > 0
+          ? Math.round(
+              (bktEntries.reduce((s, r) => s + Number(computeMemoryRetention(r, nowRef).effective_mastery ?? r.p_known ?? 0), 0) /
+                bktEntries.length) *
+                100
+            )
+          : null;
+        const courseReviews = allReviews.filter((r) => String(r.course || '').trim().toLowerCase() === courseKey);
+        const recentCourseReviews = courseReviews.slice(0, 5);
+        const avgRevPct = recentCourseReviews.length > 0
+          ? Math.round(
+              recentCourseReviews.reduce((s, r) => s + Number(r.percent ?? (Number(r.overall_score || 0) * 100)), 0) /
+                recentCourseReviews.length
+            )
+          : null;
+        const courseCards = allFlashcards.filter((fc) => String(fc.course_tag || '').trim().toLowerCase() === courseKey);
+        const reviewedCards = courseCards.filter((fc) => Number(fc.repetitions || 0) > 0).length;
+
+        const readinessPercent = computeBlendedReadinessPercent({
+          doneLessons: done,
+          totalLessons: total,
+          masteryPct,
+          recentReviewAvg: avgRevPct,
+          reviewedCards,
+          totalCards: courseCards.length,
+        });
+
+        const answeredQs = courseReviews.reduce((s, r) => s + Math.max(1, Number(r.total || r.count || 1)), 0);
+        const questionsCount = Math.max(answeredQs, total > 0 ? total : 0);
+
+        return {
+          ...c,
+          roadmap_progress: { done, total },
+          readiness_percent: readinessPercent,
+          questions_count: questionsCount,
+        };
+      }));
       sendJson(res, 200, enriched);
       return true;
     }
@@ -399,6 +447,9 @@ export function createApiRouter({
         summaryNoteId: body.summary_note_id || null,
       });
       if (!updated) { fail(res, 404, 'NOT_FOUND', 'Roadmap lesson not found'); return true; }
+      if (status === 'done') {
+        await recordStudyActivityStreak({ featureStore, userId: uid }).catch(() => null);
+      }
       sendJson(res, 200, updated);
       return true;
     }
@@ -1423,7 +1474,13 @@ export function createApiRouter({
       const form = ['mcq', 'quiz', 'truefalse', 'short', 'connect', 'flashcards', 'mix'].includes(body.form)
         ? body.form
         : 'mix';
-      const reviewSet = buildReviewSet({
+      const llm = getAiClient
+        ? await getAiClient('quiz', { userId: uid }).catch(() => getAiClient('default', { userId: uid }).catch(() => null))
+        : aiClient;
+      const reviewSet = await buildReviewSetWithAI({
+        aiClient: llm,
+        featureStore,
+        userId: uid,
         course: resolvedCourse,
         notes,
         roadmap,
@@ -1436,6 +1493,33 @@ export function createApiRouter({
         language: prefs?.profile?.language || 'auto',
         seed: randomUUID(),
       });
+      if (form === 'flashcards') {
+        if (!Array.isArray(reviewSet.items) || reviewSet.items.length === 0) {
+          fail(
+            res,
+            422,
+            'INSUFFICIENT_CONTENT',
+            'Upload a file, build a roadmap, or save a note first to create flashcards.'
+          );
+          return true;
+        }
+        const beforeDeck = await featureStore.listFlashcards(uid, resolvedCourse);
+        const beforeIds = new Set(beforeDeck.map((c) => String(c.card_id || c.id)));
+        const persisted = await featureStore.saveFlashcards(uid, resolvedCourse, resolvedCourse, reviewSet.items);
+        const newlyInserted = persisted.filter((c) => !beforeIds.has(String(c.card_id || c.id)));
+        if (typeof storage?.saveFlashcards === 'function' && newlyInserted.length > 0) {
+          await storage.saveFlashcards(uid, resolvedCourse, resolvedCourse, newlyInserted).catch(() => null);
+        }
+        const totalDeck = await featureStore.listFlashcards(uid, resolvedCourse);
+        sendJson(res, 201, {
+          ...reviewSet,
+          items: persisted,
+          saved_count: persisted.length,
+          added_count: newlyInserted.length,
+          total_deck_count: totalDeck.length,
+        });
+        return true;
+      }
       sendJson(res, 201, reviewSet);
       return true;
     }
@@ -1510,6 +1594,7 @@ export function createApiRouter({
         featureStore,
         knowledgeGraphEngine,
       });
+      await recordStudyActivityStreak({ featureStore, userId: uid }).catch(() => null);
 
       sendJson(res, 200, { ...result, adaptive_update: adaptiveUpdate });
       return true;
@@ -1576,6 +1661,7 @@ export function createApiRouter({
         featureStore,
         knowledgeGraphEngine,
       });
+      await recordStudyActivityStreak({ featureStore, userId: uid }).catch(() => null);
       sendJson(res, 200, { ...result, adaptive_update: adaptiveUpdate });
       return true;
     }
@@ -1667,6 +1753,7 @@ export function createApiRouter({
         events,
       });
       if (out.error) { fail(res, out.error === 'NOT_FOUND' ? 404 : 400, out.error, out.message); return true; }
+      await recordStudyActivityStreak({ featureStore, userId: uid }).catch(() => null);
       sendJson(res, 200, out);
       return true;
     }
@@ -1743,6 +1830,7 @@ export function createApiRouter({
         aiClient: llm,
       });
       if (out.error) { fail(res, out.error === 'NOT_FOUND' ? 404 : 400, out.error, out.message); return true; }
+      await recordStudyActivityStreak({ featureStore, userId: uid }).catch(() => null);
       sendJson(res, 200, out);
       return true;
     }
@@ -1962,6 +2050,8 @@ export function createApiRouter({
           }).catch(() => null)
         : null;
 
+      await recordStudyActivityStreak({ featureStore, userId: uid }).catch(() => null);
+
       sendJson(res, 200, {
         topic,
         ...evalResult,
@@ -2097,6 +2187,8 @@ export function createApiRouter({
         });
       }
 
+      await recordStudyActivityStreak({ featureStore, userId: uid }).catch(() => null);
+
       sendJson(res, 200, {
         ...graded,
         note_id: note?.id || body.note_id || null,
@@ -2155,6 +2247,7 @@ export function createApiRouter({
         if (!existing) { fail(res, 404, 'FLASHCARD_NOT_FOUND', 'Flashcard not found'); return true; }
         const sm2 = calculateNextFlashcardReview(existing, body.rating || 'good');
         const updated = await featureStore.updateFlashcard(uid, body.card_id, sm2);
+        await recordStudyActivityStreak({ featureStore, userId: uid }).catch(() => null);
         sendJson(res, 200, updated);
         return true;
       }
@@ -2434,12 +2527,14 @@ export function createApiRouter({
     }
     if (path === '/api/dashboard' && method === 'GET') {
       const uid = requireAuth(req, res); if (!uid) return true;
-      const [user, evs, streak, courses, reviews] = await Promise.all([
+      const [user, evs, streak, courses, reviews, roadmaps, flashcards] = await Promise.all([
         storage.getUserById(uid),
         featureStore.listEvents(uid),
         featureStore.getUserStreak(uid),
         featureStore.listCourses(uid),
         featureStore.listReviewHistory(uid),
+        featureStore.listAllUserRoadmaps(uid).catch(() => []),
+        featureStore.listFlashcards(uid).catch(() => []),
       ]);
       const todayStr = formatLocalDate();
 
@@ -2463,9 +2558,26 @@ export function createApiRouter({
         return { label, levels };
       });
 
-      const completedCount = evs.filter((e) => e.status === 'done').length;
+      const doneLessonIds = new Set(
+        roadmaps.flatMap((rm) =>
+          (Array.isArray(rm?.lessons) ? rm.lessons : [])
+            .filter((l) => l.status === 'done')
+            .map((l) => String(l.lesson_id || l.id || ''))
+            .filter(Boolean)
+        )
+      );
+      const completedEventsCount = evs.filter((e) => e.status === 'done').length;
+      const standaloneCompletedEvents = evs.filter(
+        (e) => e.status === 'done' && !(e.lesson_id && doneLessonIds.has(String(e.lesson_id)))
+      ).length;
+      const doneLessonsCount = doneLessonIds.size;
+      const reviewedCardsCount = flashcards.filter((fc) => Number(fc.repetitions || 0) > 0).length;
+      // Count unique completed study work without double-counting lesson-linked calendar events (R-11)
+      const completedCount = standaloneCompletedEvents + reviews.length + doneLessonsCount + (reviewedCardsCount > 0 ? 1 : 0);
       const totalTracked = Math.max(1, evs.length);
-      const onTimePct = Math.round((completedCount / totalTracked) * 100);
+      const onTimePct = evs.length > 0
+        ? Math.round((completedEventsCount / totalTracked) * 100)
+        : (completedCount > 0 ? 100 : 0);
       const avgReview = reviews.length
         ? Math.round(reviews.reduce((s, r) => s + Number(r.percent ?? 0), 0) / reviews.length)
         : null;
