@@ -858,18 +858,47 @@ export const SettingsView: React.FC = () => {
         </section>
       )}
 
-      {/* Onboarding & Session Controls */}
+      {/* Replay Walkthrough */}
       <section className={`${tc.cardSoft} p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3`}>
         <div>
-          <p className="font-bold text-sm">Want to see the first-time walkthrough again?</p>
+          <h2 className={`${tc.heading} text-lg`}>Replay the walkthrough</h2>
           <p className={`text-xs ${tc.muted}`}>
-            Replay a spotlight guide or sign out to test the new-student sign-in screen.
+            Take a quick or detailed spotlight tour of Aura Study anytime.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => startTutorial('quick')}
+            className={`${tc.btnPrimary} hit-target px-4 py-2 text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer`}
+          >
+            <RotateCcw size={14} aria-hidden="true" />
+            Quick Guide
+          </button>
+          <button
+            type="button"
+            onClick={() => startTutorial('detailed')}
+            className={`${tc.btnSecondary} hit-target px-4 py-2 text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer`}
+          >
+            <RotateCcw size={14} aria-hidden="true" />
+            Detailed Guide
+          </button>
+        </div>
+      </section>
+
+      {/* Account & Sign Out */}
+      <section data-tour="settings-account-card" className={`${tc.card} p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3`}>
+        <div className="min-w-0">
+          <h2 className={`${tc.heading} text-lg`}>Account</h2>
+          <p className={`text-xs sm:text-sm ${tc.muted} truncate`}>
+            Signed in as <strong>{preferences.profile.display_name || user?.display_name || 'Student'}</strong>
+            {user?.email ? ` (${user.email})` : ''}
           </p>
         </div>
 
         {confirmSignOut ? (
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold">Sign out to the welcome screen?</span>
+            <span className="text-xs font-bold">Sign out of your account?</span>
             <button
               type="button"
               onClick={() => setConfirmSignOut(false)}
@@ -889,32 +918,14 @@ export const SettingsView: React.FC = () => {
             </button>
           </div>
         ) : (
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => startTutorial('quick')}
-              className={`${tc.btnPrimary} hit-target px-4 py-2 text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer`}
-            >
-              <RotateCcw size={14} aria-hidden="true" />
-              Quick Guide
-            </button>
-            <button
-              type="button"
-              onClick={() => startTutorial('detailed')}
-              className={`${tc.btnSecondary} hit-target px-4 py-2 text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer`}
-            >
-              <RotateCcw size={14} aria-hidden="true" />
-              Detailed Guide
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirmSignOut(true)}
-              className={`${tc.btnSecondary} hit-target px-4 py-2 text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer`}
-            >
-              <LogOut size={14} aria-hidden="true" />
-              Sign out
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setConfirmSignOut(true)}
+            className={`${tc.btnSecondary} hit-target px-4 py-2 text-xs sm:text-sm text-[#b91c1c] inline-flex items-center gap-1.5 cursor-pointer`}
+          >
+            <LogOut size={14} aria-hidden="true" />
+            Sign out
+          </button>
         )}
       </section>
     </div>

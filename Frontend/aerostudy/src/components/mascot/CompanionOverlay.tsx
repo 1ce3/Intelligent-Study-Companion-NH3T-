@@ -4,7 +4,6 @@ import { motion } from 'motion/react';
 import {
   HelpCircle,
   Bell,
-  LogOut,
   X,
   ArrowRight,
   ChevronLeft,
@@ -95,7 +94,6 @@ const CompanionSheetDialog: React.FC<CompanionSheetProps> = ({
     startTutorial,
     resumeTutorial,
     startHelpSpotlight,
-    signOut,
     setNav,
     courses,
     dueFlashcardsCount,
@@ -104,7 +102,6 @@ const CompanionSheetDialog: React.FC<CompanionSheetProps> = ({
     playClick,
   } = useStudy();
 
-  const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [openGroups, setOpenGroups] = useState<Record<HelpGroup['id'], boolean>>({
     'getting-started': true,
     'study-tools': false,
@@ -117,8 +114,6 @@ const CompanionSheetDialog: React.FC<CompanionSheetProps> = ({
       if (document.activeElement instanceof HTMLElement && !document.activeElement.closest('[data-modal-layer="true"]')) {
         openerRef.current = document.activeElement;
       }
-    } else {
-      setConfirmSignOut(false);
     }
   }, [open]);
 
@@ -373,44 +368,6 @@ const CompanionSheetDialog: React.FC<CompanionSheetProps> = ({
                 })}
               </div>
             </div>
-          </div>
-
-          {/* Sticky Footer: Sign Out */}
-          <div className="shrink-0 p-3.5 border-t border-[#8fd1f4]/60 bg-white/60">
-            {confirmSignOut ? (
-              <div className={`${tc.cardSoft} p-2.5 space-y-2`}>
-                <p className="text-xs font-bold">Return to the sign-in screen?</p>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setConfirmSignOut(false)}
-                    className={`${tc.btnSecondary} flex-1 py-1.5 text-xs cursor-pointer`}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmSignOut(false);
-                      closeSheet();
-                      signOut();
-                    }}
-                    className={`${tc.btnPrimary} flex-1 py-1.5 text-xs cursor-pointer`}
-                  >
-                    Yes, sign out
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmSignOut(true)}
-                className={`${tc.btnSecondary} w-full px-3 py-2 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer`}
-              >
-                <LogOut size={13} aria-hidden="true" />
-                Sign out
-              </button>
-            )}
           </div>
         </Dialog.Content>
       </Dialog.Portal>
