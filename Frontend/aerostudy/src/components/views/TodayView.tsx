@@ -65,6 +65,16 @@ export const TodayView: React.FC = () => {
 
   const tc = getThemeClasses(activeTheme);
   const fullName = (preferences.profile.display_name || 'Student').trim();
+  const courseTitleForCode = (code?: string) => {
+    if (!code) return 'General';
+    if (code.toUpperCase() === 'GEN') return 'General';
+    const hit = courses.find(
+      (c) =>
+        c.code.toLowerCase() === code.toLowerCase() ||
+        c.title.toLowerCase() === code.toLowerCase()
+    );
+    return hit ? hit.title : code;
+  };
   const completedCount = tasks.filter((t) => t.done).length;
   const remainingTasks = tasks.length - completedCount;
   const remainingMinutes = tasks.filter((t) => !t.done).reduce((sum, t) => sum + t.minutes, 0);
@@ -206,7 +216,7 @@ export const TodayView: React.FC = () => {
                           {task.title}
                         </p>
                         <div className={`flex flex-wrap items-center gap-2 mt-1 text-xs ${tc.muted}`}>
-                          <span className="font-bold">{task.courseCode}</span>
+                          <span className="font-bold">{courseTitleForCode(task.courseCode)}</span>
                           <span aria-hidden="true">•</span>
                           <span className="inline-flex items-center gap-1 tabular-nums">
                             <Clock size={12} aria-hidden="true" />
@@ -422,7 +432,7 @@ export const TodayView: React.FC = () => {
                 >
                   <div>
                     <p className="font-bold text-sm sm:text-base">{item.title}</p>
-                    <p className={`text-xs ${tc.muted}`}>{item.courseCode}</p>
+                    <p className={`text-xs ${tc.muted}`}>{courseTitleForCode(item.courseCode)}</p>
                   </div>
                   <span
                     className={`${
@@ -453,7 +463,7 @@ export const TodayView: React.FC = () => {
               <h2 className={`${tc.heading} text-xl`}>Flashcards ready to flip</h2>
               <p className={`text-sm ${tc.muted}`}>
                 {dueFlashcardsCount === 0
-                  ? 'No SM-2 flashcards due right now.'
+                  ? 'No flashcards due right now.'
                   : `${dueFlashcardsCount} due ${dueFlashcardsCount === 1 ? 'card' : 'cards'} waiting for spaced review.`}
               </p>
             </div>
@@ -518,7 +528,7 @@ export const TodayView: React.FC = () => {
             <button
               type="button"
               onClick={() => setNav('courses')}
-              className="text-xs sm:text-sm font-bold underline underline-offset-4 cursor-pointer"
+              className="hit-target min-h-[44px] px-2.5 py-2 inline-flex items-center text-xs sm:text-sm font-bold underline underline-offset-4 cursor-pointer"
             >
               View all ({courses.length})
             </button>
@@ -550,7 +560,7 @@ export const TodayView: React.FC = () => {
                     Upload Class Slides/PDF
                   </h3>
                   <p className={`text-xs leading-relaxed ${tc.muted}`}>
-                    Drop lecture PDFs, DOCX notes, or a syllabus for 0-token roadmaps, cited chat answers, and active recall.
+                    Drop lecture PDFs, DOCX notes, or a syllabus for free roadmaps, cited chat answers, and active recall.
                   </p>
                 </div>
                 <button
@@ -594,15 +604,16 @@ export const TodayView: React.FC = () => {
             {courses.map((course) => (
               <div key={course.id} className={`${tc.card} p-5 flex flex-col justify-between gap-4`}>
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
                     <ThemeIcon theme={activeTheme} name="course" size={26} />
-                    <div>
-                      <span className={`${tc.badge} px-2.5 py-0.5 text-xs`}>{course.code}</span>
-                      <h3 className={`${tc.heading} text-xl mt-1`}>{course.title}</h3>
+                    <div className="min-w-0">
+                      <h3 className={`${tc.heading} text-xl leading-snug truncate`} title={course.title}>
+                        {course.title}
+                      </h3>
                       <p className={`${tc.muted} text-sm`}>{course.subtitle}</p>
                     </div>
                   </div>
-                  <span className={`${tc.badgeSuccess} px-2.5 py-1 text-xs tabular-nums`}>
+                  <span className={`${course.progress > 0 ? tc.badgeSuccess : tc.badge} px-2.5 py-1 text-xs tabular-nums`}>
                     {course.progress}% ready
                   </span>
                 </div>

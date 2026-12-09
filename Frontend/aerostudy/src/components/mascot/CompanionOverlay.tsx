@@ -4,7 +4,6 @@ import { motion } from 'motion/react';
 import {
   HelpCircle,
   Bell,
-  LogOut,
   X,
   ArrowRight,
   ChevronLeft,
@@ -53,7 +52,7 @@ const HELP_MENU_GROUPS: HelpGroup[] = [
     items: [
       { id: 'chat-notes', label: 'Study Chat & saving notes', desc: 'Suggested prompts & saving key ideas' },
       { id: 'review-recall', label: 'Review & quick recall', desc: 'MCQ, T/F, short answer, pre-lesson & history' },
-      { id: 'flashcards-sm2', label: 'SM-2 Flashcard review', desc: 'Again / Hard / Good / Easy + Due today deck' },
+      { id: 'flashcards-sm2', label: 'Flashcard review', desc: 'Again / Hard / Good / Easy + Due today deck' },
       { id: 'bookmarks', label: 'Unified Bookmarks', desc: 'Notes, saved answers, quiz items, cards & sources' },
       { id: 'graph', label: 'Knowledge Graph', desc: 'How topics & saved notes connect' },
       { id: 'recommendations', label: 'Recommended reading', desc: 'Verified external articles & videos per course' },
@@ -95,7 +94,8 @@ const CompanionSheetDialog: React.FC<CompanionSheetProps> = ({
     startTutorial,
     resumeTutorial,
     startHelpSpotlight,
-    signOut,
+    tutorialActive,
+    endTutorial,
     setNav,
     courses,
     dueFlashcardsCount,
@@ -104,15 +104,19 @@ const CompanionSheetDialog: React.FC<CompanionSheetProps> = ({
     playClick,
   } = useStudy();
 
-  const [confirmSignOut, setConfirmSignOut] = useState(false);
   const [openGroups, setOpenGroups] = useState<Record<HelpGroup['id'], boolean>>({
     'getting-started': true,
     'study-tools': false,
     'planning-progress': false,
   });
+  const openerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    if (!open) setConfirmSignOut(false);
+    if (open) {
+      if (document.activeElement instanceof HTMLElement && !document.activeElement.closest('[data-modal-layer="true"]')) {
+        openerRef.current = document.activeElement;
+      }
+    }
   }, [open]);
 
   const tc = getThemeClasses(activeTheme);
@@ -143,7 +147,7 @@ const CompanionSheetDialog: React.FC<CompanionSheetProps> = ({
     courses.length === 0
       ? 'Ready to add your first course notebook?'
       : dueFlashcardsCount > 0
-      ? `${dueFlashcardsCount} SM-2 flashcards are due for a quick review!`
+      ? `${dueFlashcardsCount} flashcards are due for a quick review!`
       : 'Everything looks calm—tap any topic below for a guided spotlight.';
 
   return (
@@ -159,6 +163,19 @@ const CompanionSheetDialog: React.FC<CompanionSheetProps> = ({
         <Dialog.Content
           data-modal-layer="true"
           data-companion-sheet="true"
+          onCloseAutoFocus={(e) => {
+            const opener = openerRef.current;
+            if (opener && opener.isConnected) {
+              e.preventDefault();
+              opener.focus();
+              return;
+            }
+            const fallback = document.querySelector<HTMLElement>('[data-companion-trigger="true"]');
+            if (fallback) {
+              e.preventDefault();
+              fallback.focus();
+            }
+          }}
           className="fixed right-0 top-0 bottom-0 z-[79] w-full max-w-sm flex flex-col bg-[#effaff]/96 backdrop-blur-xl border-l-2 border-[#75c5ed] shadow-2xl text-[#0a2538] focus:outline-none"
         >
           {/* Fixed Sheet Header with Visible × Close */}
@@ -218,7 +235,24 @@ const CompanionSheetDialog: React.FC<CompanionSheetProps> = ({
 
           {/* Single Scrolling Body */}
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3.5">
-            {savedTutorial && (
+            {tutorialActive && (
+              <div className="rounded-2xl bg-[#fef3c7] border border-[#f59e0b]/60 p-3 space-y-2 text-xs text-[#78350f]">
+                <p className="font-bold">A guided tour is currently active.</p>
+                <p>Finish or leave the guide first to browse help freely.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick('click');
+                    endTutorial(false);
+                  }}
+                  className={`${tc.btnPrimary} px-3 py-1.5 text-xs cursor-pointer`}
+                >
+                  Leave &amp; save guide
+                </button>
+              </div>
+            )}
+
+            {savedTutorial && !tutorialActive && (
               <button
                 type="button"
                 onClick={() => {
@@ -354,44 +388,6 @@ const CompanionSheetDialog: React.FC<CompanionSheetProps> = ({
               </div>
             </div>
           </div>
-
-          {/* Sticky Footer: Sign Out */}
-          <div className="shrink-0 p-3.5 border-t border-[#8fd1f4]/60 bg-white/60">
-            {confirmSignOut ? (
-              <div className={`${tc.cardSoft} p-2.5 space-y-2`}>
-                <p className="text-xs font-bold">Return to the sign-in screen?</p>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setConfirmSignOut(false)}
-                    className={`${tc.btnSecondary} flex-1 py-1.5 text-xs cursor-pointer`}
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmSignOut(false);
-                      closeSheet();
-                      signOut();
-                    }}
-                    className={`${tc.btnPrimary} flex-1 py-1.5 text-xs cursor-pointer`}
-                  >
-                    Yes, sign out
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setConfirmSignOut(true)}
-                className={`${tc.btnSecondary} w-full px-3 py-2 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer`}
-              >
-                <LogOut size={13} aria-hidden="true" />
-                Sign out
-              </button>
-            )}
-          </div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -422,17 +418,28 @@ export const CompanionHeaderTrigger: React.FC = () => {
   );
 
   return (
-    <div className="md:hidden shrink-0">
+    <div className="md:hidden shrink-0 relative group">
       <button
         type="button"
-        disabled={tutorialActive}
-        aria-expanded={menuOpen && !tutorialActive}
-        aria-label={`Open ${meta.name} companion help and reminders`}
+        data-companion-trigger="true"
+        aria-expanded={menuOpen}
+        aria-label={
+          tutorialActive
+            ? `${meta.name} — Finish or leave the guide first`
+            : `Open ${meta.name} companion help and reminders`
+        }
+        title={
+          tutorialActive
+            ? 'Finish or leave the guide first'
+            : `${meta.name} guides & reminders`
+        }
         onClick={() => {
           playClick('pop');
           setMenuOpen(true);
         }}
-        className="aero-companion-header-btn relative w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95 disabled:opacity-45 disabled:pointer-events-none"
+        className={`aero-companion-header-btn relative w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95 ${
+          tutorialActive ? 'ring-2 ring-[#f59e0b]' : ''
+        }`}
       >
         {hasAttention && (
           <span
@@ -447,9 +454,17 @@ export const CompanionHeaderTrigger: React.FC = () => {
           reducedMotion={reducedMotion}
         />
       </button>
+      {tutorialActive && (
+        <span
+          role="tooltip"
+          className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity absolute right-0 top-11 z-[75] whitespace-nowrap rounded-xl bg-[#072236] text-white text-[11px] font-bold px-2.5 py-1 shadow-lg"
+        >
+          Finish or leave the guide first
+        </span>
+      )}
 
       <CompanionSheetDialog
-        open={menuOpen && !tutorialActive}
+        open={menuOpen}
         onOpenChange={setMenuOpen}
       />
     </div>
@@ -486,6 +501,8 @@ export const CompanionOverlay: React.FC = () => {
   const [avoidRects, setAvoidRects] = useState<SpotlightRect[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [hasOpenModal, setHasOpenModal] = useState(false);
+  const [navMenuOpen, setNavMenuOpen] = useState(false);
+  const [autoTucked, setAutoTucked] = useState(false);
   const [confirmLeaveTour, setConfirmLeaveTour] = useState(false);
   const [nudgeActive, setNudgeActive] = useState(false);
   const [popoverHeight, setPopoverHeight] = useState(250);
@@ -677,7 +694,9 @@ export const CompanionOverlay: React.FC = () => {
         target.closest('[data-tester-bar="true"]') ||
         target.closest('[data-radix-popper-content-wrapper]') ||
         target.closest('[data-modal-layer="true"]') ||
-        target.closest('[data-sonner-toaster]')
+        target.closest('[data-sonner-toaster]') ||
+        target.closest('header') ||
+        target.closest('[data-companion-trigger="true"]')
       ) {
         return;
       }
@@ -702,6 +721,74 @@ export const CompanionOverlay: React.FC = () => {
       if (nudgeTimerRef.current) window.clearTimeout(nudgeTimerRef.current);
     };
   }, []);
+
+  // Track open mobile nav drawer so tour cards never cover an open navigation menu (A-18)
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const checkNav = () => {
+      setNavMenuOpen(Boolean(document.querySelector('[data-mobile-nav-open="true"]')));
+    };
+    checkNav();
+    const mo = new MutationObserver(checkNav);
+    mo.observe(document.body, { childList: true, subtree: true });
+    return () => mo.disconnect();
+  }, []);
+
+  // Auto-tuck floating desktop pill whenever an interactive control sits behind the bottom-right corner (D-03, B-23)
+  useEffect(() => {
+    if (typeof window === 'undefined' || tutorialActive || tucked) {
+      setAutoTucked(false);
+      return;
+    }
+    const checkOverlap = () => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      if (vw < 768) {
+        setAutoTucked(false);
+        return;
+      }
+      const pillW = vw >= 1024 ? 215 : 108;
+      const pillH = 60;
+      const pillRight = vw - (vw >= 1024 ? 20 : 16);
+      const pillLeft = pillRight - pillW;
+      const pillBottom = vh - (vw >= 1024 ? 20 : 16);
+      const pillTop = pillBottom - pillH;
+
+      const main = document.getElementById('main-content');
+      if (!main) {
+        setAutoTucked(false);
+        return;
+      }
+      const controls = main.querySelectorAll<HTMLElement>(
+        'button, a[href], input, textarea, select, [role="button"]'
+      );
+      let overlaps = false;
+      for (let i = 0; i < controls.length; i++) {
+        const el = controls[i];
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        if (r.bottom < pillTop || r.top > pillBottom || r.right < pillLeft || r.left > pillRight) {
+          continue;
+        }
+        overlaps = true;
+        break;
+      }
+      setAutoTucked(overlaps);
+    };
+
+    const rafCheck = () => window.requestAnimationFrame(checkOverlap);
+    rafCheck();
+    window.addEventListener('scroll', rafCheck, { passive: true });
+    window.addEventListener('resize', rafCheck);
+    const mo = new MutationObserver(rafCheck);
+    const main = document.getElementById('main-content');
+    if (main) mo.observe(main, { childList: true, subtree: true });
+    return () => {
+      window.removeEventListener('scroll', rafCheck);
+      window.removeEventListener('resize', rafCheck);
+      mo.disconnect();
+    };
+  }, [tutorialActive, tucked]);
 
   // Auto-yield floating desktop badge when any modal dialog or drawer is open
   useEffect(() => {
@@ -811,9 +898,16 @@ export const CompanionOverlay: React.FC = () => {
       };
     }
 
+    // Tight viewport fallback: place card in the vertical half opposite the highlighted target so it never covers it (A-20)
+    const targetCenterY = union.top + union.height / 2;
+    const placeBelowFallback = targetCenterY < vh / 2;
+    const fallbackTop = placeBelowFallback
+      ? Math.min(maxBottomTop, Math.max(topSafe, union.top + union.height + 12))
+      : topSafe;
+
     return {
-      style: { top: maxBottomTop, left: clampLeft(vw - cardW - 16), width: cardW },
-      pointDir: 'left',
+      style: { top: fallbackTop, left: clampLeft(vw - cardW - 16), width: cardW },
+      pointDir: placeBelowFallback ? 'up' : 'left',
     };
   };
 
@@ -824,7 +918,7 @@ export const CompanionOverlay: React.FC = () => {
       ? 'Need to jump back to that screen? Click Show me or continue:'
       : 'That button isn’t on this view yet — click Show me to go there:';
 
-  if (tutorialActive && currentTutorialStep) {
+  if (tutorialActive && currentTutorialStep && !navMenuOpen) {
     const { style: bubbleStyle, pointDir } = computeBubblePlacement();
     const isLast = tutorialStepIndex === tutorialSteps.length - 1;
     const missingTarget = rects.length === 0;
@@ -1037,17 +1131,21 @@ export const CompanionOverlay: React.FC = () => {
     ? `opacity-0 pointer-events-none ${reducedMotion ? '' : 'translate-y-2'}`
     : 'opacity-100 translate-y-0';
 
+  const effectiveTucked = tucked || autoTucked;
+
   return (
     <>
       <div
         aria-hidden={shouldYield || undefined}
+        data-companion-auto-tucked={autoTucked ? 'true' : undefined}
         className={`fixed z-40 hidden md:flex items-center aero-companion-transition ${
-          tucked ? 'right-0 bottom-3' : 'right-4 lg:right-5 bottom-4 lg:bottom-5'
+          effectiveTucked ? 'right-0 bottom-3' : 'right-4 lg:right-5 bottom-4 lg:bottom-5'
         } ${yieldClasses}`}
       >
-        {tucked ? (
+        {effectiveTucked ? (
           <button
             type="button"
+            data-companion-trigger="true"
             tabIndex={shouldYield ? -1 : undefined}
             aria-expanded={menuOpen && !shouldYield}
             aria-label={`Open ${meta.name} companion help and reminders (tucked)`}
@@ -1080,6 +1178,7 @@ export const CompanionOverlay: React.FC = () => {
           <div className="aero-dock rounded-full p-1 flex items-center gap-0.5">
             <button
               type="button"
+              data-companion-trigger="true"
               tabIndex={shouldYield ? -1 : undefined}
               aria-expanded={menuOpen && !shouldYield}
               aria-label={`Open ${meta.name} companion help and reminders`}
@@ -1119,6 +1218,9 @@ export const CompanionOverlay: React.FC = () => {
                 playClick('click');
                 setMenuOpen(false);
                 setTucked(true);
+                window.requestAnimationFrame(() => {
+                  document.querySelector<HTMLElement>('[data-companion-trigger="true"]')?.focus();
+                });
               }}
               aria-label={`Tuck ${meta.name} to right edge`}
               title="Tuck to right edge"

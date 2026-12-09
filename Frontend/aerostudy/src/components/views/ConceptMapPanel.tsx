@@ -569,7 +569,7 @@ export const ConceptMapPanel: React.FC = () => {
           <div>
             <h3 className={`${tc.heading} text-xl flex items-center gap-2`}>
               <Network size={18} aria-hidden="true" />
-              Knowledge Graph · {activeCourse.code}
+              Knowledge Graph · {activeCourse.title}
             </h3>
             <p className={`text-xs sm:text-sm ${tc.muted}`}>
               Click any node to see its details and connected concepts · Drag the web or any node freely

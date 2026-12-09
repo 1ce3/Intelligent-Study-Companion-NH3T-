@@ -8,15 +8,6 @@ Started 2026-12-08 on branch `ui/antigravity`. **Read this first when resuming.*
   At launch they wrote reports only at the end; they were then messaged to write `reports/agent-x.md` **after each finding**, so partial reports should exist.
 - Compiled report: NOT written yet → target `docs/frontend/agent_test_master/REPORT.md`.
 
-- 2026-12-09: all 4 agents hit the 5-hour usage limit mid-run. Partial reports synced to `runs/2026-12-08/` (A 17, B 10, C 19, D 10 finding rows).
-  TODO per Progress lines: A = Aqua Buddy, top-level nav · B = Flashcards, Quiz, Concept map, Board, Weekly Plan, Today checklist, Courses overview · C = themes/contrast, password form, Vietnamese notes, focus after route change · D = notes HTML/LaTeX, delete+find, two tabs, Community/groups/leaderboard, empty states, 768x1024.
-  Fix commit `633ba9b` (B-01 B-02 B-03 B-05 B-07 B-10 C-01 C-03 D-05) landed on branch `Frontend`; resumed agents must RE-VERIFY those IDs.
-  This folder was committed only on `ui/antigravity` (d57ea9e); it was restored into the working tree on `Frontend`, uncommitted.
-  2026-12-09: the user approved a restart; :8000 restarted on branch `Frontend` code. All 4 agents were resumed (SendMessage, same transcripts) to re-test the fixed IDs and then finish their TODO flows (budget ~40–50 more tool calls each).
-
-- 2026-12-09 (later): logic fixes done by Claude Code, and UI handed to Antigravity Round 3 (final). See the status block at the top of `REPORT.md`. Re-test = rerun personas B and D against REPORT.md once Antigravity's items 24–34 are merged.
-- 2026-12-09: **RUN COMPLETE.** All 4 agents finished; final reports and screenshots are in `runs/2026-12-09/`, compiled into `REPORT.md` (33 distinct issues: 1 Blocker, 10 Major). A future run is a re-test of REPORT.md items after fixes.
-
 ## Resume checklist
 1. Run `bash docs/frontend/agent_test_master/sync.sh "<old workdir>"` to save whatever run 1 left (old workdir below). It may already be gone after a reboot.
 2. Read each `runs/<date>/reports/agent-*.md` `Progress:` line → relaunch only the unfinished agents with their prompt from `PROMPTS.md`, plus:

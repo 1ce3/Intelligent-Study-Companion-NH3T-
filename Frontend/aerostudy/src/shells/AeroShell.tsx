@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import * as Popover from '@radix-ui/react-popover';
 import { motion } from 'motion/react';
-import { Plus, Menu, X } from 'lucide-react';
+import { Plus, Menu, X, Settings, LogOut, Flame } from 'lucide-react';
 import { useStudy, type NavDestination } from '../context/StudyContext';
 import { ThemeIcon, type IconName } from '../components/icons/ThemeIcons';
 import { ReadingDrawer } from '../components/views/ReadingDrawer';
@@ -22,6 +23,7 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
   const {
     nav,
     setNav,
+    activeCourse,
     setNewNotebookOpen,
     advanceTutorialIfStep,
     reducedMotion,
@@ -29,9 +31,56 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
     preferences,
     playClick,
     streak,
+    signOut,
   } = useStudy();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const mobileMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const prevRouteKeyRef = useRef<string | null>(null);
+
+  // Item #31 (C-21): Keep <html lang> synced with study language preference
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.lang = preferences.profile.language === 'vi' ? 'vi' : 'en';
+  }, [preferences.profile.language]);
+
+  // Item #26 (C-13): Escape closes the mobile/zoomed navigation menu and returns focus to its toggle
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMobileMenuOpen(false);
+        mobileMenuBtnRef.current?.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
+
+  // Item #26 (C-22): Move focus to the new page's h1 (tabIndex=-1) after a route change
+  const routeKey = `${nav}:${nav === 'course' ? activeCourse?.id || '' : ''}`;
+  useEffect(() => {
+    if (!user) {
+      prevRouteKeyRef.current = null;
+      return;
+    }
+    if (prevRouteKeyRef.current === null) {
+      prevRouteKeyRef.current = routeKey;
+      return;
+    }
+    if (prevRouteKeyRef.current === routeKey) return;
+    prevRouteKeyRef.current = routeKey;
+    const raf = window.requestAnimationFrame(() => {
+      const h1 = document.querySelector<HTMLElement>('#main-content h1');
+      if (h1) {
+        if (!h1.hasAttribute('tabindex')) h1.setAttribute('tabindex', '-1');
+        h1.focus({ preventScroll: true });
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [routeKey, user]);
 
   const displayName = preferences.profile.display_name || user?.display_name || 'Student';
   const initials = displayName
@@ -91,12 +140,13 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
         </main>
       ) : (
         <div className="relative z-10 min-h-screen flex flex-col">
-          {/* REVISED TOP FLOATING GLASS DOCK (Single-row clean architecture — full-width responsive!) */}
-          <header className="sticky top-0 z-30 px-2 sm:px-5 lg:px-6 pt-3">
-            <div className="w-full max-w-[1880px] mx-auto aero-dock rounded-full px-2 sm:px-5 py-1.5 sm:py-2 flex items-center justify-between gap-1.5 sm:gap-2.5">
+          {/* REVISED TOP FROSTED GLASS HEADER (Full-bleed top seal — zero peeking gap, <= 64px, non-sticky at <= 480px height) */}
+          <header className="aero-top-header z-30 w-full px-2 sm:px-5 lg:px-6 py-1.5 bg-[#e6f6ff]/95 border-b border-[#98d4f2]/55">
+            <div className="w-full max-w-[1880px] mx-auto aero-dock rounded-full px-2 sm:px-4 py-1 sm:py-1.5 flex items-center justify-between gap-1.5 sm:gap-2">
               {/* Brand + Mobile Menu Button */}
               <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
                 <button
+                  ref={mobileMenuBtnRef}
                   type="button"
                   onClick={() => {
                     playClick('click');
@@ -125,10 +175,10 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
                     <ThemeIcon theme="aero" name="sparkle" size={19} />
                   </div>
                   <div className="text-left leading-tight">
-                    <p className="aero-heading font-extrabold text-sm sm:text-base text-[#062a42]">
+                    <p className="aero-heading font-extrabold text-sm sm:text-base text-[#062a42] whitespace-nowrap">
                       Aura Study
                     </p>
-                    <p className="hidden lg:block text-[10px] font-bold text-[#1d5b7c]">
+                    <p className="hidden xl:block text-[10px] font-bold text-[#1d5b7c] whitespace-nowrap">
                       Intelligent Study Companion
                     </p>
                   </div>
@@ -136,7 +186,7 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
               </div>
 
               {/* Center Single-Row Navigation Pills (Desktop >= 1024px) */}
-              <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-1">
+              <nav aria-label="Primary navigation" className="hidden lg:flex items-center gap-0.5 xl:gap-1 min-w-0">
                 {NAV_ITEMS.map((item) => {
                   const active = isNavActive(item.id);
                   return (
@@ -146,35 +196,92 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
                       data-tour={item.id === 'settings' ? 'nav-settings' : undefined}
                       onClick={() => setNav(item.id)}
                       aria-current={active ? 'page' : undefined}
-                      className={`hit-target px-3.5 py-2 rounded-full text-xs lg:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition whitespace-nowrap ${
+                      className={`hit-target px-2 xl:px-3.5 py-1.5 xl:py-2 rounded-full text-xs xl:text-sm font-bold inline-flex items-center gap-1 xl:gap-2 cursor-pointer transition whitespace-nowrap ${
                         active ? 'aero-btn-primary' : 'text-[#083858] hover:bg-white/75'
                       }`}
                     >
-                      <ThemeIcon theme="aero" name={item.icon} size={17} />
+                      <ThemeIcon theme="aero" name={item.icon} size={15} />
                       <span>{item.label}</span>
                     </button>
                   );
                 })}
               </nav>
 
-              {/* Right Quick-Create + Mobile Aqua Buddy + Student Avatar */}
-              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {/* Right Quick-Create + Mobile Aqua Buddy + Interactive Account Menu */}
+              <div className="flex items-center gap-1 sm:gap-1.5 xl:gap-2 shrink-0">
                 <button
                   type="button"
                   data-tour="sidebar-new-notebook-btn"
+                  aria-label="New notebook"
                   onClick={handleOpenNew}
-                  className="aero-btn-green px-2.5 sm:px-3.5 py-1.5 sm:py-2 text-xs inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="aero-btn-green px-2 sm:px-3 xl:px-3.5 py-1.5 sm:py-2 text-xs inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <Plus size={14} aria-hidden="true" />
-                  <span>New</span>
+                  <span className="hidden sm:inline">New notebook</span>
                 </button>
                 <CompanionHeaderTrigger />
-                <div
-                  title={`${displayName} · ${streak.current}-day streak`}
-                  className="hidden sm:flex w-9 h-9 rounded-full bg-gradient-to-b from-[#45d980] to-[#138544] border border-white text-white font-extrabold text-xs items-center justify-center shadow-sm shrink-0"
-                >
-                  {initials}
-                </div>
+                <Popover.Root open={accountMenuOpen} onOpenChange={setAccountMenuOpen}>
+                  <Popover.Trigger asChild>
+                    <button
+                      type="button"
+                      data-tour="header-account-btn"
+                      aria-label={`Account: ${displayName}`}
+                      aria-expanded={accountMenuOpen}
+                      onClick={() => playClick('click')}
+                      className="w-9 h-9 rounded-full bg-gradient-to-b from-[#45d980] to-[#138544] border border-white text-white font-extrabold text-xs flex items-center justify-center shadow-sm shrink-0 cursor-pointer hover:brightness-105 transition"
+                    >
+                      {initials}
+                    </button>
+                  </Popover.Trigger>
+                  <Popover.Portal>
+                    <Popover.Content
+                      align="end"
+                      sideOffset={10}
+                      collisionPadding={12}
+                      data-modal-layer="true"
+                      aria-label="Account menu"
+                      className="radix-popover-content z-[74] w-64 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-[#f4fbff]/98 backdrop-blur-xl border border-[#75c5ed] shadow-xl p-3 space-y-2.5 text-[#072236]"
+                    >
+                      <div className="px-2 py-1.5 border-b border-[#9ad4f2]/50 space-y-0.5">
+                        <p className="font-extrabold text-sm truncate">{displayName}</p>
+                        {user?.email && (
+                          <p className="text-xs text-[#2d546d] truncate">{user.email}</p>
+                        )}
+                        <p className="text-xs font-bold text-[#0f6b36] inline-flex items-center gap-1 pt-0.5 tabular-nums">
+                          <Flame size={12} aria-hidden="true" />
+                          <span>{streak.current}-day streak</span>
+                        </p>
+                      </div>
+                      <div className="space-y-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClick('click');
+                            setAccountMenuOpen(false);
+                            setNav('settings');
+                          }}
+                          className="w-full hit-target px-3 py-2 rounded-xl text-left text-xs sm:text-sm font-bold text-[#072236] hover:bg-[#dff4ff] inline-flex items-center gap-2 cursor-pointer transition-colors"
+                        >
+                          <Settings size={15} aria-hidden="true" />
+                          <span>Settings</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClick('click');
+                            setAccountMenuOpen(false);
+                            signOut();
+                          }}
+                          className="w-full hit-target px-3 py-2 rounded-xl text-left text-xs sm:text-sm font-bold text-[#b91c1c] hover:bg-[#fee2e2]/80 inline-flex items-center gap-2 cursor-pointer transition-colors"
+                        >
+                          <LogOut size={15} aria-hidden="true" />
+                          <span>Sign out</span>
+                        </button>
+                      </div>
+                      <Popover.Arrow className="fill-[#f4fbff]" />
+                    </Popover.Content>
+                  </Popover.Portal>
+                </Popover.Root>
               </div>
             </div>
 
@@ -182,6 +289,7 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
             {mobileMenuOpen && (
               <nav
                 aria-label="Mobile navigation"
+                data-mobile-nav-open="true"
                 className="lg:hidden mt-2 aero-glass p-3 space-y-1.5 shadow-xl"
               >
                 {NAV_ITEMS.map((item) => {

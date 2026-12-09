@@ -349,6 +349,15 @@ export const ReadingDrawer: React.FC = () => {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [viewerTarget, setViewerTarget] = useState<{ id: string; title: string; page: number } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (readingDrawerOpen) {
+      if (document.activeElement instanceof HTMLElement && !document.activeElement.closest('[data-modal-layer="true"]')) {
+        openerRef.current = document.activeElement;
+      }
+    }
+  }, [readingDrawerOpen]);
 
   const tc = getThemeClasses(activeTheme);
   const activeCitation = activeCitationId ? citations[activeCitationId] : null;
@@ -386,6 +395,13 @@ export const ReadingDrawer: React.FC = () => {
         <Dialog.Overlay className="fixed inset-0 z-[78] bg-black/35 backdrop-blur-[2px]" />
         <Dialog.Content
           data-modal-layer="true"
+          onCloseAutoFocus={(e) => {
+            const opener = openerRef.current;
+            if (opener && opener.isConnected) {
+              e.preventDefault();
+              opener.focus();
+            }
+          }}
           className="fixed right-0 top-0 bottom-0 z-[79] w-full max-w-lg p-5 sm:p-6 overflow-y-auto overscroll-contain focus:outline-none bg-[#effaff] border-l-2 border-[#75c5ed] shadow-2xl text-[#0a2538]"
         >
           <div className="flex items-start justify-between gap-3 pb-4 border-b border-black/10">

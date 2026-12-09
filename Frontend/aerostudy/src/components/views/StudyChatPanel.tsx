@@ -24,11 +24,14 @@ import {
   Brain,
   Layers,
   GraduationCap,
+  Info,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
 import { Api } from '../../api/client';
 import { getThemeClasses } from '../../utils/themeTokens';
-import { ChatRichMessage } from '../chat/ChatMessageContent';
+import { ChatRichMessage, detectContentLang } from '../chat/ChatMessageContent';
 import type {
   ChatInlineFlashcards,
   ChatInlineQuiz,
@@ -481,6 +484,7 @@ export const StudyChatPanel: React.FC = () => {
   } = useStudy();
 
   const [draft, setDraft] = useState('');
+  const [expandedStudentMsgs, setExpandedStudentMsgs] = useState<Record<string, boolean>>({});
   const [historyOpen, setHistoryOpen] = useState(false);
   const [folderDraft, setFolderDraft] = useState('');
   const [selectionPill, setSelectionPill] = useState<{
@@ -495,11 +499,33 @@ export const StudyChatPanel: React.FC = () => {
   const tc = getThemeClasses(activeTheme);
   const enabledFileCount = activeCourse ? activeCourse.files.filter((f) => f.enabled).length : 0;
 
+  const prevMsgCountRef = useRef(activeCourse?.messages.length ?? 0);
+
   useEffect(() => {
-    endRef.current?.scrollIntoView({
-      behavior: reducedMotion ? 'auto' : 'smooth',
-      block: 'nearest',
-    });
+    const container = messagesContainerRef.current;
+    const msgCount = activeCourse?.messages.length ?? 0;
+    const addedOrTyping = msgCount > prevMsgCountRef.current || isTyping;
+    prevMsgCountRef.current = msgCount;
+    if (!container) return;
+
+    // On desktop/tablet where the pane is internally scrollable, scroll ONLY inside the pane
+    // so the outer page never slips the course title half-under the sticky header (B-09).
+    const style = window.getComputedStyle(container);
+    const isInternalScroll =
+      (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
+      container.scrollHeight > container.clientHeight + 2;
+
+    if (isInternalScroll) {
+      container.scrollTo({
+        top: container.scrollHeight,
+        behavior: reducedMotion ? 'auto' : 'smooth',
+      });
+    } else if (addedOrTyping) {
+      endRef.current?.scrollIntoView({
+        behavior: reducedMotion ? 'auto' : 'smooth',
+        block: 'nearest',
+      });
+    }
   }, [activeCourse?.messages.length, isTyping, reducedMotion]);
 
   // Item #16: Manual text-selection floating pill inside assistant bubbles
@@ -781,13 +807,13 @@ export const StudyChatPanel: React.FC = () => {
         </section>
       )}
 
-      {/* Chat Messages Container */}
+      {/* Chat Messages Container (single page scroll below 768px or <= 540px height) */}
       <div
         ref={messagesContainerRef}
         onMouseUp={() => window.setTimeout(evaluateAssistantSelection, 10)}
         onKeyUp={() => window.setTimeout(evaluateAssistantSelection, 10)}
         onTouchEnd={() => window.setTimeout(evaluateAssistantSelection, 20)}
-        className={`${tc.card} p-4 sm:p-6 space-y-5 min-h-[340px] max-h-[calc(100vh-340px)] overflow-y-auto`}
+        className={`${tc.card} aero-chat-messages-pane p-4 sm:p-6 space-y-5`}
         aria-live="polite"
         aria-label="Study conversation"
       >
@@ -807,6 +833,12 @@ export const StudyChatPanel: React.FC = () => {
           const isStudent = msg.sender === 'student';
           const plainText = msg.segments.map((s) => s.content).join('');
           const bookmarked = isBookmarked('answer', msg.id);
+          const isMissingPlaceholder =
+            !isStudent &&
+            (msg.id.endsWith('-missing') ||
+              /^No answer was saved for this question yet\b/i.test(plainText.trim()));
+          const isLongStudentMsg = isStudent && plainText.length > 500;
+          const isStudentExpanded = Boolean(expandedStudentMsgs[msg.id]);
 
           return (
             <motion.div
@@ -860,16 +892,48 @@ export const StudyChatPanel: React.FC = () => {
                   </div>
                 )}
 
-                <div
-                  data-assistant-bubble={!isStudent ? 'true' : undefined}
-                  className="aero-chat-prose text-sm sm:text-base leading-relaxed min-w-0 break-words"
-                >
-                  <ChatRichMessage
-                    segments={msg.segments}
-                    renderConcept={renderConceptLeaf}
-                    renderCitation={renderCitationLeaf}
-                  />
+                <div className={isLongStudentMsg && !isStudentExpanded ? 'relative max-h-44 overflow-hidden' : undefined}>
+                  <div
+                    data-assistant-bubble={!isStudent ? 'true' : undefined}
+                    lang={detectContentLang(plainText)}
+                    className="aero-chat-prose text-sm sm:text-base leading-relaxed min-w-0 break-words"
+                  >
+                    <ChatRichMessage
+                      segments={msg.segments}
+                      renderConcept={renderConceptLeaf}
+                      renderCitation={renderCitationLeaf}
+                    />
+                  </div>
+                  {isLongStudentMsg && !isStudentExpanded && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[#0569b8] via-[#0569b8]/85 to-transparent"
+                    />
+                  )}
                 </div>
+
+                {isLongStudentMsg && (
+                  <button
+                    type="button"
+                    aria-expanded={isStudentExpanded}
+                    onClick={() =>
+                      setExpandedStudentMsgs((prev) => ({ ...prev, [msg.id]: !isStudentExpanded }))
+                    }
+                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-white/95 underline underline-offset-4 hover:text-white cursor-pointer"
+                  >
+                    {isStudentExpanded ? (
+                      <>
+                        <ChevronUp size={13} aria-hidden="true" />
+                        <span>Show less</span>
+                      </>
+                    ) : (
+                      <>
+                        <ChevronDown size={13} aria-hidden="true" />
+                        <span>Show more</span>
+                      </>
+                    )}
+                  </button>
+                )}
 
                 {/* A3 Visuals */}
                 {msg.visuals && msg.visuals.length > 0 && (
@@ -929,7 +993,7 @@ export const StudyChatPanel: React.FC = () => {
                 )}
 
                 {/* Socratic Ladder Quick Actions (Coach Mode, latest reply) */}
-                {!isStudent && msg.mode === 'coach' && msg.id === latestCompanionId && !isTyping && (
+                {!isStudent && !isMissingPlaceholder && msg.mode === 'coach' && msg.id === latestCompanionId && !isTyping && (
                   <div className="flex flex-wrap items-center gap-1.5 pt-1" role="group" aria-label="Socratic coaching actions">
                     <button
                       type="button"
@@ -1005,8 +1069,8 @@ export const StudyChatPanel: React.FC = () => {
                   </div>
                 )}
 
-                {/* Item #18: Chat flow controls under latest finished assistant reply */}
-                {!isStudent && msg.id === latestCompanionId && !isTyping && (
+                {/* Item #18 & D-07: Chat flow controls under latest finished assistant reply (interrupted placeholders show ONLY Retry) */}
+                {!isStudent && (msg.id === latestCompanionId || isMissingPlaceholder) && !isTyping && (
                   <div
                     role="group"
                     aria-label="Follow-up study actions"
@@ -1024,7 +1088,7 @@ export const StudyChatPanel: React.FC = () => {
                       <RotateCcw size={13} aria-hidden="true" />
                       <span>Retry</span>
                     </button>
-                    {hasReasoningModel && (
+                    {!isMissingPlaceholder && hasReasoningModel && (
                       <button
                         type="button"
                         onClick={() => {
@@ -1037,33 +1101,37 @@ export const StudyChatPanel: React.FC = () => {
                         <span>Try Reasoning</span>
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playClick('click');
-                        sendMessage('Make 3 flashcards from your last answer.');
-                      }}
-                      className={`${tc.btnPrimary} inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold cursor-pointer`}
-                    >
-                      <Layers size={13} aria-hidden="true" />
-                      <span>Make 3 Flashcards</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playClick('pop');
-                        const topic = msg.concepts?.[0] || activeChecklist?.goalTitle || activeCourse.title;
-                        startFeynmanCheck(topic);
-                      }}
-                      className={`${tc.btnGreen} inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold cursor-pointer`}
-                    >
-                      <GraduationCap size={13} aria-hidden="true" />
-                      <span>Feynman Check</span>
-                    </button>
+                    {!isMissingPlaceholder && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClick('click');
+                          sendMessage('Make 3 flashcards from your last answer.');
+                        }}
+                        className={`${tc.btnPrimary} inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold cursor-pointer`}
+                      >
+                        <Layers size={13} aria-hidden="true" />
+                        <span>Make 3 Flashcards</span>
+                      </button>
+                    )}
+                    {!isMissingPlaceholder && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClick('pop');
+                          const topic = msg.concepts?.[0] || activeChecklist?.goalTitle || activeCourse.title;
+                          startFeynmanCheck(topic);
+                        }}
+                        className={`${tc.btnGreen} inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold cursor-pointer`}
+                      >
+                        <GraduationCap size={13} aria-hidden="true" />
+                        <span>Feynman Check</span>
+                      </button>
+                    )}
                   </div>
                 )}
 
-                {!isStudent && (
+                {!isStudent && !isMissingPlaceholder && (
                   <div
                     className="flex flex-wrap items-center gap-2 pt-1"
                     data-tour={msg.id === latestCompanionId ? 'chat-feedback-actions' : undefined}
@@ -1074,7 +1142,17 @@ export const StudyChatPanel: React.FC = () => {
                       type="button"
                       data-tour={msg.id === latestCompanionId ? 'message-save-note-btn' : undefined}
                       onClick={() => {
-                        const title = msg.concepts?.[0] || `${activeCourse.title} Study Note`;
+                        const firstSnippet = plainText
+                          .replace(/```[\s\S]*?```/g, ' ')
+                          .replace(/^[#>*\-\s]+/gm, '')
+                          .replace(/[*_`]/g, '')
+                          .replace(/\s+/g, ' ')
+                          .trim();
+                        const fallbackTitle =
+                          firstSnippet.length > 52
+                            ? `${firstSnippet.slice(0, 50).replace(/\s+\S*$/, '').trim()}…`
+                            : firstSnippet || `${activeCourse.title} Note`;
+                        const title = msg.concepts?.[0] || fallbackTitle;
                         // Whole answer, Markdown kept: the Bookmarks card renders it (server caps notes at 10k chars)
                         addCustomNote(title, plainText.slice(0, 10000), 'Saved from Study Chat');
                       }}
@@ -1133,10 +1211,13 @@ export const StudyChatPanel: React.FC = () => {
                     </button>
                     {msg.routeInfo && (
                       <span
-                        title={`Route: ${msg.routeInfo.route}${msg.routeInfo.fallback_used ? ' (fallback)' : ''}`}
-                        className={`${tc.badge} px-2 py-0.5 text-[10px] ml-auto`}
+                        tabIndex={0}
+                        title={`Model details: ${msg.routeInfo.route} · ${msg.routeInfo.model}${msg.routeInfo.fallback_used ? ' (fallback)' : ''}`}
+                        aria-label={`Model details: ${msg.routeInfo.route}, ${msg.routeInfo.model}`}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ml-auto cursor-help ${tc.muted} hover:bg-black/5`}
                       >
-                        {msg.routeInfo.route} · {msg.routeInfo.model}
+                        <Info size={12} aria-hidden="true" />
+                        <span>Details</span>
                       </span>
                     )}
                   </div>
@@ -1235,24 +1316,28 @@ export const StudyChatPanel: React.FC = () => {
           document.body,
         )}
 
-      {/* Starter prompts + Composer */}
-      <div data-tour="chat-ask-area" className="space-y-3">
-        <div className="flex flex-wrap gap-2" aria-label="Quick question ideas">
-          {activeCourse.starterPrompts.map((prompt, pIdx) => (
-            <button
-              key={prompt}
-              type="button"
-              disabled={isTyping}
-              data-tour={pIdx === 0 ? 'suggested-prompt-0' : undefined}
-              onClick={() => sendMessage(prompt)}
-              className={`${tc.btnSecondary} px-3.5 py-2 text-xs sm:text-sm text-left max-w-full whitespace-normal cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`}
-            >
-              {prompt}
-            </button>
-          ))}
-        </div>
+      {/* Starter prompts */}
+      <div className="flex flex-wrap gap-2" aria-label="Quick question ideas">
+        {activeCourse.starterPrompts.map((prompt, pIdx) => (
+          <button
+            key={prompt}
+            type="button"
+            disabled={isTyping}
+            data-tour={pIdx === 0 ? 'suggested-prompt-0' : undefined}
+            onClick={() => sendMessage(prompt)}
+            className={`${tc.btnSecondary} px-3.5 py-2 text-xs sm:text-sm text-left max-w-full whitespace-normal cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`}
+          >
+            {prompt}
+          </button>
+        ))}
+      </div>
 
-        <form onSubmit={handleSubmit} className={`${tc.card} p-3.5 sm:p-4 space-y-3`}>
+      {/* Composer (direct child of StudyChatPanel so sticky bottom dock works across full mobile scroll) */}
+      <form
+        data-tour="chat-ask-area"
+        onSubmit={handleSubmit}
+        className={`${tc.card} aero-mobile-composer-dock p-3 sm:p-4 space-y-2.5 sm:space-y-3`}
+      >
           <label htmlFor="study-chat-input" className="sr-only">
             Ask a question about {activeCourse.title}
           </label>
@@ -1294,6 +1379,19 @@ export const StudyChatPanel: React.FC = () => {
               </button>
             )}
           </div>
+
+          {draft.length > 2000 && (
+            <div className="flex items-center justify-between gap-2 px-1 text-xs font-semibold tabular-nums" aria-live="polite">
+              <span className={draft.length > 4500 ? 'text-[#b45309]' : tc.muted}>
+                {draft.length > 4500
+                  ? 'Very long message — shorter questions get faster, clearer answers.'
+                  : 'Long message'}
+              </span>
+              <span className={draft.length > 4500 ? 'text-[#b45309] font-bold' : tc.muted}>
+                {draft.length.toLocaleString()} characters
+              </span>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <div className="flex flex-wrap items-center gap-2" role="group" aria-label="How should Study Companion reply?">
@@ -1349,7 +1447,6 @@ export const StudyChatPanel: React.FC = () => {
             </div>
           </div>
         </form>
-      </div>
     </div>
   );
 };
