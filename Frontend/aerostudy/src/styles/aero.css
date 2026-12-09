@@ -317,6 +317,21 @@
   background: linear-gradient(90deg, transparent, rgba(14, 116, 178, 0.35), transparent);
 }
 
+.aero-chat-prose .aero-chat-blockquote {
+  margin: 0.6rem 0;
+  padding: 0.5rem 0.85rem;
+  border-left: 3.5px solid #0976c4;
+  border-radius: 0 12px 12px 0;
+  background: rgba(224, 244, 255, 0.65);
+  color: #0b3452;
+}
+
+.aero-student-bubble .aero-chat-prose .aero-chat-blockquote {
+  border-left-color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
 .aero-code-card {
   background: linear-gradient(180deg, #0b2035 0%, #071728 100%);
   border: 1px solid rgba(102, 190, 238, 0.38);

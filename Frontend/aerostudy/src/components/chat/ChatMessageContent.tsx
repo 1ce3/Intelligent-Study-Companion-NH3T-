@@ -80,6 +80,7 @@ function splitCodeFences(input: string): TextBlock[] {
 
 type ProseChunk =
   | { type: 'hr' }
+  | { type: 'blockquote'; lines: string[] }
   | { type: 'ul'; items: string[] }
   | { type: 'ol'; items: string[] }
   | { type: 'text'; text: string };
@@ -120,6 +121,20 @@ function parseProseBlocks(prose: string): ProseChunk[] {
         flushText();
         chunks.push({ type: 'hr' });
         i++;
+        continue;
+      }
+
+      const bqMatch = line.match(/^\s*>\s?(.*)$/);
+      if (bqMatch) {
+        flushText();
+        const quoteLines: string[] = [];
+        while (i < lines.length) {
+          const m = lines[i].match(/^\s*>\s?(.*)$/);
+          if (!m) break;
+          quoteLines.push(m[1]);
+          i++;
+        }
+        chunks.push({ type: 'blockquote', lines: quoteLines });
         continue;
       }
 
@@ -275,6 +290,58 @@ function decorateReactLeaves(node: React.ReactNode, ctx: LeafDecorationCtx, keyP
   return node;
 }
 
+const ITALIC_RE = /(?<!\*)\*(?!\s)([^*\n]+?)(?<!\s)\*(?!\*)/g;
+
+function renderItalicsInString(text: string, keyPrefix: string): React.ReactNode {
+  if (!text.includes('*')) return text;
+  const out: React.ReactNode[] = [];
+  let last = 0;
+  let m: RegExpExecArray | null;
+  ITALIC_RE.lastIndex = 0;
+  let idx = 0;
+  while ((m = ITALIC_RE.exec(text)) !== null) {
+    if (m.index > last) {
+      out.push(<React.Fragment key={`${keyPrefix}-it-t-${idx}`}>{text.slice(last, m.index)}</React.Fragment>);
+    }
+    out.push(<em key={`${keyPrefix}-it-e-${idx}`} className="italic">{m[1]}</em>);
+    last = ITALIC_RE.lastIndex;
+    idx++;
+  }
+  if (idx === 0) return text;
+  if (last < text.length) {
+    out.push(<React.Fragment key={`${keyPrefix}-it-tail`}>{text.slice(last)}</React.Fragment>);
+  }
+  return out;
+}
+
+function applyItalicsToLeaves(node: React.ReactNode, keyPrefix: string): React.ReactNode {
+  if (node === null || node === undefined || typeof node === 'boolean') return node;
+  if (typeof node === 'string') return renderItalicsInString(node, keyPrefix);
+  if (Array.isArray(node)) {
+    return node.map((child, idx) => (
+      <React.Fragment key={`${keyPrefix}-a-${idx}`}>
+        {applyItalicsToLeaves(child, `${keyPrefix}-a-${idx}`)}
+      </React.Fragment>
+    ));
+  }
+  if (React.isValidElement<{ children?: React.ReactNode; dangerouslySetInnerHTML?: unknown }>(node)) {
+    if (
+      node.type === 'code' ||
+      node.type === 'pre' ||
+      node.props?.dangerouslySetInnerHTML !== undefined
+    ) {
+      return node;
+    }
+    if (node.props?.children === undefined) return node;
+    return React.cloneElement(
+      node,
+      undefined,
+      applyItalicsToLeaves(node.props.children, `${keyPrefix}-el`)
+    );
+  }
+  return node;
+}
+
 export const ChatTextSegment: React.FC<{
   text: string;
   decorationCtx?: LeafDecorationCtx;
@@ -282,7 +349,7 @@ export const ChatTextSegment: React.FC<{
   if (!text) return null;
 
   const renderDecorated = (raw: string, keyPrefix: string) => {
-    const parsed = renderInlineMarkdown(raw);
+    const parsed = applyItalicsToLeaves(renderInlineMarkdown(raw), `${keyPrefix}-em`);
     if (!decorationCtx) return parsed;
     return decorateReactLeaves(parsed, decorationCtx, keyPrefix);
   };
@@ -292,6 +359,7 @@ export const ChatTextSegment: React.FC<{
     !text.includes('```') &&
     !text.includes('$$') &&
     !text.includes('\\[') &&
+    !/^\s*>/.test(text) &&
     !/^\s*(?:---+|\*\*\*+|___+)\s*$/.test(text)
   ) {
     return <span>{renderDecorated(text, 'inline')}</span>;
@@ -312,6 +380,13 @@ export const ChatTextSegment: React.FC<{
             {chunks.map((chunk, cIdx) => {
               if (chunk.type === 'hr') {
                 return <hr key={`hr-${bIdx}-${cIdx}`} className="aero-chat-hr" />;
+              }
+              if (chunk.type === 'blockquote') {
+                return (
+                  <blockquote key={`bq-${bIdx}-${cIdx}`} className="aero-chat-blockquote whitespace-pre-line">
+                    {renderDecorated(chunk.lines.join('\n'), `bq-${bIdx}-${cIdx}`)}
+                  </blockquote>
+                );
               }
               if (chunk.type === 'ul') {
                 return (
