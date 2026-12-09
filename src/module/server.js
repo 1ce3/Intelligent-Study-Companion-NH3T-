@@ -184,6 +184,26 @@ export async function buildSystemContext(storage, { signedIn, userId, courseTag 
  * @param {string} [deps.sessionSecret] - HMAC key for session cookies; random per process if omitted
  * @param {Function} [deps.signupEmailCheck] - async (email) => error message | null (email_policy.js)
  */
+/** What the chat UI needs to redraw a saved reply after reload: citations, concept chips, grounding check. */
+export function replyDecorations(packets = []) {
+  const out = {};
+  for (const p of packets) {
+    const d = p?.data || {};
+    if (p?.type === 'tool_end' && d.tool_name === 'cite_sources' && d.status === 'success') {
+      out.citations = (d.result?.citations || []).map((c) => ({
+        source: c.source, source_id: c.source_id ?? null, page: c.page ?? null, quote: String(c.quote || '').slice(0, 600),
+      }));
+    } else if (p?.type === 'ui_widget' && d.widget_type === 'concept_highlights') {
+      out.concepts = (d.concepts || []).map((c) => ({ term: c.term, short_explanation: c.short_explanation || '' }));
+    } else if (p?.type === 'ui_widget' && d.widget_type === 'hallucination_check') {
+      out.verification = d;
+    } else if (p?.type === 'done' && d.verification && !out.verification) {
+      out.verification = d.verification;
+    }
+  }
+  return out;
+}
+
 export function createAppServer({
   storage,
   featureStore = createFeatureStore(),
@@ -460,6 +480,8 @@ export function createAppServer({
   }
 
   const socraticStateMap = new Map();
+  // One turn at a time per chat: a second question waits, so history stays question → answer → question → answer.
+  const sessionTurnChains = new Map();
   const REVEAL_SOLUTION_RE = /(?:reveal full solution|show full solution|give me the full answer|cho tôi xem lời giải|xem lời giải đầy đủ|đáp án đầy đủ|giải hết đi)/iu;
   const HINT_REQUEST_RE = /(?:give me a hint|another hint|next hint|gợi ý|goi y|cho tôi gợi ý)/iu;
   const ATTEMPT_CHECK_RE = /(?:check my try|check my answer|is this right|kiểm tra bài làm|đúng chưa|mình làm thế này)/iu;
@@ -738,9 +760,15 @@ export function createAppServer({
       }
     }
 
-    const socraticDirective = await computeSocraticDirective(turnUserId, effectiveSessionId, message, mode);
+    const chainKey = `${turnUserId}:${effectiveSessionId}`;
+    const previousTurn = sessionTurnChains.get(chainKey) || Promise.resolve();
+    let releaseTurn;
+    const thisTurn = previousTurn.then(() => new Promise((r) => { releaseTurn = r; }));
+    sessionTurnChains.set(chainKey, thisTurn);
+    await previousTurn;
 
     try {
+      const socraticDirective = await computeSocraticDirective(turnUserId, effectiveSessionId, message, mode);
       const result = await runAgentChatTurn({
         sessionId: effectiveSessionId,
         userId: turnUserId,
@@ -771,7 +799,8 @@ export function createAppServer({
       console.log(`[turn] route=${meta.route} (${turn.reason}) model=${meta.model} provider=${meta.provider} `
         + `fallback=${meta.fallback_used ? 'yes' : 'no'} tools=${tools.length}${tools.length ? `[${tools.join(',')}]` : ''} `
         + `tokens=${meta.tokens.total ?? 0} ${meta.latency_ms}ms`);
-      await storage.setLastAssistantMeta?.(turnUserId, effectiveSessionId, meta).catch((err) => console.warn('[turn] meta not stored:', err.code || err.message));
+      await storage.setLastAssistantMeta?.(turnUserId, effectiveSessionId, { ...meta, ...replyDecorations(result.packets) })
+        .catch((err) => console.warn('[turn] meta not stored:', err.code || err.message));
     } catch (err) {
       console.error('[chat]', err);
       const quota = err instanceof QuotaExceededError;
@@ -791,6 +820,9 @@ export function createAppServer({
         }));
         res.end();
       }
+    } finally {
+      releaseTurn();
+      if (sessionTurnChains.get(chainKey) === thisTurn) sessionTurnChains.delete(chainKey);
     }
     } finally {
       req.removeListener('close', onReqClose);

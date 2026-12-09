@@ -49,15 +49,16 @@
   animation: aeroFloatB 20s ease-in-out infinite;
 }
 
-/* Frosted crystal glass card — high opacity backing for >11:1 ink contrast */
+/* Frosted crystal glass card — high opacity backing for >11:1 ink contrast.
+   Avoids backdrop-filter on scrolled interior cards to prevent Chromium's GPU backdrop-tile bleed artifact (B-19). */
 .aero-glass {
+  position: relative;
+  isolation: isolate;
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.93) 0%,
-    rgba(244, 252, 255, 0.86) 100%
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(243, 251, 255, 0.92) 100%
   );
-  backdrop-filter: blur(18px) saturate(165%);
-  -webkit-backdrop-filter: blur(18px) saturate(165%);
   border: 1.5px solid rgba(110, 194, 238, 0.62);
   box-shadow:
     inset 0 1.5px 0 rgba(255, 255, 255, 0.98),
@@ -68,9 +69,9 @@
 }
 
 .aero-glass-subtle {
-  background: rgba(255, 255, 255, 0.78);
-  backdrop-filter: blur(14px) saturate(145%);
-  -webkit-backdrop-filter: blur(14px) saturate(145%);
+  position: relative;
+  isolation: isolate;
+  background: rgba(255, 255, 255, 0.88);
   border: 1px solid rgba(120, 198, 238, 0.52);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.95),
@@ -95,38 +96,38 @@
     0 4px 12px -2px rgba(4, 72, 124, 0.1);
 }
 
-/* Glossy Aqua gel primary button (high-contrast deep sky base) */
+/* Glossy Aqua gel primary button (solid >= 4.5:1 base fill; gloss sheen confined to top rim off text — C-11) */
 .aero-btn-primary {
   position: relative;
   overflow: hidden;
   color: #ffffff;
   font-weight: 700;
   border-radius: 9999px;
-  border: 1px solid #00589c;
-  background: linear-gradient(180deg, #27a4eb 0%, #0674c4 52%, #005ea8 100%);
+  border: 1px solid #004c8a;
+  background: linear-gradient(180deg, #0671c2 0%, #025ea8 58%, #004f8f 100%);
   box-shadow:
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.72),
-    0 6px 16px -4px rgba(0, 100, 178, 0.42);
-  text-shadow: 0 1px 1px rgba(0, 42, 78, 0.35);
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.52),
+    0 6px 16px -4px rgba(0, 88, 162, 0.42);
+  text-shadow: 0 1px 1px rgba(0, 32, 64, 0.3);
   transition: transform 150ms var(--ease-out), box-shadow 180ms ease, filter 180ms ease;
 }
 
 .aero-btn-primary::before {
   content: '';
   position: absolute;
-  inset: 2px 6px auto 6px;
-  height: 44%;
+  inset: 1px 12px auto 12px;
+  height: 4px;
   border-radius: 9999px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.48) 0%, rgba(255, 255, 255, 0.04) 100%);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 100%);
   pointer-events: none;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .aero-btn-primary:hover {
+  .aero-btn-primary:hover:not(:disabled) {
     filter: brightness(1.06);
     box-shadow:
-      inset 0 1.5px 0 rgba(255, 255, 255, 0.85),
-      0 10px 22px -4px rgba(0, 114, 202, 0.48);
+      inset 0 1.5px 0 rgba(255, 255, 255, 0.68),
+      0 10px 22px -4px rgba(0, 102, 184, 0.48);
   }
 }
 
@@ -134,34 +135,60 @@
   transform: scale(0.96);
 }
 
-/* Glossy eco-green button */
+/* Glossy eco-green button (solid >= 4.5:1 base fill; rim sheen off text — C-11) */
 .aero-btn-green {
   position: relative;
   overflow: hidden;
   color: #ffffff;
   font-weight: 700;
   border-radius: 9999px;
-  border: 1px solid #0f6834;
-  background: linear-gradient(180deg, #25b864 0%, #138846 54%, #0f7039 100%);
+  border: 1px solid #0b5a2d;
+  background: linear-gradient(180deg, #137d40 0%, #0e6b35 58%, #0a592b 100%);
   box-shadow:
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.65),
-    0 6px 16px -4px rgba(16, 128, 66, 0.38);
-  text-shadow: 0 1px 1px rgba(6, 56, 26, 0.35);
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.5),
+    0 6px 16px -4px rgba(12, 108, 54, 0.38);
+  text-shadow: 0 1px 1px rgba(4, 42, 20, 0.3);
   transition: transform 150ms var(--ease-out), filter 180ms ease;
 }
 
 .aero-btn-green::before {
   content: '';
   position: absolute;
-  inset: 2px 6px auto 6px;
-  height: 42%;
+  inset: 1px 12px auto 12px;
+  height: 4px;
   border-radius: 9999px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0.04) 100%);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0) 100%);
   pointer-events: none;
 }
 
 .aero-btn-green:active:not(:disabled) {
   transform: scale(0.96);
+}
+
+/* High-contrast readable disabled buttons (>= 4.5:1 dark slate on soft sky — C-16) */
+.aero-btn-primary:disabled,
+.aero-btn-green:disabled {
+  opacity: 1 !important;
+  background: #dcebf5 !important;
+  color: #294961 !important;
+  border-color: #96bad2 !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  cursor: not-allowed;
+}
+
+.aero-btn-primary:disabled::before,
+.aero-btn-green:disabled::before {
+  display: none;
+}
+
+.aero-btn-secondary:disabled {
+  opacity: 1 !important;
+  background: #e6f2f9 !important;
+  color: #3a5b73 !important;
+  border-color: #aac8dc !important;
+  box-shadow: none !important;
+  cursor: not-allowed;
 }
 
 /* Soft translucent secondary button */
@@ -295,6 +322,43 @@
   font-weight: 700;
 }
 
+.aero-student-bubble .aero-chat-prose .aero-chat-ul li::marker,
+.aero-student-bubble .aero-chat-prose .aero-chat-ol li::marker {
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.aero-student-bubble .aero-chat-prose .aero-chat-h2,
+.aero-student-bubble .aero-chat-prose .aero-chat-h3 {
+  color: #ffffff;
+}
+
+.aero-student-bubble .aero-chat-prose .aero-chat-hr {
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+}
+
+.aero-chat-prose .aero-chat-hr {
+  border: 0;
+  height: 1px;
+  margin: 0.75rem 0;
+  background: linear-gradient(90deg, transparent, rgba(14, 116, 178, 0.35), transparent);
+}
+
+.aero-chat-prose .aero-chat-blockquote {
+  margin: 0.6rem 0;
+  padding: 0.5rem 0.85rem;
+  border-left: 3.5px solid #0976c4;
+  border-radius: 0 12px 12px 0;
+  background: rgba(224, 244, 255, 0.65);
+  color: #0b3452;
+}
+
+.aero-student-bubble .aero-chat-prose .aero-chat-blockquote {
+  border-left-color: rgba(255, 255, 255, 0.85);
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
 .aero-code-card {
   background: linear-gradient(180deg, #0b2035 0%, #071728 100%);
   border: 1px solid rgba(102, 190, 238, 0.38);
@@ -305,14 +369,40 @@
 
 .aero-chat-prose .katex-display {
   margin: 0.75rem 0;
-  padding: 0.65rem 0.9rem;
+  padding: 0.65rem 0.9rem 0.75rem;
   max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
   -webkit-overflow-scrolling: touch;
   border-radius: 14px;
-  background: rgba(232, 248, 255, 0.65);
   border: 1px solid rgba(120, 198, 238, 0.45);
+  /* Pure CSS scroll-shadow cue (A-15): edge shadow appears automatically whenever equation overflows */
+  background-color: #ecf8ff;
+  background-image:
+    linear-gradient(to right, #ecf8ff 30%, rgba(236, 248, 255, 0)),
+    linear-gradient(to left, #ecf8ff 30%, rgba(236, 248, 255, 0)),
+    radial-gradient(farthest-side at 0 50%, rgba(5, 80, 138, 0.28), rgba(5, 80, 138, 0)),
+    radial-gradient(farthest-side at 100% 50%, rgba(5, 80, 138, 0.28), rgba(5, 80, 138, 0));
+  background-position: left center, right center, left center, right center;
+  background-repeat: no-repeat;
+  background-size: 28px 100%, 28px 100%, 14px 100%, 14px 100%;
+  background-attachment: local, local, scroll, scroll;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(6, 113, 194, 0.45) rgba(120, 198, 238, 0.18);
+}
+
+.aero-chat-prose .katex-display::-webkit-scrollbar {
+  height: 6px;
+}
+
+.aero-chat-prose .katex-display::-webkit-scrollbar-track {
+  background: rgba(120, 198, 238, 0.16);
+  border-radius: 9999px;
+}
+
+.aero-chat-prose .katex-display::-webkit-scrollbar-thumb {
+  background: rgba(6, 113, 194, 0.48);
+  border-radius: 9999px;
 }
 
 .aero-chat-prose .katex-display > .katex {

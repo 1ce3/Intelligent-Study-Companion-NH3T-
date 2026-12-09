@@ -75,8 +75,8 @@ export const GuestChatView: React.FC = () => {
         </button>
       </section>
 
-      <section className={`${tc.card} p-5 space-y-4 min-h-[360px] flex flex-col justify-between`}>
-        <div className="space-y-3 overflow-y-auto max-h-[50vh]">
+      <section className={`${tc.card} p-4 sm:p-5 space-y-4 flex flex-col justify-between`}>
+        <div className="space-y-3 aero-guest-chat-pane">
           {messages.length === 0 && (
             <div className={`${tc.cardSoft} p-5 text-center space-y-2`}>
               <p className="font-bold text-sm">Ask any question to get started</p>
@@ -92,12 +92,21 @@ export const GuestChatView: React.FC = () => {
             >
               <div
                 className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap ${
-                  m.role === 'user' ? tc.btnPrimary : tc.cardSoft
+                  m.role === 'user' ? tc.btnPrimary : `${tc.cardSoft} aero-chat-prose`
                 }`}
               >
                 {m.role === 'assistant' ? renderInlineMarkdown(m.text) : m.text}
               </div>
-              {m.route && <span className={`text-[10px] mt-1 px-1 ${tc.muted}`}>{m.route}</span>}
+              {m.route && (
+                <span
+                  tabIndex={0}
+                  title={`Model details: ${m.route}`}
+                  aria-label={`Model details: ${m.route}`}
+                  className={`text-[11px] mt-1 px-1 cursor-help ${tc.muted}`}
+                >
+                  Details
+                </span>
+              )}
             </div>
           ))}
           {busy && <p className={`text-xs ${tc.muted}`}>Thinking…</p>}
@@ -122,7 +131,7 @@ export const GuestChatView: React.FC = () => {
             <button
               type="submit"
               disabled={!draft.trim() || busy}
-              className={`${tc.btnPrimary} hit-target px-4 py-3 text-sm inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
+              className={`${tc.btnPrimary} hit-target px-4 py-3 text-sm inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-65 disabled:cursor-not-allowed`}
             >
               <span>Send</span>
               <Send size={15} aria-hidden="true" />
@@ -146,9 +155,9 @@ export const GuestChatView: React.FC = () => {
             <button
               type="button"
               onClick={exitGuestMode}
-              className="inline-flex items-center gap-1 font-bold underline cursor-pointer"
+              className="hit-target min-h-[44px] px-3 py-2 inline-flex items-center gap-1.5 font-bold underline underline-offset-4 cursor-pointer"
             >
-              <ArrowLeft size={13} aria-hidden="true" />
+              <ArrowLeft size={14} aria-hidden="true" />
               Back to Sign in
             </button>
           </div>

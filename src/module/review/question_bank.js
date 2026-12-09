@@ -150,10 +150,60 @@ function maskConceptInStem(title, theory) {
 /**
  * Extracts explicit "Term is/là/means/: Definition" facts from uploaded source chunk text (EN + VI, 0 LLM tokens).
  */
+/**
+ * "Decomposition means splitting…" -> "splitting…" (and "An algorithm is a list…" -> "a list…") so an MCQ
+ * option never repeats the concept name it is testing. Returns '' when the sentence does not open with the concept.
+ */
+export function predicateOf(title, sentence) {
+  const titleWords = new Set(tokenizeUnicode(foldVietnamese(title), { minLen: 2 }));
+  const words = String(sentence || '').trim().split(/\s+/);
+  let i = 0;
+  while (i < words.length && i < 6) {
+    const w = foldVietnamese(words[i]).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+    if (/^(?:a|an|the|mot|cac)$/.test(w) || [...titleWords].some((t) => w && (w.startsWith(t) || t.startsWith(w)))) i += 1;
+    else break;
+  }
+  if (i === 0) return '';
+  let rest = words.slice(i).join(' ');
+  rest = rest.replace(/^(?:is defined as|refers to|is|are|means|là|được định nghĩa là)\s+/iu, '').replace(/^[:–—-]\s*/, '');
+  return rest.length >= 12 ? rest : '';
+}
+
+/** Heading line ("1. Decomposition", "Pattern Recognition") paired with the next line that explains it. */
+function extractHeadingFacts(raw, seen, stopWords) {
+  const facts = [];
+  let heading = null;
+  for (const line of String(raw || '').normalize('NFC').replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean)) {
+    const words = line.split(/\s+/);
+    if (words.length <= 6 && !/[.!?:;,]$/.test(line) && /^(?:\d+[.)]\s*)?\p{Lu}/u.test(line)) {
+      heading = stripHeadingPrefix(line);
+      continue;
+    }
+    if (!heading) continue;
+    const key = normalizeKey(heading);
+    const headWords = tokenizeUnicode(foldVietnamese(heading), { minLen: 3 }).filter((w) => !stopWords.has(w));
+    const opening = foldVietnamese(line.split(/\s+/).slice(0, 4).join(' ')).toLowerCase();
+    const answer = predicateOf(heading, line);
+    if (key && !seen.has(key) && headWords.some((w) => opening.includes(w)) && answer) {
+      seen.add(key);
+      facts.push({ title: heading, theory: line, answer });
+    }
+    heading = null; // only the first line under a heading is its definition
+  }
+  return facts;
+}
+
 export function extractFactsFromSourceChunks(sourceChunks = [], maxFacts = 18) {
   const facts = [];
   const seen = new Set();
   const stopWords = combinedStopWords();
+  for (const ch of Array.isArray(sourceChunks) ? sourceChunks : []) {
+    for (const f of extractHeadingFacts(ch?.content_text || ch?.excerpt || ch?.text || '', seen, stopWords)) {
+      if (facts.length >= maxFacts) break;
+      facts.push({ ...f, formula: null, lesson_id: ch.lesson_id || null, source_file: ch.file_name || ch.file || null, page: ch.page_number || ch.page || null, origin: 'source_chunk' });
+    }
+  }
+  const headingKeys = [...seen];
 
   // Matches e.g. "Recursion is a method...", "Đệ quy là kỹ thuật...", "Base case: the stopping condition..."
   const defLineRe = /^([A-ZÀ-Ỹ][\p{L}\p{N}\s\-\/()]{2,48}?)\s*(?::|—|–|\s+(?:is|are|refers to|means|is defined as|là|được định nghĩa là|dùng để|biểu diễn)\s+)\s*(.{22,260})$/iu;
@@ -161,6 +211,7 @@ export function extractFactsFromSourceChunks(sourceChunks = [], maxFacts = 18) {
   const genericHeadings = new Set([
     'khai niem', 'tinh chat', 'muc dich', 'dac diem', 'vi du', 'chieu', 'phuong', 'do lon', 'diem dat', 'chu y', 'nhan xet', 'ket luan',
     'example', 'note', 'summary', 'definition', 'property', 'properties', 'purpose', 'overview', 'conclusion', 'remark',
+    'key idea', 'key ideas', 'takeaway', 'key takeaway', 'y chinh', 'tom tat',
   ]);
   for (const ch of Array.isArray(sourceChunks) ? sourceChunks : []) {
     const raw = String(ch?.content_text || ch?.excerpt || ch?.text || '');
@@ -178,6 +229,10 @@ export function extractFactsFromSourceChunks(sourceChunks = [], maxFacts = 18) {
       if (!words.length) continue;
       const key = normalizeKey(title);
       if (!key || genericHeadings.has(key) || seen.has(key)) continue;
+      // "1. Decomposition\nDecomposition means…" joins into "Decomposition Decomposition means…": already taken by the heading pass
+      if (headingKeys.some((h) => key.startsWith(h))) continue;
+      // Document header like "CSC10014 Sample Lecture: …" (course code token), not a concept
+      if (/\b(?=[\p{L}]*\d)(?=\d*[\p{L}])[\p{L}\d]{5,}\b/u.test(title) && /\d{3,}/.test(title)) continue;
       seen.add(key);
 
       // Detect inline formula like F = ma or O(n log n)

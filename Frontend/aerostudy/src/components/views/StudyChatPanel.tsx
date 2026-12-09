@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import * as Popover from '@radix-ui/react-popover';
 import { motion } from 'motion/react';
 import {
@@ -18,11 +19,19 @@ import {
   History,
   Folder,
   Sparkles,
+  Square,
+  RotateCcw,
+  Brain,
+  Layers,
+  GraduationCap,
+  Info,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
 import { Api } from '../../api/client';
 import { getThemeClasses } from '../../utils/themeTokens';
-import { ChatTextSegment } from '../chat/ChatMessageContent';
+import { ChatRichMessage, detectContentLang } from '../chat/ChatMessageContent';
 import type {
   ChatInlineFlashcards,
   ChatInlineQuiz,
@@ -31,6 +40,7 @@ import type {
   ChatVisual,
 } from '../../data/mockStudyData';
 import { ThemeIcon } from '../icons/ThemeIcons';
+import { SpeakButton } from '../common/SpeakButton';
 
 const ConceptChipPopover: React.FC<{
   conceptKey: string;
@@ -43,11 +53,13 @@ const ConceptChipPopover: React.FC<{
     concepts,
     saveConceptToNotes,
     walkThroughConcept,
+    rateConcept,
     playClick,
     advanceTutorialIfStep,
     tutorialActive,
   } = useStudy();
   const [open, setOpen] = useState(false);
+  const [rated, setRated] = useState<'helpful' | null>(null);
   const lastToggleAtRef = useRef(0);
   const tc = getThemeClasses(activeTheme);
   const def = concepts[conceptKey];
@@ -136,6 +148,35 @@ const ConceptChipPopover: React.FC<{
             >
               <Compass size={14} aria-hidden="true" />
               Walk me through it
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-black/10">
+            <button
+              type="button"
+              aria-pressed={rated === 'helpful'}
+              onClick={() => {
+                playClick('click');
+                setRated('helpful');
+                void rateConcept(conceptKey, 'helpful');
+              }}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold cursor-pointer transition ${
+                rated === 'helpful' ? tc.badgeSuccess : `${tc.btnSecondary}`
+              }`}
+            >
+              <ThumbsUp size={12} aria-hidden="true" />
+              <span>{rated === 'helpful' ? 'Marked helpful' : 'Helpful'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                playClick('click');
+                setOpen(false);
+                void rateConcept(conceptKey, 'not_a_concept');
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold text-[#991b1b] bg-[#fee2e2]/85 hover:bg-[#fee2e2] border border-[#fca5a5] cursor-pointer transition"
+            >
+              <ThumbsDown size={12} aria-hidden="true" />
+              <span>Not a concept (hide)</span>
             </button>
           </div>
           <Popover.Arrow className="fill-current opacity-20" />
@@ -428,7 +469,11 @@ export const StudyChatPanel: React.FC = () => {
     updateChecklistStep,
     confirmSessionGoal,
     sendMessage,
+    stopGenerating,
+    retryLastReply,
+    startFeynmanCheck,
     rateMessage,
+    rateConcept,
     openCitation,
     setReadingDrawerOpen,
     addCustomNote,
@@ -439,24 +484,137 @@ export const StudyChatPanel: React.FC = () => {
   } = useStudy();
 
   const [draft, setDraft] = useState('');
+  const [expandedStudentMsgs, setExpandedStudentMsgs] = useState<Record<string, boolean>>({});
   const [historyOpen, setHistoryOpen] = useState(false);
   const [folderDraft, setFolderDraft] = useState('');
+  const [selectionPill, setSelectionPill] = useState<{
+    text: string;
+    top: number;
+    left: number;
+    placeAbove: boolean;
+  } | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const selectionPillRef = useRef<HTMLDivElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const tc = getThemeClasses(activeTheme);
   const enabledFileCount = activeCourse ? activeCourse.files.filter((f) => f.enabled).length : 0;
 
+  const prevMsgCountRef = useRef(activeCourse?.messages.length ?? 0);
+
   useEffect(() => {
-    endRef.current?.scrollIntoView({
-      behavior: reducedMotion ? 'auto' : 'smooth',
-      block: 'nearest',
-    });
+    const container = messagesContainerRef.current;
+    const msgCount = activeCourse?.messages.length ?? 0;
+    const addedOrTyping = msgCount > prevMsgCountRef.current || isTyping;
+    prevMsgCountRef.current = msgCount;
+    if (!container) return;
+
+    // On desktop/tablet where the pane is internally scrollable, scroll ONLY inside the pane
+    // so the outer page never slips the course title half-under the sticky header (B-09).
+    const style = window.getComputedStyle(container);
+    const isInternalScroll =
+      (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
+      container.scrollHeight > container.clientHeight + 2;
+
+    if (isInternalScroll) {
+      container.scrollTo({
+        top: container.scrollHeight,
+        behavior: reducedMotion ? 'auto' : 'smooth',
+      });
+    } else if (addedOrTyping) {
+      endRef.current?.scrollIntoView({
+        behavior: reducedMotion ? 'auto' : 'smooth',
+        block: 'nearest',
+      });
+    }
   }, [activeCourse?.messages.length, isTyping, reducedMotion]);
+
+  // Item #16: Manual text-selection floating pill inside assistant bubbles
+  const clearSelectionPill = (clearNative = false) => {
+    setSelectionPill(null);
+    if (clearNative && typeof window !== 'undefined') {
+      window.getSelection()?.removeAllRanges();
+    }
+  };
+
+  const evaluateAssistantSelection = () => {
+    if (typeof window === 'undefined') return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || sel.rangeCount === 0) {
+      setSelectionPill(null);
+      return;
+    }
+    const text = sel.toString().replace(/\s+/g, ' ').trim();
+    if (text.length < 2 || text.length > 500) {
+      setSelectionPill(null);
+      return;
+    }
+    const findBubble = (node: Node | null): HTMLElement | null => {
+      let el: Node | null = node;
+      while (el) {
+        if (el instanceof HTMLElement && el.dataset.assistantBubble === 'true') return el;
+        el = el.parentNode;
+      }
+      return null;
+    };
+    const anchorBubble = findBubble(sel.anchorNode);
+    const focusBubble = findBubble(sel.focusNode);
+    if (!anchorBubble || !focusBubble) {
+      setSelectionPill(null);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    const rect = range.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) {
+      setSelectionPill(null);
+      return;
+    }
+    const vw = window.innerWidth;
+    const centerX = rect.left + rect.width / 2;
+    const halfMargin = Math.min(220, vw / 2 - 8);
+    const clampedLeft = vw < 520 ? vw / 2 : Math.max(halfMargin, Math.min(vw - halfMargin, centerX));
+    const placeAbove = rect.top > 136;
+    const top = placeAbove
+      ? Math.max(120, rect.top - 10)
+      : Math.min(window.innerHeight - 96, Math.max(76, rect.bottom + 10));
+    setSelectionPill({ text, top, left: clampedLeft, placeAbove });
+  };
+
+  useEffect(() => {
+    if (!selectionPill) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        clearSelectionPill(true);
+      }
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (selectionPillRef.current && target && selectionPillRef.current.contains(target)) {
+        return;
+      }
+      setSelectionPill(null);
+    };
+    const onViewportChange = () => setSelectionPill(null);
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('resize', onViewportChange);
+    window.addEventListener('scroll', onViewportChange, { passive: true });
+    const container = messagesContainerRef.current;
+    container?.addEventListener('scroll', onViewportChange, { passive: true });
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('resize', onViewportChange);
+      window.removeEventListener('scroll', onViewportChange);
+      container?.removeEventListener('scroll', onViewportChange);
+    };
+  }, [selectionPill]);
 
   if (!activeCourse) return null;
 
   const latestCompanionId = [...activeCourse.messages]
     .reverse()
     .find((m) => m.sender === 'companion')?.id;
+  const hasReasoningModel = models.some((m) => m.id === 'reasoning');
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -465,26 +623,22 @@ export const StudyChatPanel: React.FC = () => {
     setDraft('');
   };
 
-  const renderSegment = (seg: ChatSegment, idx: number) => {
-    if (seg.type === 'concept' && seg.conceptKey) {
-      return <ConceptChipPopover key={idx} conceptKey={seg.conceptKey} label={seg.content} inline />;
-    }
-    if (seg.type === 'citation' && seg.citationId) {
-      return (
-        <button
-          key={idx}
-          type="button"
-          onClick={() => openCitation(seg.citationId!)}
-          className={tc.citationPill}
-          title="Open highlighted passage in your class reading"
-        >
-          <BookOpenCheck size={12} aria-hidden="true" />
-          <span>{seg.content}</span>
-        </button>
-      );
-    }
-    return <ChatTextSegment key={idx} text={seg.content} />;
-  };
+  const renderConceptLeaf = (conceptKey: string, label: string, reactKey: string) => (
+    <ConceptChipPopover key={reactKey} conceptKey={conceptKey} label={label} inline />
+  );
+
+  const renderCitationLeaf = (seg: ChatSegment, reactKey: string) => (
+    <button
+      key={reactKey}
+      type="button"
+      onClick={() => seg.citationId && openCitation(seg.citationId)}
+      className={tc.citationPill}
+      title="Open highlighted passage in your class reading"
+    >
+      <BookOpenCheck size={12} aria-hidden="true" />
+      <span>{seg.content}</span>
+    </button>
+  );
 
   return (
     <div className="space-y-4 min-w-0 w-full">
@@ -653,9 +807,13 @@ export const StudyChatPanel: React.FC = () => {
         </section>
       )}
 
-      {/* Chat Messages Container */}
+      {/* Chat Messages Container (single page scroll below 768px or <= 540px height) */}
       <div
-        className={`${tc.card} p-4 sm:p-6 space-y-5 min-h-[340px] max-h-[calc(100vh-340px)] overflow-y-auto`}
+        ref={messagesContainerRef}
+        onMouseUp={() => window.setTimeout(evaluateAssistantSelection, 10)}
+        onKeyUp={() => window.setTimeout(evaluateAssistantSelection, 10)}
+        onTouchEnd={() => window.setTimeout(evaluateAssistantSelection, 20)}
+        className={`${tc.card} aero-chat-messages-pane p-4 sm:p-6 space-y-5`}
         aria-live="polite"
         aria-label="Study conversation"
       >
@@ -675,6 +833,12 @@ export const StudyChatPanel: React.FC = () => {
           const isStudent = msg.sender === 'student';
           const plainText = msg.segments.map((s) => s.content).join('');
           const bookmarked = isBookmarked('answer', msg.id);
+          const isMissingPlaceholder =
+            !isStudent &&
+            (msg.id.endsWith('-missing') ||
+              /^No answer was saved for this question yet\b/i.test(plainText.trim()));
+          const isLongStudentMsg = isStudent && plainText.length > 500;
+          const isStudentExpanded = Boolean(expandedStudentMsgs[msg.id]);
 
           return (
             <motion.div
@@ -687,7 +851,7 @@ export const StudyChatPanel: React.FC = () => {
               <div
                 className={`max-w-full sm:max-w-[85ch] min-w-0 ${
                   isStudent
-                    ? 'rounded-3xl rounded-br-md px-4 py-3 text-white bg-gradient-to-b from-[#1e96e0] to-[#0569b8] shadow-md'
+                    ? 'aero-student-bubble rounded-3xl rounded-br-md px-4 py-3 text-white bg-gradient-to-b from-[#1e96e0] to-[#0569b8] shadow-md'
                     : `${tc.cardSoft} px-4 sm:px-5 py-4 space-y-3 w-full`
                 }`}
               >
@@ -728,9 +892,48 @@ export const StudyChatPanel: React.FC = () => {
                   </div>
                 )}
 
-                <div className="aero-chat-prose text-sm sm:text-base leading-relaxed min-w-0 break-words">
-                  {msg.segments.map((seg, i) => renderSegment(seg, i))}
+                <div className={isLongStudentMsg && !isStudentExpanded ? 'relative max-h-44 overflow-hidden' : undefined}>
+                  <div
+                    data-assistant-bubble={!isStudent ? 'true' : undefined}
+                    lang={detectContentLang(plainText)}
+                    className="aero-chat-prose text-sm sm:text-base leading-relaxed min-w-0 break-words"
+                  >
+                    <ChatRichMessage
+                      segments={msg.segments}
+                      renderConcept={renderConceptLeaf}
+                      renderCitation={renderCitationLeaf}
+                    />
+                  </div>
+                  {isLongStudentMsg && !isStudentExpanded && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[#0569b8] via-[#0569b8]/85 to-transparent"
+                    />
+                  )}
                 </div>
+
+                {isLongStudentMsg && (
+                  <button
+                    type="button"
+                    aria-expanded={isStudentExpanded}
+                    onClick={() =>
+                      setExpandedStudentMsgs((prev) => ({ ...prev, [msg.id]: !isStudentExpanded }))
+                    }
+                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-white/95 underline underline-offset-4 hover:text-white cursor-pointer"
+                  >
+                    {isStudentExpanded ? (
+                      <>
+                        <ChevronUp size={13} aria-hidden="true" />
+                        <span>Show less</span>
+                      </>
+                    ) : (
+                      <>
+                        <ChevronDown size={13} aria-hidden="true" />
+                        <span>Show more</span>
+                      </>
+                    )}
+                  </button>
+                )}
 
                 {/* A3 Visuals */}
                 {msg.visuals && msg.visuals.length > 0 && (
@@ -790,7 +993,7 @@ export const StudyChatPanel: React.FC = () => {
                 )}
 
                 {/* Socratic Ladder Quick Actions (Coach Mode, latest reply) */}
-                {!isStudent && msg.mode === 'coach' && msg.id === latestCompanionId && !isTyping && (
+                {!isStudent && !isMissingPlaceholder && msg.mode === 'coach' && msg.id === latestCompanionId && !isTyping && (
                   <div className="flex flex-wrap items-center gap-1.5 pt-1" role="group" aria-label="Socratic coaching actions">
                     <button
                       type="button"
@@ -839,28 +1042,119 @@ export const StudyChatPanel: React.FC = () => {
                   <div className="flex flex-wrap items-center gap-2 pt-1" aria-label="Tap a key term to explore">
                     <span className={`text-xs font-bold ${tc.muted}`}>Key ideas:</span>
                     {msg.concepts.map((key, cIdx) => (
-                      <ConceptChipPopover
+                      <span
                         key={key}
-                        conceptKey={key}
-                        label={key}
-                        inline={false}
-                        tourTarget={msg.id === latestCompanionId && cIdx === 0 ? 'first-concept-chip' : undefined}
-                      />
+                        className="inline-flex items-center gap-0.5 rounded-full bg-white/70 border border-[#72c6f4]/55 pr-1"
+                      >
+                        <ConceptChipPopover
+                          conceptKey={key}
+                          label={key}
+                          inline={false}
+                          tourTarget={msg.id === latestCompanionId && cIdx === 0 ? 'first-concept-chip' : undefined}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClick('click');
+                            void rateConcept(key, 'not_a_concept');
+                          }}
+                          aria-label={`Not a concept — hide "${key}"`}
+                          title="Not a concept (hide)"
+                          className="w-6 h-6 rounded-full inline-flex items-center justify-center text-[#52606d] hover:text-[#991b1b] hover:bg-[#fee2e2] cursor-pointer transition"
+                        >
+                          <X size={12} aria-hidden="true" />
+                        </button>
+                      </span>
                     ))}
                   </div>
                 )}
 
-                {!isStudent && (
+                {/* Item #18 & D-07: Chat flow controls under latest finished assistant reply (interrupted placeholders show ONLY Retry) */}
+                {!isStudent && (msg.id === latestCompanionId || isMissingPlaceholder) && !isTyping && (
+                  <div
+                    role="group"
+                    aria-label="Follow-up study actions"
+                    data-tour="chat-flow-controls"
+                    className="flex flex-wrap items-center gap-2 pt-2 border-t border-black/10"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playClick('click');
+                        retryLastReply();
+                      }}
+                      className={`${tc.btnSecondary} inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold cursor-pointer`}
+                    >
+                      <RotateCcw size={13} aria-hidden="true" />
+                      <span>Retry</span>
+                    </button>
+                    {!isMissingPlaceholder && hasReasoningModel && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClick('click');
+                          retryLastReply('reasoning');
+                        }}
+                        className={`${tc.btnSecondary} inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold cursor-pointer`}
+                      >
+                        <Brain size={13} aria-hidden="true" />
+                        <span>Try Reasoning</span>
+                      </button>
+                    )}
+                    {!isMissingPlaceholder && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClick('click');
+                          sendMessage('Make 3 flashcards from your last answer.');
+                        }}
+                        className={`${tc.btnPrimary} inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold cursor-pointer`}
+                      >
+                        <Layers size={13} aria-hidden="true" />
+                        <span>Make 3 Flashcards</span>
+                      </button>
+                    )}
+                    {!isMissingPlaceholder && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playClick('pop');
+                          const topic = msg.concepts?.[0] || activeChecklist?.goalTitle || activeCourse.title;
+                          startFeynmanCheck(topic);
+                        }}
+                        className={`${tc.btnGreen} inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold cursor-pointer`}
+                      >
+                        <GraduationCap size={13} aria-hidden="true" />
+                        <span>Feynman Check</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {!isStudent && !isMissingPlaceholder && (
                   <div
                     className="flex flex-wrap items-center gap-2 pt-1"
                     data-tour={msg.id === latestCompanionId ? 'chat-feedback-actions' : undefined}
                   >
+                    <SpeakButton text={plainText} label="Listen" />
+
                     <button
                       type="button"
                       data-tour={msg.id === latestCompanionId ? 'message-save-note-btn' : undefined}
                       onClick={() => {
-                        const title = msg.concepts?.[0] || `${activeCourse.code} Study Note`;
-                        addCustomNote(title, plainText.slice(0, 260), 'Saved from Study Chat');
+                        const firstSnippet = plainText
+                          .replace(/```[\s\S]*?```/g, ' ')
+                          .replace(/^[#>*\-\s]+/gm, '')
+                          .replace(/[*_`]/g, '')
+                          .replace(/\s+/g, ' ')
+                          .trim();
+                        const fallbackTitle =
+                          firstSnippet.length > 52
+                            ? `${firstSnippet.slice(0, 50).replace(/\s+\S*$/, '').trim()}…`
+                            : firstSnippet || `${activeCourse.title} Note`;
+                        const title = msg.concepts?.[0] || fallbackTitle;
+                        // Whole answer, Markdown kept: the Bookmarks card renders it (server caps notes at 10k chars)
+                        addCustomNote(title, plainText.slice(0, 10000), 'Saved from Study Chat');
                       }}
                       className={`${tc.btnSecondary} inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer`}
                     >
@@ -877,7 +1171,7 @@ export const StudyChatPanel: React.FC = () => {
                           'answer',
                           msg.id,
                           {
-                            title: msg.concepts?.[0] || `${activeCourse.code} Companion Answer`,
+                            title: msg.concepts?.[0] || `${activeCourse.title} Companion Answer`,
                             preview: plainText.slice(0, 320),
                           },
                           activeCourse.title
@@ -917,10 +1211,13 @@ export const StudyChatPanel: React.FC = () => {
                     </button>
                     {msg.routeInfo && (
                       <span
-                        title={`Route: ${msg.routeInfo.route}${msg.routeInfo.fallback_used ? ' (fallback)' : ''}`}
-                        className={`${tc.badge} px-2 py-0.5 text-[10px] ml-auto`}
+                        tabIndex={0}
+                        title={`Model details: ${msg.routeInfo.route} · ${msg.routeInfo.model}${msg.routeInfo.fallback_used ? ' (fallback)' : ''}`}
+                        aria-label={`Model details: ${msg.routeInfo.route}, ${msg.routeInfo.model}`}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold ml-auto cursor-help ${tc.muted} hover:bg-black/5`}
                       >
-                        {msg.routeInfo.route} · {msg.routeInfo.model}
+                        <Info size={12} aria-hidden="true" />
+                        <span>Details</span>
                       </span>
                     )}
                   </div>
@@ -934,32 +1231,113 @@ export const StudyChatPanel: React.FC = () => {
         })}
 
         {isTyping && (
-          <div className={`${tc.cardSoft} inline-flex items-center gap-2.5 px-4 py-3 text-sm font-medium`}>
+          <div className={`${tc.cardSoft} inline-flex flex-wrap items-center gap-3 px-4 py-3 text-sm font-medium`}>
             <ThemeIcon theme={activeTheme} name="sparkle" size={16} />
             <span>{enabledFileCount > 0 ? 'Checking your class notes…' : 'Thinking…'}</span>
+            <button
+              type="button"
+              onClick={() => {
+                playClick('click');
+                stopGenerating();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-[#fee2e2] text-[#991b1b] border border-[#fca5a5] hover:bg-[#fecaca] cursor-pointer transition"
+            >
+              <Square size={11} className="fill-current" aria-hidden="true" />
+              <span>Stop</span>
+            </button>
           </div>
         )}
         <div ref={endRef} />
       </div>
 
-      {/* Starter prompts + Composer */}
-      <div data-tour="chat-ask-area" className="space-y-3">
-        <div className="flex flex-wrap gap-2" aria-label="Quick question ideas">
-          {activeCourse.starterPrompts.map((prompt, pIdx) => (
+      {/* Item #16: Floating manual text-selection action pill for assistant replies (portaled to body to avoid fixed-position ancestor traps) */}
+      {selectionPill &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={selectionPillRef}
+            role="toolbar"
+            aria-label="Actions for selected text"
+            data-selection-popover="true"
+            style={{
+              top: `${selectionPill.top}px`,
+              left: `${selectionPill.left}px`,
+              transform: selectionPill.placeAbove ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
+            }}
+            className={`fixed z-[75] ${tc.popover} w-max max-w-[calc(100vw-1rem)] px-2.5 py-1.5 flex flex-wrap items-center justify-center gap-1.5 shadow-xl`}
+          >
             <button
-              key={prompt}
               type="button"
-              disabled={isTyping}
-              data-tour={pIdx === 0 ? 'suggested-prompt-0' : undefined}
-              onClick={() => sendMessage(prompt)}
-              className={`${tc.btnSecondary} px-3.5 py-2 text-xs sm:text-sm text-left max-w-full whitespace-normal cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`}
+              onClick={() => {
+                const sel = selectionPill.text;
+                playClick('click');
+                clearSelectionPill(true);
+                sendMessage(`Explain "${sel}" simply with an example.`);
+              }}
+              className={`${tc.btnPrimary} px-2.5 py-1 text-xs font-bold inline-flex items-center gap-1 cursor-pointer`}
             >
-              {prompt}
+              <Sparkles size={12} aria-hidden="true" />
+              <span>Explain</span>
             </button>
-          ))}
-        </div>
+            <button
+              type="button"
+              onClick={() => {
+                const sel = selectionPill.text;
+                playClick('pop');
+                addCustomNote(sel.slice(0, 60), sel, 'Chat selection');
+                clearSelectionPill(true);
+              }}
+              className={`${tc.btnGreen} px-2.5 py-1 text-xs font-bold inline-flex items-center gap-1 cursor-pointer`}
+            >
+              <BookmarkPlus size={12} aria-hidden="true" />
+              <span>Save to Bookmarks</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const sel = selectionPill.text;
+                playClick('click');
+                clearSelectionPill(true);
+                sendMessage(`Make one flashcard for "${sel}".`);
+              }}
+              className={`${tc.btnSecondary} px-2.5 py-1 text-xs font-bold inline-flex items-center gap-1 cursor-pointer`}
+            >
+              <span>Make Flashcard</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => clearSelectionPill(true)}
+              aria-label="Close selection toolbar"
+              className="w-7 h-7 rounded-full hover:bg-black/8 inline-flex items-center justify-center cursor-pointer"
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>,
+          document.body,
+        )}
 
-        <form onSubmit={handleSubmit} className={`${tc.card} p-3.5 sm:p-4 space-y-3`}>
+      {/* Starter prompts */}
+      <div className="flex flex-wrap gap-2" aria-label="Quick question ideas">
+        {activeCourse.starterPrompts.map((prompt, pIdx) => (
+          <button
+            key={prompt}
+            type="button"
+            disabled={isTyping}
+            data-tour={pIdx === 0 ? 'suggested-prompt-0' : undefined}
+            onClick={() => sendMessage(prompt)}
+            className={`${tc.btnSecondary} px-3.5 py-2 text-xs sm:text-sm text-left max-w-full whitespace-normal cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`}
+          >
+            {prompt}
+          </button>
+        ))}
+      </div>
+
+      {/* Composer (direct child of StudyChatPanel so sticky bottom dock works across full mobile scroll) */}
+      <form
+        data-tour="chat-ask-area"
+        onSubmit={handleSubmit}
+        className={`${tc.card} aero-mobile-composer-dock p-3 sm:p-4 space-y-2.5 sm:space-y-3`}
+      >
           <label htmlFor="study-chat-input" className="sr-only">
             Ask a question about {activeCourse.title}
           </label>
@@ -978,15 +1356,42 @@ export const StudyChatPanel: React.FC = () => {
               placeholder={`Ask anything about ${activeCourse.title}…`}
               className={`${tc.input} flex-1 min-w-0 px-3.5 py-2.5 text-base resize-none focus:outline-none`}
             />
-            <button
-              type="submit"
-              disabled={!draft.trim() || isTyping}
-              className={`${tc.btnPrimary} hit-target px-5 py-3 inline-flex items-center gap-2 text-sm sm:text-base cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`}
-            >
-              <span>Ask</span>
-              <Send size={16} aria-hidden="true" />
-            </button>
+            {isTyping ? (
+              <button
+                type="button"
+                onClick={() => {
+                  playClick('click');
+                  stopGenerating();
+                }}
+                className="hit-target px-5 py-3 rounded-full inline-flex items-center gap-2 text-sm sm:text-base font-bold bg-[#fee2e2] text-[#991b1b] border border-[#f87171] hover:bg-[#fecaca] shadow-sm cursor-pointer transition"
+              >
+                <Square size={14} className="fill-current" aria-hidden="true" />
+                <span>Stop</span>
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!draft.trim()}
+                className={`${tc.btnPrimary} hit-target px-5 py-3 inline-flex items-center gap-2 text-sm sm:text-base cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`}
+              >
+                <span>Ask</span>
+                <Send size={16} aria-hidden="true" />
+              </button>
+            )}
           </div>
+
+          {draft.length > 2000 && (
+            <div className="flex items-center justify-between gap-2 px-1 text-xs font-semibold tabular-nums" aria-live="polite">
+              <span className={draft.length > 4500 ? 'text-[#b45309]' : tc.muted}>
+                {draft.length > 4500
+                  ? 'Very long message — shorter questions get faster, clearer answers.'
+                  : 'Long message'}
+              </span>
+              <span className={draft.length > 4500 ? 'text-[#b45309] font-bold' : tc.muted}>
+                {draft.length.toLocaleString()} characters
+              </span>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <div className="flex flex-wrap items-center gap-2" role="group" aria-label="How should Study Companion reply?">
@@ -1042,7 +1447,6 @@ export const StudyChatPanel: React.FC = () => {
             </div>
           </div>
         </form>
-      </div>
     </div>
   );
 };

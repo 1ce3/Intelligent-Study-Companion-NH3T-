@@ -1,7 +1,19 @@
-import React, { useState } from 'react';
-import { Plus, Bookmark, Trash2, MessageSquare, FileText, Layers, CheckCircle2, Globe } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import {
+  Plus,
+  Bookmark,
+  Trash2,
+  MessageSquare,
+  FileText,
+  Layers,
+  CheckCircle2,
+  Globe,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
 import { getThemeClasses } from '../../utils/themeTokens';
+import { ChatTextSegment, detectContentLang } from '../chat/ChatMessageContent';
 import type { BookmarkView } from '../../data/mockStudyData';
 
 type FilterKind = 'all' | 'note' | BookmarkView['kind'];
@@ -23,6 +35,7 @@ export const NotesPanel: React.FC = () => {
     bookmarks,
     removeBookmark,
     addCustomNote,
+    deleteNote,
     setCourseTab,
     playClick,
   } = useStudy();
@@ -30,6 +43,13 @@ export const NotesPanel: React.FC = () => {
   const [filter, setFilter] = useState<FilterKind>('all');
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const noteTitleRef = useRef<HTMLInputElement | null>(null);
+
+  const toggleExpand = (id: string) => {
+    playClick('click');
+    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
 
   const tc = getThemeClasses(activeTheme);
   if (!activeCourse) return null;
@@ -49,7 +69,7 @@ export const NotesPanel: React.FC = () => {
       body: n.body,
       meta: n.source,
       date: n.savedAt,
-      removable: false,
+      removable: true,
       url: undefined as string | undefined,
     })),
     ...courseBookmarks.map((b) => ({
@@ -81,6 +101,8 @@ export const NotesPanel: React.FC = () => {
     addCustomNote(title, body);
     setTitle('');
     setBody('');
+    // Keep keyboard focus inside the form rather than letting it drop to <body> when submit disables (C-02/C-22)
+    window.requestAnimationFrame(() => noteTitleRef.current?.focus());
   };
 
   const kindIcon = (kind: FilterKind) => {
@@ -132,7 +154,7 @@ export const NotesPanel: React.FC = () => {
           <div className={`${tc.card} p-7 text-center space-y-3`}>
             <p className="font-bold text-base">
               {filter === 'all'
-                ? `No bookmarks in ${activeCourse.code} yet.`
+                ? `No bookmarks in ${activeCourse.title} yet.`
                 : `No ${FILTERS.find((x) => x.id === filter)?.label.toLowerCase()} bookmarked yet.`}
             </p>
             <p className={`text-xs sm:text-sm ${tc.muted}`}>
@@ -150,44 +172,101 @@ export const NotesPanel: React.FC = () => {
           </div>
         ) : (
           <div className="space-y-3">
-            {unifiedItems.map((item) => (
-              <article key={item.id} className={`${tc.card} p-4 sm:p-5 space-y-2`}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className={`${tc.badgeAccent} px-2.5 py-0.5 text-[11px] inline-flex items-center gap-1`}>
-                    {kindIcon(item.kind)}
-                    {item.kindLabel}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <span className={`${tc.badge} px-2.5 py-0.5 text-[11px]`}>{item.date}</span>
-                    {item.removable && (
-                      <button
-                        type="button"
-                        onClick={() => removeBookmark(item.rawId)}
-                        aria-label={`Remove bookmark ${item.title}`}
-                        className="p-1.5 rounded-lg hover:bg-black/8 text-[#b91c1c] cursor-pointer"
+            {unifiedItems.map((item) => {
+              const isLong =
+                Boolean(item.body) &&
+                (item.body.length > 260 || item.body.split(/\r?\n/).length > 5);
+              const isExpanded = Boolean(expandedIds[item.id]);
+
+              return (
+                <article key={item.id} className={`${tc.card} p-4 sm:p-5 space-y-2.5`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className={`${tc.badgeAccent} px-2.5 py-0.5 text-[11px] inline-flex items-center gap-1`}>
+                      {kindIcon(item.kind)}
+                      {item.kindLabel}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className={`${tc.badge} px-2.5 py-0.5 text-[11px]`}>{item.date}</span>
+                      {item.removable && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playClick('click');
+                            if (item.kind === 'note') {
+                              void deleteNote(item.rawId);
+                            } else {
+                              removeBookmark(item.rawId);
+                            }
+                          }}
+                          aria-label={
+                            item.kind === 'note'
+                              ? `Delete note ${item.title}`
+                              : `Remove bookmark ${item.title}`
+                          }
+                          className="min-h-[32px] px-2.5 py-1 rounded-full border border-[#fca5a5] bg-[#fef2f2] hover:bg-[#fee2e2] text-[#b91c1c] text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                        >
+                          <Trash2 size={13} aria-hidden="true" />
+                          <span>{item.kind === 'note' ? 'Delete' : 'Remove'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <h3 className="font-bold text-base sm:text-lg leading-snug" lang={detectContentLang(item.title)}>
+                    {item.title}
+                  </h3>
+                  {item.body && (
+                    <div className="space-y-1.5" lang={detectContentLang(item.body)}>
+                      <div
+                        className={`aero-chat-prose text-sm leading-relaxed min-w-0 break-words relative ${
+                          isLong && !isExpanded ? 'max-h-[10.5rem] overflow-hidden' : ''
+                        }`}
                       >
-                        <Trash2 size={14} aria-hidden="true" />
-                      </button>
+                        <ChatTextSegment text={item.body} />
+                        {isLong && !isExpanded && (
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-white/95 via-white/75 to-transparent"
+                          />
+                        )}
+                      </div>
+                      {isLong && (
+                        <button
+                          type="button"
+                          aria-expanded={isExpanded}
+                          onClick={() => toggleExpand(item.id)}
+                          className="inline-flex items-center gap-1 text-xs font-bold text-[#0964b0] hover:underline underline-offset-2 py-1 cursor-pointer"
+                        >
+                          {isExpanded ? (
+                            <>
+                              <ChevronUp size={14} aria-hidden="true" />
+                              <span>Show less</span>
+                            </>
+                          ) : (
+                            <>
+                              <ChevronDown size={14} aria-hidden="true" />
+                              <span>Show more</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <p className={`text-xs font-semibold ${tc.muted}`}>From: {item.meta}</p>
+                    {item.url && (
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs font-bold underline underline-offset-2"
+                      >
+                        Open link ↗
+                      </a>
                     )}
                   </div>
-                </div>
-                <h3 className="font-bold text-base sm:text-lg leading-snug">{item.title}</h3>
-                {item.body && <p className="text-sm leading-relaxed whitespace-pre-line">{item.body}</p>}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <p className={`text-xs font-semibold ${tc.muted}`}>From: {item.meta}</p>
-                  {item.url && (
-                    <a
-                      href={item.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-xs font-bold underline underline-offset-2"
-                    >
-                      Open link ↗
-                    </a>
-                  )}
-                </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
         )}
       </div>
@@ -206,6 +285,7 @@ export const NotesPanel: React.FC = () => {
             Headline or key concept
           </label>
           <input
+            ref={noteTitleRef}
             id="note-title"
             type="text"
             value={title}

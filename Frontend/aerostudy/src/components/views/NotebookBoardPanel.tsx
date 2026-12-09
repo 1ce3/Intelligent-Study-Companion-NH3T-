@@ -38,11 +38,15 @@ import {
   type BeRepaceRes,
 } from '../../api/client';
 
+const CONFIDENCE_LABELS = ['', 'Lost', 'Shaky', 'Okay', 'Good', 'Confident'] as const;
+
 export const NotebookBoardPanel: React.FC = () => {
   const {
     activeTheme,
     activeCourse,
     bookmarks,
+    preferences,
+    updatePreferences,
     setCourseTab,
     setReadingDrawerOpen,
     sendMessage,
@@ -60,6 +64,8 @@ export const NotebookBoardPanel: React.FC = () => {
     reducedMotion,
     playClick,
   } = useStudy();
+
+  const confidenceBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const [quickAsk, setQuickAsk] = useState('');
   const [instructionsDraft, setInstructionsDraft] = useState(activeCourse?.instructions ?? '');
@@ -221,7 +227,7 @@ export const NotebookBoardPanel: React.FC = () => {
     {
       id: 'cards',
       title: 'Flashcards',
-      desc: 'SM-2 spaced review & due deck',
+      desc: 'Spaced review & due deck',
       badge: `${activeCourse.flashcards.length} cards`,
       icon: 'cards',
       action: () => setCourseTab('cards'),
@@ -375,7 +381,7 @@ export const NotebookBoardPanel: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className={`${tc.heading} text-xl flex items-center gap-2`}>
           <Sparkles size={19} aria-hidden="true" />
-          What do you want to work on in {activeCourse.code}?
+          What do you want to work on in {activeCourse.title}?
         </h2>
         {activeCourse.goal && (
           <span className={`${tc.badgeSuccess} px-3 py-1 text-xs`}>Goal: {activeCourse.goal}</span>
@@ -457,94 +463,178 @@ export const NotebookBoardPanel: React.FC = () => {
     </div>
   );
 
-  // A3 Adaptive Progress Card on Board
-  const adaptiveSection = adaptive && (adaptive.weakTopics.length > 0 || adaptive.thrivingTopics.length > 0 || adaptive.nextRecommendedLesson) ? (
-    <section className={`${tc.card} p-5 space-y-3`}>
+  const currentConfidence = preferences.confidence[activeCourse.title] ?? 3;
+
+  const setCourseConfidence = (level: number) => {
+    playClick();
+    updatePreferences({
+      confidence: { ...preferences.confidence, [activeCourse.title]: level },
+    });
+  };
+
+  const handleConfidenceKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, current: number) => {
+    let next: number | null = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') next = Math.min(5, current + 1);
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') next = Math.max(1, current - 1);
+    else if (e.key === 'Home') next = 1;
+    else if (e.key === 'End') next = 5;
+    if (next !== null && next !== current) {
+      e.preventDefault();
+      setCourseConfidence(next);
+      confidenceBtnRefs.current[next - 1]?.focus();
+    }
+  };
+
+  const hasAdaptiveSignals = Boolean(
+    adaptive &&
+      (adaptive.weakTopics.length > 0 ||
+        adaptive.thrivingTopics.length > 0 ||
+        adaptive.nextRecommendedLesson ||
+        (adaptive.decayingTopics && adaptive.decayingTopics.length > 0) ||
+        (adaptive.activeMisconceptions && adaptive.activeMisconceptions.length > 0)),
+  );
+
+  // A3 Adaptive Study Focus + Course Confidence (1–5) directly on Board Home
+  const adaptiveSection = (
+    <section data-tour="board-confidence-card" className={`${tc.card} p-5 space-y-3.5`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className={`${tc.heading} text-lg flex items-center gap-2`}>
           <TrendingUp size={17} aria-hidden="true" />
           Adaptive Study Focus
         </h2>
-        <span className={`${tc.badgeAccent} px-2.5 py-0.5 text-xs capitalize`}>
-          Pace: {adaptive.strategy}
-        </span>
-      </div>
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-        <div className={`${tc.cardSoft} p-3 space-y-1.5`}>
-          <p className="font-bold">Needs focus</p>
-          {adaptive.weakTopics.length === 0 ? (
-            <p className={tc.muted}>No weak spots flagged right now.</p>
-          ) : (
-            <div className="flex flex-wrap gap-1">
-              {adaptive.weakTopics.slice(0, 4).map((t) => (
-                <span key={t.id} className={`${tc.badgeWarn} px-2 py-0.5 text-[11px]`}>
-                  {t.name}
-                </span>
-              ))}
-            </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {adaptive?.strategy && (
+            <span className={`${tc.badgeAccent} px-2.5 py-0.5 text-xs capitalize`}>
+              Pace: {adaptive.strategy}
+            </span>
           )}
-        </div>
-        <div className={`${tc.cardSoft} p-3 space-y-1.5`}>
-          <p className="font-bold">Thriving topics</p>
-          {adaptive.thrivingTopics.length === 0 ? (
-            <p className={tc.muted}>Complete a quiz or flashcard set to build mastery.</p>
-          ) : (
-            <div className="flex flex-wrap gap-1">
-              {adaptive.thrivingTopics.slice(0, 4).map((t) => (
-                <span key={t.id} className={`${tc.badgeSuccess} px-2 py-0.5 text-[11px]`}>
-                  {t.name}
-                </span>
-              ))}
-            </div>
-          )}
+          <span className={`${tc.badge} px-2.5 py-0.5 text-xs tabular-nums`}>
+            Confidence: {currentConfidence}/5 · {CONFIDENCE_LABELS[currentConfidence]}
+          </span>
         </div>
       </div>
 
-      {adaptive.decayingTopics && adaptive.decayingTopics.length > 0 && (
-        <div className="bg-[#fef3c7] text-[#78350f] rounded-xl p-2.5 text-xs space-y-1">
-          <p className="font-bold">Forgetting alerts (due for quick refresher):</p>
-          <div className="flex flex-wrap gap-1.5">
-            {adaptive.decayingTopics.slice(0, 3).map((t) => (
-              <span key={t.id} className="px-2 py-0.5 rounded-full bg-white/80 font-semibold">
-                {t.name} ({Math.round((t.retention ?? 0.5) * 100)}% retention)
-              </span>
-            ))}
+      {/* Course Confidence 1–5 selector */}
+      <div className={`${tc.cardSoft} p-3.5 space-y-2`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="font-bold text-xs sm:text-sm">How confident do you feel in {activeCourse.title}?</p>
+            <p className={`text-[11px] sm:text-xs ${tc.muted}`}>
+              Sets your adaptive pacing and weekly review cadence for this notebook.
+            </p>
           </div>
         </div>
-      )}
-
-      {adaptive.activeMisconceptions && adaptive.activeMisconceptions.length > 0 && (
-        <div className={`${tc.cardSoft} p-2.5 text-xs space-y-1`}>
-          <p className="font-bold">Active gaps your tutor is watching:</p>
-          <ul className="list-disc pl-4 space-y-0.5">
-            {adaptive.activeMisconceptions.slice(0, 2).map((m, idx) => (
-              <li key={idx}>
-                <strong>{m.concept}:</strong> {m.detail}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {adaptive.nextRecommendedLesson && (
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
-          <span>
-            Recommended next: <strong>{adaptive.nextRecommendedLesson.title}</strong>
-          </span>
-          {adaptive.dueFlashcardsCount > 0 && (
+        <div
+          className="grid grid-cols-5 gap-1.5"
+          role="radiogroup"
+          aria-label={`Confidence in ${activeCourse.title}`}
+        >
+          {[1, 2, 3, 4, 5].map((n) => (
             <button
+              key={n}
+              ref={(el) => {
+                confidenceBtnRefs.current[n - 1] = el;
+              }}
               type="button"
-              onClick={() => setCourseTab('cards')}
-              className="font-bold underline cursor-pointer"
+              role="radio"
+              aria-checked={currentConfidence === n}
+              aria-label={`${n} – ${CONFIDENCE_LABELS[n]}`}
+              title={`${n} – ${CONFIDENCE_LABELS[n]}`}
+              tabIndex={currentConfidence === n ? 0 : -1}
+              onClick={() => setCourseConfidence(n)}
+              onKeyDown={(e) => handleConfidenceKeyDown(e, n)}
+              className={`py-2 px-1 rounded-lg text-xs font-bold cursor-pointer transition flex flex-col items-center justify-center leading-tight ${
+                n <= currentConfidence ? tc.btnGreen : tc.btnSecondary
+              }`}
             >
-              {adaptive.dueFlashcardsCount} due cards →
+              <span className="tabular-nums">{n}</span>
+              <span className="hidden sm:inline text-[10px] font-semibold opacity-90 mt-0.5">
+                {CONFIDENCE_LABELS[n]}
+              </span>
             </button>
-          )}
+          ))}
         </div>
+      </div>
+
+      {hasAdaptiveSignals && adaptive && (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className={`${tc.cardSoft} p-3 space-y-1.5`}>
+              <p className="font-bold">Needs focus</p>
+              {adaptive.weakTopics.length === 0 ? (
+                <p className={tc.muted}>No weak spots flagged right now.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1">
+                  {adaptive.weakTopics.slice(0, 4).map((t) => (
+                    <span key={t.id} className={`${tc.badgeWarn} px-2 py-0.5 text-[11px]`}>
+                      {t.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className={`${tc.cardSoft} p-3 space-y-1.5`}>
+              <p className="font-bold">Thriving topics</p>
+              {adaptive.thrivingTopics.length === 0 ? (
+                <p className={tc.muted}>Complete a quiz or flashcard set to build mastery.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1">
+                  {adaptive.thrivingTopics.slice(0, 4).map((t) => (
+                    <span key={t.id} className={`${tc.badgeSuccess} px-2 py-0.5 text-[11px]`}>
+                      {t.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {adaptive.decayingTopics && adaptive.decayingTopics.length > 0 && (
+            <div className="bg-[#fef3c7] text-[#78350f] rounded-xl p-2.5 text-xs space-y-1">
+              <p className="font-bold">Forgetting alerts (due for quick refresher):</p>
+              <div className="flex flex-wrap gap-1.5">
+                {adaptive.decayingTopics.slice(0, 3).map((t) => (
+                  <span key={t.id} className="px-2 py-0.5 rounded-full bg-white/80 font-semibold">
+                    {t.name} ({Math.round((t.retention ?? 0.5) * 100)}% retention)
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {adaptive.activeMisconceptions && adaptive.activeMisconceptions.length > 0 && (
+            <div className={`${tc.cardSoft} p-2.5 text-xs space-y-1`}>
+              <p className="font-bold">Active gaps your tutor is watching:</p>
+              <ul className="list-disc pl-4 space-y-0.5">
+                {adaptive.activeMisconceptions.slice(0, 2).map((m, idx) => (
+                  <li key={idx}>
+                    <strong>{m.concept}:</strong> {m.detail}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {adaptive.nextRecommendedLesson && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+              <span>
+                Recommended next: <strong>{adaptive.nextRecommendedLesson.title}</strong>
+              </span>
+              {adaptive.dueFlashcardsCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCourseTab('cards')}
+                  className="font-bold underline cursor-pointer"
+                >
+                  {adaptive.dueFlashcardsCount} due cards →
+                </button>
+              )}
+            </div>
+          )}
+        </>
       )}
     </section>
-  ) : null;
+  );
 
   // A0 Empty State + A1 #2 Build Roadmap + Schedule Status
   const roadmapSection = (
@@ -622,7 +712,7 @@ export const NotebookBoardPanel: React.FC = () => {
         <div className={`${tc.cardSoft} p-4 space-y-3 border border-[#0ea5e9]/40 text-xs`}>
           <div className="flex items-start justify-between gap-2">
             <div>
-              <p className="font-bold text-sm">Catch-Up Re-Pace Preview (0 AI tokens)</p>
+              <p className="font-bold text-sm">Catch-Up Re-Pace Preview</p>
               <p className={tc.muted}>{repacePreview.summary}</p>
             </div>
             <button type="button" onClick={() => setRepacePreview(null)} className="opacity-70 hover:opacity-100 cursor-pointer">
@@ -765,29 +855,70 @@ export const NotebookBoardPanel: React.FC = () => {
           <p className={`text-xs sm:text-sm ${tc.muted}`}>
             Pick how to kick off <strong>{activeCourse.title}</strong>:
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="rounded-2xl bg-gradient-to-b from-[#eaf7ff] to-[#dff2ff]/80 border border-[#7cc6ec] p-3.5 flex flex-col justify-between gap-3">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className="inline-flex items-center gap-1.5 font-extrabold text-xs text-[#053559]">
-                    <Upload size={14} className="text-[#0284c7] shrink-0" aria-hidden="true" />
-                    Upload Class Slides/PDF
-                  </span>
-                  <span className={`${tc.badgeAccent} px-2 py-0.5 text-[10px]`}>0 tokens</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 2xl:grid-cols-2 gap-3">
+            {activeCourse.files.length > 0 ? (
+              <div className="rounded-2xl bg-gradient-to-b from-[#eaf7ff] to-[#dff2ff]/80 border border-[#7cc6ec] p-3.5 flex flex-col justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="inline-flex items-center gap-1.5 font-extrabold text-xs text-[#053559] min-w-0">
+                      <BookOpen size={14} className="text-[#0284c7] shrink-0" aria-hidden="true" />
+                      <span className="truncate" title={activeCourse.files[0].title}>
+                        Build roadmap from {activeCourse.files.length === 1 ? activeCourse.files[0].title : `${activeCourse.files.length} class files`}
+                      </span>
+                    </span>
+                    <span className={`${tc.badgeAccent} px-2 py-0.5 text-[10px] shrink-0`}>
+                      {activeCourse.files.length} {activeCourse.files.length === 1 ? 'file ready' : 'files ready'}
+                    </span>
+                  </div>
+                  <p className={`text-[11px] leading-snug ${tc.muted}`}>
+                    Use {activeCourse.files[0].title}
+                    {activeCourse.files.length > 1 ? ` and ${activeCourse.files.length - 1} more` : ''} to build a study roadmap grounded in your readings.
+                  </p>
                 </div>
-                <p className={`text-[11px] leading-snug ${tc.muted}`}>
-                  Upload your syllabus, lecture PDFs, or DOCX notes to extract a document-grounded roadmap.
-                </p>
+                <div className="space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={openRoadmapBuilder}
+                    className={`${tc.btnPrimary} w-full px-3 py-2 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer`}
+                  >
+                    <Wand2 size={13} aria-hidden="true" />
+                    <span className="truncate">
+                      Build roadmap from {activeCourse.files.length === 1 ? activeCourse.files[0].title : 'your files'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => boardUploadRef.current?.click()}
+                    className={`w-full py-1 text-[11px] font-bold underline underline-offset-4 ${tc.muted} cursor-pointer`}
+                  >
+                    Upload another file
+                  </button>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => boardUploadRef.current?.click()}
-                className={`${tc.btnPrimary} w-full px-3 py-2 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer`}
-              >
-                <Upload size={13} aria-hidden="true" />
-                <span>Upload Class Slides/PDF</span>
-              </button>
-            </div>
+            ) : (
+              <div className="rounded-2xl bg-gradient-to-b from-[#eaf7ff] to-[#dff2ff]/80 border border-[#7cc6ec] p-3.5 flex flex-col justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="inline-flex items-center gap-1.5 font-extrabold text-xs text-[#053559]">
+                      <Upload size={14} className="text-[#0284c7] shrink-0" aria-hidden="true" />
+                      Upload Class Slides/PDF
+                    </span>
+                    <span className={`${tc.badgeAccent} px-2 py-0.5 text-[10px]`}>From files</span>
+                  </div>
+                  <p className={`text-[11px] leading-snug ${tc.muted}`}>
+                    Upload your syllabus, lecture PDFs, or DOCX notes to extract a document-grounded roadmap.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => boardUploadRef.current?.click()}
+                  className={`${tc.btnPrimary} w-full px-3 py-2 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer`}
+                >
+                  <Upload size={13} aria-hidden="true" />
+                  <span>Upload Class Slides/PDF</span>
+                </button>
+              </div>
+            )}
 
             <div className="rounded-2xl bg-gradient-to-b from-[#ebfdf2] to-[#dcfce7]/80 border border-[#6ee7a0] p-3.5 flex flex-col justify-between gap-3">
               <div className="space-y-1">
@@ -1098,29 +1229,30 @@ export const NotebookBoardPanel: React.FC = () => {
         <Dialog.Overlay className="fixed inset-0 z-[78] bg-black/40 backdrop-blur-[2px]" />
         <Dialog.Content
           data-modal-layer="true"
-          className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[79] w-[calc(100vw-2rem)] max-w-lg max-h-[88vh] overflow-y-auto overscroll-contain focus:outline-none ${tc.card} p-5 sm:p-6`}
+          className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[79] w-[calc(100vw-2rem)] max-w-xl max-h-[85vh] flex flex-col overflow-hidden focus:outline-none ${tc.card}`}
         >
-          <div className="space-y-4">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <Dialog.Title className={`${tc.heading} text-xl`}>Build course roadmap</Dialog.Title>
-                <Dialog.Description className={`text-xs sm:text-sm ${tc.muted}`}>
-                  Generate a preview from your uploaded files (or build a zero-file self-study plan), edit lessons, then save.
-                </Dialog.Description>
-              </div>
-              <Dialog.Close asChild>
-                <button
-                  type="button"
-                  aria-label="Close roadmap builder"
-                  className={`${tc.btnSecondary} w-10 h-10 flex items-center justify-center shrink-0 cursor-pointer`}
-                >
-                  <X size={16} />
-                </button>
-              </Dialog.Close>
+          {/* Fixed Modal Header */}
+          <div className="shrink-0 px-5 sm:px-6 pt-5 pb-3.5 border-b border-[#8fd1f4]/45 flex items-start justify-between gap-2">
+            <div>
+              <Dialog.Title className={`${tc.heading} text-xl`}>Build course roadmap</Dialog.Title>
+              <Dialog.Description className={`text-xs sm:text-sm ${tc.muted}`}>
+                Generate a preview from your uploaded files (or build a zero-file self-study plan), edit lessons, then save.
+              </Dialog.Description>
             </div>
+            <Dialog.Close asChild>
+              <button
+                type="button"
+                aria-label="Close roadmap builder"
+                className={`${tc.btnSecondary} w-10 h-10 flex items-center justify-center shrink-0 cursor-pointer`}
+              >
+                <X size={16} />
+              </button>
+            </Dialog.Close>
+          </div>
 
-            {!draftRoadmap ? (
-              <form onSubmit={handleGeneratePreview} className="space-y-3.5">
+          {!draftRoadmap ? (
+            <form onSubmit={handleGeneratePreview} className="flex-1 min-h-0 flex flex-col">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 sm:px-6 py-4 space-y-3.5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5" role="group" aria-label="Roadmap creation mode">
                   <button
                     type="button"
@@ -1141,7 +1273,7 @@ export const NotebookBoardPanel: React.FC = () => {
                         Document-Grounded
                       </span>
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0284c7]/15 text-[#035388]">
-                        0 tokens
+                        Instant
                       </span>
                     </div>
                     <p className="text-[11px] leading-snug opacity-80">
@@ -1305,24 +1437,29 @@ export const NotebookBoardPanel: React.FC = () => {
                   </div>
                 )}
 
-                <div className="flex justify-end gap-2 pt-2">
-                  <Dialog.Close asChild>
-                    <button type="button" className={`${tc.btnSecondary} px-4 py-2 text-sm cursor-pointer`}>
-                      Cancel
-                    </button>
-                  </Dialog.Close>
-                  <button
-                    type="submit"
-                    disabled={builderBusy}
-                    className={`${tc.btnPrimary} hit-target px-5 py-2 text-sm inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
-                  >
-                    <Wand2 size={14} aria-hidden="true" />
-                    <span>{builderBusy ? 'Generating preview…' : 'Preview roadmap'}</span>
+              </div>
+
+              {/* Sticky Form Footer */}
+              <div className="shrink-0 px-5 sm:px-6 py-3.5 border-t border-[#8fd1f4]/45 bg-white/55 flex justify-end gap-2">
+                <Dialog.Close asChild>
+                  <button type="button" className={`${tc.btnSecondary} px-4 py-2 text-sm cursor-pointer`}>
+                    Cancel
                   </button>
-                </div>
-              </form>
-            ) : (
-              <div className="space-y-3.5">
+                </Dialog.Close>
+                <button
+                  type="submit"
+                  disabled={builderBusy}
+                  className={`${tc.btnPrimary} hit-target px-5 py-2 text-sm inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
+                >
+                  <Wand2 size={14} aria-hidden="true" />
+                  <span>{builderBusy ? 'Generating preview…' : 'Preview roadmap'}</span>
+                </button>
+              </div>
+            </form>
+          ) : (
+            <div className="flex-1 min-h-0 flex flex-col">
+              {/* Single Scrollable Preview Body (no nested scrollbars) */}
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-5 sm:px-6 py-4 space-y-3.5">
                 {/* Roadmap Quality Rubric Hero Card & Distinct Mode Pill */}
                 {draftRoadmap.quality && (() => {
                   const q = draftRoadmap.quality;
@@ -1413,7 +1550,7 @@ export const NotebookBoardPanel: React.FC = () => {
                   </p>
                   <span className={`text-[11px] ${tc.muted}`}>Drag the grip or use ↑ / ↓ to reorder</span>
                 </div>
-                <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                <div className="space-y-2">
                   {draftLessons.map((lesson, idx) => (
                     <div
                       key={lesson.id}
@@ -1508,26 +1645,28 @@ export const NotebookBoardPanel: React.FC = () => {
                     </div>
                   ))}
                 </div>
-                <div className="flex justify-between gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setDraftRoadmap(null)}
-                    className={`${tc.btnSecondary} px-4 py-2 text-sm cursor-pointer`}
-                  >
-                    Back
-                  </button>
-                  <button
-                    type="button"
-                    disabled={builderBusy || draftLessons.length === 0}
-                    onClick={handleCommitRoadmap}
-                    className={`${tc.btnGreen} hit-target px-5 py-2 text-sm cursor-pointer disabled:opacity-45`}
-                  >
-                    {builderBusy ? 'Saving…' : `Save ${draftLessons.length} lessons`}
-                  </button>
-                </div>
               </div>
-            )}
-          </div>
+
+              {/* Sticky Preview Footer */}
+              <div className="shrink-0 px-5 sm:px-6 py-3.5 border-t border-[#8fd1f4]/45 bg-white/55 flex justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setDraftRoadmap(null)}
+                  className={`${tc.btnSecondary} px-4 py-2 text-sm cursor-pointer`}
+                >
+                  Back
+                </button>
+                <button
+                  type="button"
+                  disabled={builderBusy || draftLessons.length === 0}
+                  onClick={handleCommitRoadmap}
+                  className={`${tc.btnGreen} hit-target px-5 py-2 text-sm cursor-pointer disabled:opacity-45`}
+                >
+                  {builderBusy ? 'Saving…' : `Save ${draftLessons.length} lessons`}
+                </button>
+              </div>
+            </div>
+          )}
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
@@ -1538,6 +1677,7 @@ export const NotebookBoardPanel: React.FC = () => {
       <div className="lg:col-span-7 space-y-6">
         {quickAskSection}
         {sourcesBarSection}
+        {adaptiveSection}
         <section data-tour="notebook-board-modules" className="space-y-3">
           <div className="flex items-center justify-between px-1">
             <h2 className={`${tc.heading} text-xl`}>Choose a study tool</h2>
@@ -1573,7 +1713,6 @@ export const NotebookBoardPanel: React.FC = () => {
             ))}
           </div>
         </section>
-        {adaptiveSection}
         {recommendationsSection}
       </div>
 

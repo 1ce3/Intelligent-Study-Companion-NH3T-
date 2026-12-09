@@ -52,6 +52,8 @@ export const QuizPanel: React.FC = () => {
     playClick,
     reducedMotion,
     setReadingDrawerOpen,
+    feynmanPrefill,
+    clearFeynmanPrefill,
   } = useStudy();
 
   const [form, setForm] = useState<ReviewFormType>('mcq');
@@ -89,6 +91,17 @@ export const QuizPanel: React.FC = () => {
   const [feynmanBusy, setFeynmanBusy] = useState(false);
   const [feynmanResult, setFeynmanResult] = useState<BeFeynmanResult | null>(null);
   const [feynmanError, setFeynmanError] = useState<string | null>(null);
+
+  // "Feynman Check" from chat: open the blank sheet with that topic, once.
+  useEffect(() => {
+    if (feynmanPrefill === null) return;
+    setFeynmanTopic(feynmanPrefill);
+    setFeynmanDraft('');
+    setFeynmanResult(null);
+    setFeynmanError(null);
+    setFeynmanOpen(true);
+    clearFeynmanPrefill();
+  }, [feynmanPrefill, clearFeynmanPrefill]);
 
   const optionRefs = useRef<Record<string, Array<HTMLButtonElement | null>>>({});
 
@@ -134,6 +147,7 @@ export const QuizPanel: React.FC = () => {
   const hasEnoughNotes = activeCourse.notes.length >= 2 || activeCourse.files.length > 0;
 
   const handleStartAdaptiveCat = async () => {
+    setFeynmanOpen(false);
     setCatOpen(true);
     setCatBusy(true);
     setCatError(null);
@@ -323,16 +337,19 @@ export const QuizPanel: React.FC = () => {
             <button
               type="button"
               disabled={catBusy}
+              aria-pressed={catOpen}
               onClick={handleStartAdaptiveCat}
-              className={`${tc.btnGreen} px-3 py-1.5 text-xs inline-flex items-center gap-1.5 cursor-pointer`}
+              className={`${catOpen ? tc.btnPrimary : tc.btnSecondary} px-3 py-1.5 text-xs inline-flex items-center gap-1.5 cursor-pointer`}
             >
               <Zap size={13} aria-hidden="true" />
               <span>{catOpen ? 'Restart Adaptive Quiz' : 'Adaptive Quiz (Live)'}</span>
             </button>
             <button
               type="button"
+              aria-pressed={feynmanOpen}
               onClick={() => {
                 playClick('click');
+                setCatOpen(false);
                 setFeynmanOpen((v) => !v);
                 if (!feynmanTopic && (activeCourse.roadmap?.length ?? 0) > 0) {
                   setFeynmanTopic(activeCourse.roadmap![0].title);
@@ -370,22 +387,27 @@ export const QuizPanel: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Review question format">
-          {REVIEW_FORMS.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              aria-pressed={form === f.id}
-              onClick={() => {
-                playClick('click');
-                setForm(f.id);
-              }}
-              className={`px-3 py-1.5 text-xs font-bold cursor-pointer ${
-                form === f.id ? tc.btnPrimary : tc.btnSecondary
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
+          {REVIEW_FORMS.map((f) => {
+            const isSelected = !catOpen && !feynmanOpen && form === f.id;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => {
+                  playClick('click');
+                  setCatOpen(false);
+                  setFeynmanOpen(false);
+                  setForm(f.id);
+                }}
+                className={`px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                  isSelected ? tc.btnPrimary : tc.btnSecondary
+                }`}
+              >
+                {f.label}
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -438,7 +460,7 @@ export const QuizPanel: React.FC = () => {
         {/* Recall History Panel */}
         {showHistory && (
           <div className={`${tc.cardSoft} p-3.5 space-y-2`}>
-            <p className="text-xs font-bold">Recent recall sessions ({activeCourse.code})</p>
+            <p className="text-xs font-bold">Recent recall sessions ({activeCourse.title})</p>
             {history.length === 0 ? (
               <p className={`text-xs ${tc.muted}`}>
                 No completed quizzes yet. Grade a review set below to track your mastery over time.

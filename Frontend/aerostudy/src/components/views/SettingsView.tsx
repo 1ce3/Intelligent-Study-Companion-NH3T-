@@ -134,16 +134,23 @@ export const SettingsView: React.FC = () => {
 
   const modeRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const flavorRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const languageRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const confidenceRefs = useRef<Record<string, Array<HTMLButtonElement | null>>>({});
 
   const tc = getThemeClasses(activeTheme);
 
   const handleModeKeyDown = (e: React.KeyboardEvent, idx: number) => {
-    if (!['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(e.key)) return;
-    e.preventDefault();
-    const nextIdx = (idx + 1) % REPLY_MODES.length;
-    updatePreferences({ study: { ...preferences.study, default_mode: REPLY_MODES[nextIdx].id } });
-    modeRefs.current[nextIdx]?.focus();
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') nextIdx = (idx + 1) % REPLY_MODES.length;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp')
+      nextIdx = (idx - 1 + REPLY_MODES.length) % REPLY_MODES.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = REPLY_MODES.length - 1;
+    if (nextIdx !== null) {
+      e.preventDefault();
+      updatePreferences({ study: { ...preferences.study, default_mode: REPLY_MODES[nextIdx].id } });
+      modeRefs.current[nextIdx]?.focus();
+    }
   };
 
   const handleFlavorKeyDown = (e: React.KeyboardEvent, idx: number) => {
@@ -151,6 +158,8 @@ export const SettingsView: React.FC = () => {
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') nextIdx = (idx + 1) % EXPLANATION_FLAVORS.length;
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp')
       nextIdx = (idx - 1 + EXPLANATION_FLAVORS.length) % EXPLANATION_FLAVORS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = EXPLANATION_FLAVORS.length - 1;
     if (nextIdx !== null) {
       e.preventDefault();
       updatePreferences({
@@ -160,10 +169,28 @@ export const SettingsView: React.FC = () => {
     }
   };
 
+  const handleLanguageKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') nextIdx = (idx + 1) % LANGUAGE_OPTIONS.length;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp')
+      nextIdx = (idx - 1 + LANGUAGE_OPTIONS.length) % LANGUAGE_OPTIONS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = LANGUAGE_OPTIONS.length - 1;
+    if (nextIdx !== null) {
+      e.preventDefault();
+      updatePreferences({
+        profile: { ...preferences.profile, language: LANGUAGE_OPTIONS[nextIdx].id },
+      });
+      languageRefs.current[nextIdx]?.focus();
+    }
+  };
+
   const handleConfidenceKeyDown = (e: React.KeyboardEvent, courseTitle: string, currentVal: number) => {
     let nextVal: number | null = null;
     if (e.key === 'ArrowRight' || e.key === 'ArrowUp') nextVal = Math.min(5, currentVal + 1);
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') nextVal = Math.max(1, currentVal - 1);
+    else if (e.key === 'Home') nextVal = 1;
+    else if (e.key === 'End') nextVal = 5;
     if (nextVal !== null && nextVal !== currentVal) {
       e.preventDefault();
       updatePreferences({ confidence: { ...preferences.confidence, [courseTitle]: nextVal } });
@@ -284,17 +311,23 @@ export const SettingsView: React.FC = () => {
             <span>Study &amp; AI response language</span>
           </p>
           <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Study language">
-            {LANGUAGE_OPTIONS.map((opt) => {
-              const active = (preferences.profile.language || 'auto') === opt.id;
+            {LANGUAGE_OPTIONS.map((opt, idx) => {
+              const currentLang = preferences.profile.language || 'auto';
+              const active = currentLang === opt.id;
               return (
                 <button
                   key={opt.id}
+                  ref={(el) => {
+                    languageRefs.current[idx] = el;
+                  }}
                   type="button"
                   role="radio"
                   aria-checked={active}
+                  tabIndex={active ? 0 : -1}
                   onClick={() =>
                     updatePreferences({ profile: { ...preferences.profile, language: opt.id } })
                   }
+                  onKeyDown={(e) => handleLanguageKeyDown(e, idx)}
                   className={`hit-target px-4 py-2 text-xs sm:text-sm font-bold cursor-pointer ${
                     active ? tc.btnPrimary : tc.btnSecondary
                   }`}
@@ -327,7 +360,7 @@ export const SettingsView: React.FC = () => {
           <div>
             <h2 className={`${tc.heading} text-xl`}>Confidence in each course</h2>
             <p className={`text-xs sm:text-sm ${tc.muted}`}>
-              Lower ratings tell your Weekly Plan to schedule gentler, earlier review blocks.
+              Synced with each notebook&apos;s Board Home — lower ratings tell your Weekly Plan to schedule gentler, earlier review blocks.
             </p>
           </div>
 
@@ -506,7 +539,7 @@ export const SettingsView: React.FC = () => {
 
           <div className="space-y-1.5">
             <label htmlFor="profile-name" className="text-xs font-bold block">
-              Your name
+              Display name
             </label>
             <input
               id="profile-name"
@@ -538,7 +571,7 @@ export const SettingsView: React.FC = () => {
                 className={`${tc.cardSoft} px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2`}
               >
                 <span className="font-bold text-xs sm:text-sm w-12">{day}</span>
-                <div className="flex flex-wrap gap-1.5 flex-1">
+                <div className="flex flex-wrap gap-2 flex-1">
                   {PRESET_SLOTS.map((p) => {
                     const active = slots.includes(p.range);
                     return (
@@ -547,7 +580,7 @@ export const SettingsView: React.FC = () => {
                         type="button"
                         aria-pressed={active}
                         onClick={() => toggleAvailabilitySlot(dIdx, p.range)}
-                        className={`px-3 py-1 text-xs font-bold cursor-pointer ${
+                        className={`hit-target min-h-[44px] px-3.5 py-2 text-xs font-bold cursor-pointer ${
                           active ? tc.btnPrimary : tc.btnSecondary
                         }`}
                       >
@@ -565,8 +598,8 @@ export const SettingsView: React.FC = () => {
       {/* A2 Avatar Picker + Data Export */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <section data-tour="settings-avatar-card" className={`${tc.card} p-5 lg:col-span-7 space-y-4`}>
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               <div
                 className="w-14 h-14 rounded-2xl text-white flex flex-col items-center justify-center shadow-md border-2 border-white shrink-0"
                 style={{ backgroundColor: activeColorBg }}
@@ -584,31 +617,39 @@ export const SettingsView: React.FC = () => {
                   {AVATAR_TOPS.find((t) => t.id === avatar.top)?.glyph || ''}
                 </span>
               </div>
-              <div>
+              <div className="min-w-0">
                 <h2 className={`${tc.heading} text-xl flex items-center gap-1.5`}>
-                  <User size={17} aria-hidden="true" />
-                  Study Avatar
+                  <User size={17} className="shrink-0" aria-hidden="true" />
+                  <span>Study Avatar</span>
                 </h2>
                 <p className={`text-xs ${tc.muted}`}>Customize your face, accessory, top &amp; badge color.</p>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5" role="group" aria-label="Avatar background color">
-              {AVATAR_COLORS.map((col) => (
-                <button
-                  key={col.id}
-                  type="button"
-                  aria-label={`Set avatar color to ${col.id}`}
-                  aria-pressed={preferences.profile.avatar_color === col.id}
-                  onClick={() =>
-                    updatePreferences({ profile: { ...preferences.profile, avatar_color: col.id } })
-                  }
-                  className={`w-7 h-7 rounded-full cursor-pointer border-2 ${
-                    preferences.profile.avatar_color === col.id ? 'border-[#18181b] scale-110' : 'border-white'
-                  }`}
-                  style={{ backgroundColor: col.bg }}
-                />
-              ))}
+            <div className="flex items-center gap-1 shrink-0" role="group" aria-label="Avatar background color">
+              {AVATAR_COLORS.map((col) => {
+                const selected = preferences.profile.avatar_color === col.id;
+                return (
+                  <button
+                    key={col.id}
+                    type="button"
+                    aria-label={`Set avatar color to ${col.id}`}
+                    aria-pressed={selected}
+                    onClick={() =>
+                      updatePreferences({ profile: { ...preferences.profile, avatar_color: col.id } })
+                    }
+                    className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full cursor-pointer"
+                  >
+                    <span
+                      className={`w-7 h-7 rounded-full border-2 block transition-transform ${
+                        selected ? 'border-[#18181b] scale-110 shadow-sm' : 'border-white'
+                      }`}
+                      style={{ backgroundColor: col.bg }}
+                      aria-hidden="true"
+                    />
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -686,38 +727,45 @@ export const SettingsView: React.FC = () => {
         </section>
       </div>
 
-      {/* AI Token Quota Meter */}
-      {quota && (
-        <section className={`${tc.card} p-5 space-y-2.5`}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className={`${tc.heading} text-lg`}>AI Token Quota</h2>
-              <p className={`text-xs ${tc.muted}`}>
-                If your AI quota reaches 0, roadmaps, quizzes, flashcards, and weekly planning keep working automatically at 0 tokens.
-              </p>
+      {/* AI Token Quota Meter (C-08: show Unlimited when limit >= 1e9 while keeping progressbar contract) */}
+      {quota && (() => {
+        const isUnlimited = quota.token_limit >= 1_000_000_000;
+        return (
+          <section className={`${tc.card} p-5 space-y-2.5`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className={`${tc.heading} text-lg`}>AI Usage Allowance</h2>
+                <p className={`text-xs ${tc.muted}`}>
+                  Roadmaps, quizzes, flashcards, and weekly planning keep working automatically anytime.
+                </p>
+              </div>
+              <span className={`${!isUnlimited && quota.percent_used >= 90 ? tc.badgeWarn : tc.badgeAccent} px-3 py-1 text-xs tabular-nums`}>
+                {isUnlimited
+                  ? 'Unlimited'
+                  : `${quota.remaining_tokens.toLocaleString()} remaining (${100 - quota.percent_used}%)`}
+              </span>
             </div>
-            <span className={`${quota.percent_used >= 90 ? tc.badgeWarn : tc.badgeAccent} px-3 py-1 text-xs tabular-nums`}>
-              {quota.remaining_tokens.toLocaleString()} remaining ({100 - quota.percent_used}%)
-            </span>
-          </div>
-          <div
-            role="progressbar"
-            aria-label="AI Token Quota used"
-            aria-valuemin={0}
-            aria-valuemax={quota.token_limit}
-            aria-valuenow={quota.tokens_used}
-            className={`${tc.progressTrack} h-2.5 w-full`}
-          >
             <div
-              className={`${tc.progressFill} h-full transition-[width] duration-300`}
-              style={{ width: `${Math.min(100, quota.percent_used)}%` }}
-            />
-          </div>
-          <p className={`text-xs tabular-nums ${tc.muted}`}>
-            Used {quota.tokens_used.toLocaleString()} of {quota.token_limit.toLocaleString()} tokens
-          </p>
-        </section>
-      )}
+              role="progressbar"
+              aria-label="AI Token Quota used"
+              aria-valuemin={0}
+              aria-valuemax={quota.token_limit}
+              aria-valuenow={quota.tokens_used}
+              className={`${tc.progressTrack} h-2.5 w-full`}
+            >
+              <div
+                className={`${tc.progressFill} h-full transition-[width] duration-300`}
+                style={{ width: isUnlimited ? '0%' : `${Math.min(100, quota.percent_used)}%` }}
+              />
+            </div>
+            <p className={`text-xs tabular-nums ${tc.muted}`}>
+              {isUnlimited
+                ? `Unlimited · ${quota.tokens_used.toLocaleString()} used so far`
+                : `Used ${quota.tokens_used.toLocaleString()} of ${quota.token_limit.toLocaleString()} tokens`}
+            </p>
+          </section>
+        );
+      })()}
 
       {/* Comfort & Accessibility */}
       <section className={`${tc.card} p-5 space-y-3`}>
@@ -825,18 +873,47 @@ export const SettingsView: React.FC = () => {
         </section>
       )}
 
-      {/* Onboarding & Session Controls */}
+      {/* Replay Walkthrough */}
       <section className={`${tc.cardSoft} p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3`}>
         <div>
-          <p className="font-bold text-sm">Want to see the first-time walkthrough again?</p>
+          <h2 className={`${tc.heading} text-lg`}>Replay the walkthrough</h2>
           <p className={`text-xs ${tc.muted}`}>
-            Replay a spotlight guide or sign out to test the new-student sign-in screen.
+            Take a quick or detailed spotlight tour of Aura Study anytime.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => startTutorial('quick')}
+            className={`${tc.btnPrimary} hit-target px-4 py-2 text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer`}
+          >
+            <RotateCcw size={14} aria-hidden="true" />
+            Quick Guide
+          </button>
+          <button
+            type="button"
+            onClick={() => startTutorial('detailed')}
+            className={`${tc.btnSecondary} hit-target px-4 py-2 text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer`}
+          >
+            <RotateCcw size={14} aria-hidden="true" />
+            Detailed Guide
+          </button>
+        </div>
+      </section>
+
+      {/* Account & Sign Out */}
+      <section data-tour="settings-account-card" className={`${tc.card} p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3`}>
+        <div className="min-w-0">
+          <h2 className={`${tc.heading} text-lg`}>Account</h2>
+          <p className={`text-xs sm:text-sm ${tc.muted} truncate`}>
+            Signed in as <strong>{preferences.profile.display_name || user?.display_name || 'Student'}</strong>
+            {user?.email ? ` (${user.email})` : ''}
           </p>
         </div>
 
         {confirmSignOut ? (
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold">Sign out to the welcome screen?</span>
+            <span className="text-xs font-bold">Sign out of your account?</span>
             <button
               type="button"
               onClick={() => setConfirmSignOut(false)}
@@ -856,32 +933,14 @@ export const SettingsView: React.FC = () => {
             </button>
           </div>
         ) : (
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => startTutorial('quick')}
-              className={`${tc.btnPrimary} hit-target px-4 py-2 text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer`}
-            >
-              <RotateCcw size={14} aria-hidden="true" />
-              Quick Guide
-            </button>
-            <button
-              type="button"
-              onClick={() => startTutorial('detailed')}
-              className={`${tc.btnSecondary} hit-target px-4 py-2 text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer`}
-            >
-              <RotateCcw size={14} aria-hidden="true" />
-              Detailed Guide
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirmSignOut(true)}
-              className={`${tc.btnSecondary} hit-target px-4 py-2 text-xs sm:text-sm inline-flex items-center gap-1.5 cursor-pointer`}
-            >
-              <LogOut size={14} aria-hidden="true" />
-              Sign out
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setConfirmSignOut(true)}
+            className={`${tc.btnSecondary} hit-target px-4 py-2 text-xs sm:text-sm text-[#b91c1c] inline-flex items-center gap-1.5 cursor-pointer`}
+          >
+            <LogOut size={14} aria-hidden="true" />
+            Sign out
+          </button>
         )}
       </section>
     </div>

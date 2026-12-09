@@ -319,7 +319,11 @@ export function createMemoryStorage({ tokenLimit = 200000 } = {}) {
     async listSecretsMasked() {
       return [...secrets].sort().map(([name, v]) => ({ name, updated_at: null, last4: String(v).slice(-4) }));
     },
-    async setLastAssistantMeta(_userId, sessionId, meta) { turnMeta.set(sessionId, clone(meta)); },
+    async setLastAssistantMeta(_userId, sessionId, meta) {
+      turnMeta.set(sessionId, clone(meta));
+      const last = [...(sessions.get(sessionId) || [])].reverse().find((m) => m.role === 'assistant');
+      if (last) last.meta = clone(meta);
+    },
     /** test helper: read back the stored turn meta */
     getTurnMeta(sessionId) { return clone(turnMeta.get(sessionId) ?? null); },
     /** test helper: make a user admin (production does this with a manual UPDATE) */

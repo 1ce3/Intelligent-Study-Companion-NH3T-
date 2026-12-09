@@ -609,6 +609,17 @@ export interface ChatGoalReachedPacket {
   banner_message: string;
   draft_summary: BeSessionPlan['draft_summary'];
 }
+/** A saved chat message; assistant replies carry what the UI needs to redraw them after reload. */
+export interface BeHistoryMessage {
+  role: 'user' | 'assistant';
+  text: string;
+  meta?: {
+    citations: ChatCitation[];
+    concepts: { term: string; short_explanation?: string }[];
+    verification: ChatHallucinationPacket | null;
+    route: ChatRouteInfo | null;
+  };
+}
 export interface ChatRouteInfo {
   route: string;
   model: string;
@@ -651,13 +662,15 @@ async function chat(
     lesson_id?: string | null;
     source_ids?: string[];
   },
-  onText?: (soFar: string) => void
+  onText?: (soFar: string) => void,
+  signal?: AbortSignal
 ): Promise<ChatResult> {
   let res: Response;
   try {
     res = await fetch(`/api/v1/sessions/${enc(sessionId)}/chat`, {
       method: 'POST',
       credentials: 'include',
+      signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         message: payload.message,
@@ -668,7 +681,8 @@ async function chat(
         ...(payload.source_ids?.length ? { source_ids: payload.source_ids } : {}),
       }),
     });
-  } catch {
+  } catch (err) {
+    if (signal?.aborted) throw err; // AbortError: caller stopped the reply on purpose
     throw new ApiError('Can’t reach the study server. Please try again in a moment.', 0);
   }
   if (!res.ok || !res.body) {
@@ -821,6 +835,20 @@ export const Api = {
   ) => request<BeFeynmanResult>('POST', `/api/courses/${enc(courseId)}/feynman/evaluate`, body),
   checkRecallAnswer: (student_answer: string, expected_answer: string) =>
     request<BeRecallCheckResult>('POST', '/api/recall/check-answer', { student_answer, expected_answer }),
+  /** Rate a highlighted term; 'not_a_concept' hides it for this user from now on. */
+  conceptFeedback: (term: string, rating: 'helpful' | 'not_a_concept') =>
+    request<{ ok: boolean; term: string; rating: string; hidden_for_user: boolean; globally_suppressed: boolean }>(
+      'POST',
+      '/api/concepts/feedback',
+      { term, rating }
+    ),
+  /** Vision OCR for one rendered PDF page; cached server-side after the first call (0 tokens on repeat). */
+  ocrSourcePage: (sourceId: string, page: number, image_data_url: string, force = false) =>
+    request<{ ok: boolean; source_id: string; page: number; text: string; cached: boolean }>(
+      'POST',
+      `/api/sources/${enc(sourceId)}/pages/${page}/ocr`,
+      { image_data_url, force }
+    ),
   discoverConcept: (term: string, course: string) =>
     request<{ session_id: string; course_tag: string; mode: 'tutor'; initial_prompt: string }>(
       'POST',
@@ -857,7 +885,9 @@ export const Api = {
   // Notes & Concepts
   notes: (course: string) => request<BeNote[]>('GET', `/api/notes?course=${enc(course)}`),
   addNote: (note: { title: string; text: string; course: string; tags?: string[] }) =>
-    request<BeNote>('POST', '/api/notes', note),
+    // require_notebook: the server refuses a note for a notebook deleted in another tab (D-14)
+    request<BeNote>('POST', '/api/notes', { ...note, require_notebook: true }),
+  deleteNote: (id: string) => request<{ ok: boolean }>('DELETE', `/api/notes/${enc(id)}`),
   saveConcept: (term: string, explanation: string, notebook: string) =>
     request<{ note: BeNote }>('POST', '/api/concepts/save', { term, explanation, notebook }),
   explainConcept: (term: string, course: string) =>
@@ -921,7 +951,7 @@ export const Api = {
   chat,
   chats: () => request<BeChatMeta[]>('GET', '/api/chats'),
   chatHistory: (sessionId: string) =>
-    request<{ id: string; title: string; folder: string | null; messages: { role: 'user' | 'assistant'; text: string }[] }>(
+    request<{ id: string; title: string; folder: string | null; messages: BeHistoryMessage[] }>(
       'GET',
       `/api/chats/${enc(sessionId)}`
     ),
@@ -990,11 +1020,12 @@ export const Api = {
   createGroup: (name: string, is_public = true) =>
     request<BeGroup>('POST', '/api/groups', { name, is_public }),
   joinGroup: (code: string) =>
-    request<{ group_id: string; name: string; is_public: boolean; member_count: number }>(
+    request<{ group_id: string; name: string; is_public: boolean; member_count: number; already_member?: boolean }>(
       'POST',
       `/api/groups/${enc(code)}/join`,
       {}
     ),
+  leaveGroup: (groupId: string) => request<{ ok: boolean }>('POST', `/api/groups/${enc(groupId)}/leave`, {}),
   leaderboard: (limit = 10) =>
     request<BeLeaderboardEntry[]>('GET', `/api/community/leaderboard?limit=${limit}`),
   shares: (groupId?: string) =>

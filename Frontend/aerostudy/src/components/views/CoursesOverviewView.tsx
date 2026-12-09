@@ -145,8 +145,10 @@ export const CoursesOverviewView: React.FC = () => {
               <div className="flex items-start justify-between gap-4">
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className={`${tc.badgeAccent} px-2.5 py-0.5 text-xs`}>{course.code}</span>
                     <span className={`${tc.badge} px-2.5 py-0.5 text-xs tabular-nums`}>
+                      {course.files.length > 0
+                        ? `${course.files.length} ${course.files.length === 1 ? 'file' : 'files'} · `
+                        : ''}
                       {course.flashcards.length} {course.flashcards.length === 1 ? 'card' : 'cards'} ·{' '}
                       {course.notes.length} {course.notes.length === 1 ? 'note' : 'notes'}
                     </span>
@@ -155,13 +157,21 @@ export const CoursesOverviewView: React.FC = () => {
                   <p className={`${tc.muted} text-sm`}>{course.subtitle}</p>
                 </div>
 
-                {/* Glossy Readiness Orb */}
+                {/* Glossy Readiness Orb — neutral slate when 0% ready, eco-green once progress starts (B-28) */}
                 <div
-                  className="w-14 h-14 rounded-full shrink-0 flex flex-col items-center justify-center border-2 border-white shadow-md text-white font-extrabold tabular-nums"
-                  style={{
-                    background:
-                      'linear-gradient(180deg, #4cd889 0%, #15994f 58%, #0e783d 100%)',
-                  }}
+                  className={`w-14 h-14 rounded-full shrink-0 flex flex-col items-center justify-center border-2 shadow-sm font-extrabold tabular-nums ${
+                    course.progress > 0
+                      ? 'border-white text-white shadow-md'
+                      : 'border-[#b9d7ea] text-[#28506b] bg-[#ebf6fd]'
+                  }`}
+                  style={
+                    course.progress > 0
+                      ? {
+                          background:
+                            'linear-gradient(180deg, #4cd889 0%, #15994f 58%, #0e783d 100%)',
+                        }
+                      : undefined
+                  }
                   aria-label={`${course.progress}% ready`}
                 >
                   <span className="text-sm leading-none">{course.progress}%</span>

@@ -483,6 +483,7 @@ export async function runAgentChatTurn({
               courseTag: courseTag || 'GENERAL',
               mode: normalizedMode,
               text: assistantTextBuffer,
+              resourceNames,
             });
             if (analysis?.concept_highlights?.length) {
               sseWriter.emitUIWidget('concept_highlights', {

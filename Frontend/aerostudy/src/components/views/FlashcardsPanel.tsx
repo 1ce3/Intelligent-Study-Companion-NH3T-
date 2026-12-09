@@ -11,6 +11,7 @@ import { useStudy } from '../../context/StudyContext';
 import { Api, type BeRecallCheckResult } from '../../api/client';
 import { getThemeClasses } from '../../utils/themeTokens';
 import type { Flashcard } from '../../data/mockStudyData';
+import { SpeakButton } from '../common/SpeakButton';
 
 function formatNextReview(iso?: string | null): string {
   if (!iso) return 'Due now';
@@ -67,7 +68,7 @@ export const FlashcardsPanel: React.FC = () => {
   if (allCards.length === 0) {
     return (
       <div data-tour="flashcards-workspace" className={`${tc.card} max-w-xl mx-auto p-8 text-center space-y-4`}>
-        <h2 className={`${tc.heading} text-2xl`}>No flashcards in {activeCourse.code} yet</h2>
+        <h2 className={`${tc.heading} text-2xl`}>No flashcards in {activeCourse.title} yet</h2>
         <p className={`text-sm sm:text-base ${tc.muted} leading-relaxed`}>
           Ask Study Chat to generate spaced-repetition flashcards from your class notes or uploaded handouts.
         </p>
@@ -210,7 +211,7 @@ export const FlashcardsPanel: React.FC = () => {
         <div className={`${tc.card} p-8 text-center space-y-3`}>
           <h3 className={`${tc.heading} text-xl`}>All caught up on due cards!</h3>
           <p className={`text-sm ${tc.muted}`}>
-            Your SM-2 spaced repetition queue is clear for today. Switch to All cards to review ahead.
+            Your spaced review queue is clear for today. Switch to All cards to review ahead.
           </p>
           <button
             type="button"
@@ -259,7 +260,7 @@ export const FlashcardsPanel: React.FC = () => {
                 type="text"
                 value={typedDraft}
                 onChange={(e) => setTypedDraft(e.target.value)}
-                placeholder="Type what you remember before flipping (0 tokens)…"
+                placeholder="Type what you remember before flipping…"
                 aria-label="Type your flashcard recall answer"
                 className={`${tc.input} flex-1 min-w-[200px] px-3 py-2 text-sm`}
               />
@@ -314,7 +315,14 @@ export const FlashcardsPanel: React.FC = () => {
                 className={`flip-card-face ${tc.card} p-6 sm:p-8 flex flex-col justify-between`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className={`${tc.badgeAccent} px-3 py-1 text-xs`}>Question</span>
+                  <div className="flex items-center gap-2">
+                    <span className={`${tc.badgeAccent} px-3 py-1 text-xs`}>Question</span>
+                    <SpeakButton
+                      text={card.front}
+                      resetKey={`${card.id}-front-${flipped}`}
+                      stopPropagation
+                    />
+                  </div>
                   <span
                     className={`${
                       card.status === 'got-it'
@@ -349,12 +357,17 @@ export const FlashcardsPanel: React.FC = () => {
               {/* Back Face */}
               <div
                 aria-hidden={!flipped}
-                className={`flip-card-face flip-card-back ${tc.card} p-6 sm:p-8 flex flex-col justify-between ${
-                  activeTheme === 'aero' ? 'ring-2 ring-[#2cb67d]/50' : 'bg-[#fffbe6]'
-                }`}
+                className={`flip-card-face flip-card-back ${tc.card} p-6 sm:p-8 flex flex-col justify-between ring-2 ring-[#2cb67d]/50`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className={`${tc.badgeSuccess} px-3 py-1 text-xs`}>Answer</span>
+                  <div className="flex items-center gap-2">
+                    <span className={`${tc.badgeSuccess} px-3 py-1 text-xs`}>Answer</span>
+                    <SpeakButton
+                      text={card.back}
+                      resetKey={`${card.id}-back-${flipped}`}
+                      stopPropagation
+                    />
+                  </div>
                   <span className={`text-xs font-semibold ${tc.muted}`}>
                     {card.intervalDays ? `Interval: ${card.intervalDays}d` : card.sourceLabel}
                   </span>
@@ -365,17 +378,17 @@ export const FlashcardsPanel: React.FC = () => {
                 </div>
 
                 <div className="text-center text-xs font-semibold opacity-75">
-                  Rate how easily you remembered it (SM-2 schedules your next review).
+                  Rate how easily you remembered it to schedule your next review.
                 </div>
               </div>
             </div>
           </div>
 
-          {/* SM-2 4-Button Rating Bar + Prev/Next */}
+          {/* Spaced-review 4-Button Rating Bar + Prev/Next */}
           <div className="space-y-3">
             {!flipped && (
               <p className={`text-center text-xs font-semibold ${tc.muted}`}>
-                Flip the card first to rate it with SM-2 spaced repetition.
+                Flip the card first to rate how well you knew it.
               </p>
             )}
 
