@@ -67,12 +67,13 @@ All **12 adversarial review findings (`R-01`–`R-12`)** were fixed and re-verif
 
 ### Automated Checks (Pass 2)
 - **Frontend Production Build (`tsc --noEmit && vite build`):** **PASS** (`0` TypeScript errors, `8.84s`)
-- **Backend Automated Suites:** **`98 / 98 PASS`** (`87/87` `npm test`, `4/4` `run_adaptive_v2_tests.js`, `7/7` `run_user_simulation.js`), including new automated regression assertions for:
+- **Backend Automated Suites:** **`99 / 99 PASS`** (`87/87` `npm test`, `1/1` live Supabase Postgres `db/test_app_storage_pg.js` in `16.2s`, `4/4` `run_adaptive_v2_tests.js`, `7/7` `run_user_simulation.js`), including new automated regression assertions for:
   - `POST /api/review/generate` (`form: 'flashcards'`) persistence, SM-2 review `200`, `added_count: 0` on dedup regeneration, and `422 INSUFFICIENT_CONTENT` on empty notebooks (`R-02`, `R-03`, `R-10`).
   - Strictly monotonic `computeBlendedReadinessPercent` (`doneLessons: 0 → 1` never decreases readiness, `R-06`).
   - Non-rewinding `computeNextStreak` when earlier-dated activity occurs after a future-dated streak (`R-07`).
   - English academic 3rd-person verb filtering (`identifies`, `diverges`, `provides`, etc.) while keeping STEM nouns like `photosynthesis` (`#17`).
-- **Supabase Postgres Test (`db/test_app_storage_pg.js`):** Still failing locally with `FATAL 28P01: password authentication failed for user "postgres"` from `src/module/.env` — verify the password / URL-encoding of special characters in `src/module/.env` `DATABASE_URL`.
+  - Geometry-aware PDF text joiner + Vietnamese split-glyph repair (`véctơ`, `phần`, `với`, `nằm`, `0` broken glyphs on 53-page `Chuong_1_Dong_hoc_chat_diem.pdf`), garbage slide-fragment filter (`isGarbageReviewFragment`), and Cached Hybrid LLM Quiz/Flashcard generation (`buildReviewSetWithAI`, `1ms` / `0`-token cache hits on repeat).
+- **Supabase Postgres Test (`db/test_app_storage_pg.js`):** **PASS (`1 / 1`)** — all migrations, CRUD, bookmarks, roadmaps, notes, sources, chunks, settings, and Vault verified cleanly inside a rolled-back transaction against live Supabase Postgres.
 
 ### Live Browser Re-Verification (Pass 2 — `http://127.0.0.1:8001/`)
 - **`R-03` (Empty Notebook Flashcards `422`):** **PASS** — `POST /api/review/generate` returned `422`, inline error rendered, `0` synthetic cards created.
