@@ -95,38 +95,38 @@
     0 4px 12px -2px rgba(4, 72, 124, 0.1);
 }
 
-/* Glossy Aqua gel primary button (high-contrast deep sky base) */
+/* Glossy Aqua gel primary button (solid >= 4.5:1 base fill; gloss sheen confined to top rim off text — C-11) */
 .aero-btn-primary {
   position: relative;
   overflow: hidden;
   color: #ffffff;
   font-weight: 700;
   border-radius: 9999px;
-  border: 1px solid #00589c;
-  background: linear-gradient(180deg, #27a4eb 0%, #0674c4 52%, #005ea8 100%);
+  border: 1px solid #004c8a;
+  background: linear-gradient(180deg, #0671c2 0%, #025ea8 58%, #004f8f 100%);
   box-shadow:
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.72),
-    0 6px 16px -4px rgba(0, 100, 178, 0.42);
-  text-shadow: 0 1px 1px rgba(0, 42, 78, 0.35);
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.52),
+    0 6px 16px -4px rgba(0, 88, 162, 0.42);
+  text-shadow: 0 1px 1px rgba(0, 32, 64, 0.3);
   transition: transform 150ms var(--ease-out), box-shadow 180ms ease, filter 180ms ease;
 }
 
 .aero-btn-primary::before {
   content: '';
   position: absolute;
-  inset: 2px 6px auto 6px;
-  height: 44%;
+  inset: 1px 12px auto 12px;
+  height: 4px;
   border-radius: 9999px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.48) 0%, rgba(255, 255, 255, 0.04) 100%);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 100%);
   pointer-events: none;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .aero-btn-primary:hover {
+  .aero-btn-primary:hover:not(:disabled) {
     filter: brightness(1.06);
     box-shadow:
-      inset 0 1.5px 0 rgba(255, 255, 255, 0.85),
-      0 10px 22px -4px rgba(0, 114, 202, 0.48);
+      inset 0 1.5px 0 rgba(255, 255, 255, 0.68),
+      0 10px 22px -4px rgba(0, 102, 184, 0.48);
   }
 }
 
@@ -134,34 +134,60 @@
   transform: scale(0.96);
 }
 
-/* Glossy eco-green button */
+/* Glossy eco-green button (solid >= 4.5:1 base fill; rim sheen off text — C-11) */
 .aero-btn-green {
   position: relative;
   overflow: hidden;
   color: #ffffff;
   font-weight: 700;
   border-radius: 9999px;
-  border: 1px solid #0f6834;
-  background: linear-gradient(180deg, #25b864 0%, #138846 54%, #0f7039 100%);
+  border: 1px solid #0b5a2d;
+  background: linear-gradient(180deg, #137d40 0%, #0e6b35 58%, #0a592b 100%);
   box-shadow:
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.65),
-    0 6px 16px -4px rgba(16, 128, 66, 0.38);
-  text-shadow: 0 1px 1px rgba(6, 56, 26, 0.35);
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.5),
+    0 6px 16px -4px rgba(12, 108, 54, 0.38);
+  text-shadow: 0 1px 1px rgba(4, 42, 20, 0.3);
   transition: transform 150ms var(--ease-out), filter 180ms ease;
 }
 
 .aero-btn-green::before {
   content: '';
   position: absolute;
-  inset: 2px 6px auto 6px;
-  height: 42%;
+  inset: 1px 12px auto 12px;
+  height: 4px;
   border-radius: 9999px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0.04) 100%);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.5) 0%, rgba(255, 255, 255, 0) 100%);
   pointer-events: none;
 }
 
 .aero-btn-green:active:not(:disabled) {
   transform: scale(0.96);
+}
+
+/* High-contrast readable disabled buttons (>= 4.5:1 dark slate on soft sky — C-16) */
+.aero-btn-primary:disabled,
+.aero-btn-green:disabled {
+  opacity: 1 !important;
+  background: #dcebf5 !important;
+  color: #294961 !important;
+  border-color: #96bad2 !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+  cursor: not-allowed;
+}
+
+.aero-btn-primary:disabled::before,
+.aero-btn-green:disabled::before {
+  display: none;
+}
+
+.aero-btn-secondary:disabled {
+  opacity: 1 !important;
+  background: #e6f2f9 !important;
+  color: #3a5b73 !important;
+  border-color: #aac8dc !important;
+  box-shadow: none !important;
+  cursor: not-allowed;
 }
 
 /* Soft translucent secondary button */

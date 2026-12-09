@@ -28,7 +28,7 @@ import {
 import { useStudy } from '../../context/StudyContext';
 import { Api } from '../../api/client';
 import { getThemeClasses } from '../../utils/themeTokens';
-import { ChatRichMessage } from '../chat/ChatMessageContent';
+import { ChatRichMessage, detectContentLang } from '../chat/ChatMessageContent';
 import type {
   ChatInlineFlashcards,
   ChatInlineQuiz,
@@ -884,6 +884,7 @@ export const StudyChatPanel: React.FC = () => {
 
                 <div
                   data-assistant-bubble={!isStudent ? 'true' : undefined}
+                  lang={detectContentLang(plainText)}
                   className="aero-chat-prose text-sm sm:text-base leading-relaxed min-w-0 break-words"
                 >
                   <ChatRichMessage

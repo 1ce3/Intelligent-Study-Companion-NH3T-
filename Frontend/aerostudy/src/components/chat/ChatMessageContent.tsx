@@ -3,6 +3,13 @@ import { Check, Copy, Terminal } from 'lucide-react';
 import { renderInlineMarkdown } from '../../utils/renderInlineMarkdown';
 import type { ChatSegment } from '../../data/mockStudyData';
 
+const VIETNAMESE_DIACRITIC_RE = /[ăâđêôơưĂÂĐÊÔƠƯàáạảãèéẹẻẽìíịỉĩòóọỏõùúụủũỳýỵỷỹ]/;
+
+/** Returns 'vi' when prose contains Vietnamese diacritics so screen readers switch pronunciation cleanly (C-21). */
+export function detectContentLang(text: string): 'vi' | undefined {
+  return VIETNAMESE_DIACRITIC_RE.test(text) ? 'vi' : undefined;
+}
+
 const CodeBlockCard: React.FC<{ language: string; code: string }> = ({ language, code }) => {
   const [copied, setCopied] = useState(false);
 

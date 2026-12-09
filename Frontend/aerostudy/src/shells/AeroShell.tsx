@@ -39,6 +39,12 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
   const mobileMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevRouteKeyRef = useRef<string | null>(null);
 
+  // Item #31 (C-21): Keep <html lang> synced with study language preference
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.lang = preferences.profile.language === 'vi' ? 'vi' : 'en';
+  }, [preferences.profile.language]);
+
   // Item #26 (C-13): Escape closes the mobile/zoomed navigation menu and returns focus to its toggle
   useEffect(() => {
     if (!mobileMenuOpen) return;

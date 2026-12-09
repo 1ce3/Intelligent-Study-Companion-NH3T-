@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
 import { getThemeClasses } from '../../utils/themeTokens';
-import { ChatTextSegment } from '../chat/ChatMessageContent';
+import { ChatTextSegment, detectContentLang } from '../chat/ChatMessageContent';
 import type { BookmarkView } from '../../data/mockStudyData';
 
 type FilterKind = 'all' | 'note' | BookmarkView['kind'];
@@ -211,9 +211,11 @@ export const NotesPanel: React.FC = () => {
                       )}
                     </div>
                   </div>
-                  <h3 className="font-bold text-base sm:text-lg leading-snug">{item.title}</h3>
+                  <h3 className="font-bold text-base sm:text-lg leading-snug" lang={detectContentLang(item.title)}>
+                    {item.title}
+                  </h3>
                   {item.body && (
-                    <div className="space-y-1.5">
+                    <div className="space-y-1.5" lang={detectContentLang(item.body)}>
                       <div
                         className={`aero-chat-prose text-sm leading-relaxed min-w-0 break-words relative ${
                           isLong && !isExpanded ? 'max-h-[10.5rem] overflow-hidden' : ''
