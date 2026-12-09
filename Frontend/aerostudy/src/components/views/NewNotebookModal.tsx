@@ -22,6 +22,7 @@ export const NewNotebookModal: React.FC = () => {
   } = useStudy();
 
   const [name, setName] = useState('');
+  const [nameTruncated, setNameTruncated] = useState(false);
   const [goal, setGoal] = useState('');
   const [creating, setCreating] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -38,6 +39,7 @@ export const NewNotebookModal: React.FC = () => {
         openerRef.current = document.activeElement;
       }
       createdNavRef.current = false;
+      setNameTruncated(false);
       setErrorMsg('');
       setDuplicateId(null);
     }
@@ -140,6 +142,7 @@ export const NewNotebookModal: React.FC = () => {
                     onClick={() => {
                       playClick('click');
                       setName(sample.name);
+                      setNameTruncated(false);
                       setGoal(sample.goal);
                       setErrorMsg('');
                       setDuplicateId(null);
@@ -169,9 +172,26 @@ export const NewNotebookModal: React.FC = () => {
                   maxLength={60}
                   value={name}
                   aria-invalid={Boolean(errorMsg)}
-                  aria-describedby={errorMsg ? 'nb-name-error' : undefined}
+                  aria-describedby={
+                    errorMsg ? 'nb-name-error' : nameTruncated ? 'nb-name-truncated' : undefined
+                  }
+                  onPaste={(e) => {
+                    const pasted = e.clipboardData?.getData('text') || '';
+                    if (!pasted) return;
+                    const el = e.currentTarget;
+                    const selStart = el.selectionStart ?? name.length;
+                    const selEnd = el.selectionEnd ?? name.length;
+                    const combined = name.slice(0, selStart) + pasted + name.slice(selEnd);
+                    if (combined.length > 60) {
+                      setNameTruncated(true);
+                    }
+                  }}
                   onChange={(e) => {
-                    setName(e.target.value);
+                    const nextVal = e.target.value;
+                    setName(nextVal);
+                    if (nextVal.length < 60 && nameTruncated) {
+                      setNameTruncated(false);
+                    }
                     if (errorMsg) {
                       setErrorMsg('');
                       setDuplicateId(null);
@@ -180,6 +200,11 @@ export const NewNotebookModal: React.FC = () => {
                   placeholder="e.g. Cell Biology"
                   className={`${tc.input} w-full px-3.5 py-2.5 text-base placeholder:opacity-55`}
                 />
+                {nameTruncated && !errorMsg && (
+                  <p id="nb-name-truncated" role="status" className="text-[11px] font-semibold text-[#b45309] pt-0.5">
+                    Name was shortened to 60 characters.
+                  </p>
+                )}
                 {errorMsg && (
                   <div
                     id="nb-name-error"

@@ -211,7 +211,7 @@ export const FlashcardsPanel: React.FC = () => {
         <div className={`${tc.card} p-8 text-center space-y-3`}>
           <h3 className={`${tc.heading} text-xl`}>All caught up on due cards!</h3>
           <p className={`text-sm ${tc.muted}`}>
-            Your SM-2 spaced repetition queue is clear for today. Switch to All cards to review ahead.
+            Your spaced review queue is clear for today. Switch to All cards to review ahead.
           </p>
           <button
             type="button"
@@ -260,7 +260,7 @@ export const FlashcardsPanel: React.FC = () => {
                 type="text"
                 value={typedDraft}
                 onChange={(e) => setTypedDraft(e.target.value)}
-                placeholder="Type what you remember before flipping (0 tokens)…"
+                placeholder="Type what you remember before flipping…"
                 aria-label="Type your flashcard recall answer"
                 className={`${tc.input} flex-1 min-w-[200px] px-3 py-2 text-sm`}
               />
@@ -378,17 +378,17 @@ export const FlashcardsPanel: React.FC = () => {
                 </div>
 
                 <div className="text-center text-xs font-semibold opacity-75">
-                  Rate how easily you remembered it (SM-2 schedules your next review).
+                  Rate how easily you remembered it to schedule your next review.
                 </div>
               </div>
             </div>
           </div>
 
-          {/* SM-2 4-Button Rating Bar + Prev/Next */}
+          {/* Spaced-review 4-Button Rating Bar + Prev/Next */}
           <div className="space-y-3">
             {!flipped && (
               <p className={`text-center text-xs font-semibold ${tc.muted}`}>
-                Flip the card first to rate it with SM-2 spaced repetition.
+                Flip the card first to rate how well you knew it.
               </p>
             )}
 

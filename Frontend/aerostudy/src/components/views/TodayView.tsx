@@ -463,7 +463,7 @@ export const TodayView: React.FC = () => {
               <h2 className={`${tc.heading} text-xl`}>Flashcards ready to flip</h2>
               <p className={`text-sm ${tc.muted}`}>
                 {dueFlashcardsCount === 0
-                  ? 'No SM-2 flashcards due right now.'
+                  ? 'No flashcards due right now.'
                   : `${dueFlashcardsCount} due ${dueFlashcardsCount === 1 ? 'card' : 'cards'} waiting for spaced review.`}
               </p>
             </div>
@@ -560,7 +560,7 @@ export const TodayView: React.FC = () => {
                     Upload Class Slides/PDF
                   </h3>
                   <p className={`text-xs leading-relaxed ${tc.muted}`}>
-                    Drop lecture PDFs, DOCX notes, or a syllabus for 0-token roadmaps, cited chat answers, and active recall.
+                    Drop lecture PDFs, DOCX notes, or a syllabus for free roadmaps, cited chat answers, and active recall.
                   </p>
                 </div>
                 <button

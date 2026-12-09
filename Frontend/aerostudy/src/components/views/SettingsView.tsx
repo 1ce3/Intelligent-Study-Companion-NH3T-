@@ -727,38 +727,45 @@ export const SettingsView: React.FC = () => {
         </section>
       </div>
 
-      {/* AI Token Quota Meter */}
-      {quota && (
-        <section className={`${tc.card} p-5 space-y-2.5`}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className={`${tc.heading} text-lg`}>AI Token Quota</h2>
-              <p className={`text-xs ${tc.muted}`}>
-                If your AI quota reaches 0, roadmaps, quizzes, flashcards, and weekly planning keep working automatically at 0 tokens.
-              </p>
+      {/* AI Token Quota Meter (C-08: show Unlimited when limit >= 1e9 while keeping progressbar contract) */}
+      {quota && (() => {
+        const isUnlimited = quota.token_limit >= 1_000_000_000;
+        return (
+          <section className={`${tc.card} p-5 space-y-2.5`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className={`${tc.heading} text-lg`}>AI Usage Allowance</h2>
+                <p className={`text-xs ${tc.muted}`}>
+                  Roadmaps, quizzes, flashcards, and weekly planning keep working automatically anytime.
+                </p>
+              </div>
+              <span className={`${!isUnlimited && quota.percent_used >= 90 ? tc.badgeWarn : tc.badgeAccent} px-3 py-1 text-xs tabular-nums`}>
+                {isUnlimited
+                  ? 'Unlimited'
+                  : `${quota.remaining_tokens.toLocaleString()} remaining (${100 - quota.percent_used}%)`}
+              </span>
             </div>
-            <span className={`${quota.percent_used >= 90 ? tc.badgeWarn : tc.badgeAccent} px-3 py-1 text-xs tabular-nums`}>
-              {quota.remaining_tokens.toLocaleString()} remaining ({100 - quota.percent_used}%)
-            </span>
-          </div>
-          <div
-            role="progressbar"
-            aria-label="AI Token Quota used"
-            aria-valuemin={0}
-            aria-valuemax={quota.token_limit}
-            aria-valuenow={quota.tokens_used}
-            className={`${tc.progressTrack} h-2.5 w-full`}
-          >
             <div
-              className={`${tc.progressFill} h-full transition-[width] duration-300`}
-              style={{ width: `${Math.min(100, quota.percent_used)}%` }}
-            />
-          </div>
-          <p className={`text-xs tabular-nums ${tc.muted}`}>
-            Used {quota.tokens_used.toLocaleString()} of {quota.token_limit.toLocaleString()} tokens
-          </p>
-        </section>
-      )}
+              role="progressbar"
+              aria-label="AI Token Quota used"
+              aria-valuemin={0}
+              aria-valuemax={quota.token_limit}
+              aria-valuenow={quota.tokens_used}
+              className={`${tc.progressTrack} h-2.5 w-full`}
+            >
+              <div
+                className={`${tc.progressFill} h-full transition-[width] duration-300`}
+                style={{ width: isUnlimited ? '0%' : `${Math.min(100, quota.percent_used)}%` }}
+              />
+            </div>
+            <p className={`text-xs tabular-nums ${tc.muted}`}>
+              {isUnlimited
+                ? `Unlimited · ${quota.tokens_used.toLocaleString()} used so far`
+                : `Used ${quota.tokens_used.toLocaleString()} of ${quota.token_limit.toLocaleString()} tokens`}
+            </p>
+          </section>
+        );
+      })()}
 
       {/* Comfort & Accessibility */}
       <section className={`${tc.card} p-5 space-y-3`}>

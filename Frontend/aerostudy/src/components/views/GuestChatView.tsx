@@ -97,7 +97,16 @@ export const GuestChatView: React.FC = () => {
               >
                 {m.role === 'assistant' ? renderInlineMarkdown(m.text) : m.text}
               </div>
-              {m.route && <span className={`text-[10px] mt-1 px-1 ${tc.muted}`}>{m.route}</span>}
+              {m.route && (
+                <span
+                  tabIndex={0}
+                  title={`Model details: ${m.route}`}
+                  aria-label={`Model details: ${m.route}`}
+                  className={`text-[11px] mt-1 px-1 cursor-help ${tc.muted}`}
+                >
+                  Details
+                </span>
+              )}
             </div>
           ))}
           {busy && <p className={`text-xs ${tc.muted}`}>Thinking…</p>}

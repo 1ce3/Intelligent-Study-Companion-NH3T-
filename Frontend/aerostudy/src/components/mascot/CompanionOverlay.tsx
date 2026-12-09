@@ -52,7 +52,7 @@ const HELP_MENU_GROUPS: HelpGroup[] = [
     items: [
       { id: 'chat-notes', label: 'Study Chat & saving notes', desc: 'Suggested prompts & saving key ideas' },
       { id: 'review-recall', label: 'Review & quick recall', desc: 'MCQ, T/F, short answer, pre-lesson & history' },
-      { id: 'flashcards-sm2', label: 'SM-2 Flashcard review', desc: 'Again / Hard / Good / Easy + Due today deck' },
+      { id: 'flashcards-sm2', label: 'Flashcard review', desc: 'Again / Hard / Good / Easy + Due today deck' },
       { id: 'bookmarks', label: 'Unified Bookmarks', desc: 'Notes, saved answers, quiz items, cards & sources' },
       { id: 'graph', label: 'Knowledge Graph', desc: 'How topics & saved notes connect' },
       { id: 'recommendations', label: 'Recommended reading', desc: 'Verified external articles & videos per course' },
@@ -147,7 +147,7 @@ const CompanionSheetDialog: React.FC<CompanionSheetProps> = ({
     courses.length === 0
       ? 'Ready to add your first course notebook?'
       : dueFlashcardsCount > 0
-      ? `${dueFlashcardsCount} SM-2 flashcards are due for a quick review!`
+      ? `${dueFlashcardsCount} flashcards are due for a quick review!`
       : 'Everything looks calm—tap any topic below for a guided spotlight.';
 
   return (

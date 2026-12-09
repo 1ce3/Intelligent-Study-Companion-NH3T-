@@ -196,11 +196,11 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
                       data-tour={item.id === 'settings' ? 'nav-settings' : undefined}
                       onClick={() => setNav(item.id)}
                       aria-current={active ? 'page' : undefined}
-                      className={`hit-target px-2.5 xl:px-3.5 py-1.5 xl:py-2 rounded-full text-xs xl:text-sm font-bold inline-flex items-center gap-1.5 xl:gap-2 cursor-pointer transition whitespace-nowrap ${
+                      className={`hit-target px-2 xl:px-3.5 py-1.5 xl:py-2 rounded-full text-xs xl:text-sm font-bold inline-flex items-center gap-1 xl:gap-2 cursor-pointer transition whitespace-nowrap ${
                         active ? 'aero-btn-primary' : 'text-[#083858] hover:bg-white/75'
                       }`}
                     >
-                      <ThemeIcon theme="aero" name={item.icon} size={16} />
+                      <ThemeIcon theme="aero" name={item.icon} size={15} />
                       <span>{item.label}</span>
                     </button>
                   );
@@ -208,7 +208,7 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
               </nav>
 
               {/* Right Quick-Create + Mobile Aqua Buddy + Interactive Account Menu */}
-              <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+              <div className="flex items-center gap-1 sm:gap-1.5 xl:gap-2 shrink-0">
                 <button
                   type="button"
                   data-tour="sidebar-new-notebook-btn"
@@ -217,7 +217,7 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
                   className="aero-btn-green px-2 sm:px-3 xl:px-3.5 py-1.5 sm:py-2 text-xs inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <Plus size={14} aria-hidden="true" />
-                  <span className="hidden sm:inline">New</span>
+                  <span className="hidden sm:inline">New notebook</span>
                 </button>
                 <CompanionHeaderTrigger />
                 <Popover.Root open={accountMenuOpen} onOpenChange={setAccountMenuOpen}>

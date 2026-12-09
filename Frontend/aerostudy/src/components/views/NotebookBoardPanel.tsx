@@ -227,7 +227,7 @@ export const NotebookBoardPanel: React.FC = () => {
     {
       id: 'cards',
       title: 'Flashcards',
-      desc: 'SM-2 spaced review & due deck',
+      desc: 'Spaced review & due deck',
       badge: `${activeCourse.flashcards.length} cards`,
       icon: 'cards',
       action: () => setCourseTab('cards'),
@@ -712,7 +712,7 @@ export const NotebookBoardPanel: React.FC = () => {
         <div className={`${tc.cardSoft} p-4 space-y-3 border border-[#0ea5e9]/40 text-xs`}>
           <div className="flex items-start justify-between gap-2">
             <div>
-              <p className="font-bold text-sm">Catch-Up Re-Pace Preview (0 AI tokens)</p>
+              <p className="font-bold text-sm">Catch-Up Re-Pace Preview</p>
               <p className={tc.muted}>{repacePreview.summary}</p>
             </div>
             <button type="button" onClick={() => setRepacePreview(null)} className="opacity-70 hover:opacity-100 cursor-pointer">
@@ -1273,7 +1273,7 @@ export const NotebookBoardPanel: React.FC = () => {
                         Document-Grounded
                       </span>
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#0284c7]/15 text-[#035388]">
-                        0 tokens
+                        Instant
                       </span>
                     </div>
                     <p className="text-[11px] leading-snug opacity-80">

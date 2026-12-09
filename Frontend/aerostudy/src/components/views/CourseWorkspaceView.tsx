@@ -225,25 +225,33 @@ export const CourseWorkspaceView: React.FC = () => {
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-black/10">
               {confirmDelete ? (
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-[#b91c1c]">Delete notebook?</span>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await deleteNotebook(activeCourse.id);
-                      setEditOpen(false);
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-[#dc2626] text-white text-xs font-bold cursor-pointer"
-                  >
-                    Yes, delete
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDelete(false)}
-                    className={`${tc.btnSecondary} px-2.5 py-1.5 text-xs cursor-pointer`}
-                  >
-                    Keep
-                  </button>
+                <div className="w-full space-y-2 p-3 rounded-xl bg-[#fef2f2] border border-[#fecaca]">
+                  <p className="text-xs font-bold text-[#991b1b]">
+                    Delete &ldquo;{activeCourse.title}&rdquo;?
+                  </p>
+                  <p className="text-xs text-[#7f1d1d] leading-snug">
+                    {/* TODO(logic): StudyContext.tsx:1404 deleteNotebook toast says "(sources kept in General)" — update toast text there to say files stay in Class Readings / All files */}
+                    Any uploaded PDFs or files stay safely in your account and can be reassigned to another notebook from Class Readings.
+                  </p>
+                  <div className="flex items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await deleteNotebook(activeCourse.id);
+                        setEditOpen(false);
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[#dc2626] text-white text-xs font-bold cursor-pointer"
+                    >
+                      Yes, delete
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDelete(false)}
+                      className={`${tc.btnSecondary} px-2.5 py-1.5 text-xs cursor-pointer`}
+                    >
+                      Keep
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <button
