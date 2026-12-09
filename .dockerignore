@@ -1,4 +1,5 @@
 **/node_modules
+Frontend/aerostudy/dist
 **/.env
 **/.env.*
 .git

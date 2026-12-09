@@ -22,13 +22,16 @@
 import http from 'node:http';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { resolve as resolvePath, extname, sep as pathSep } from 'node:path';
 import { runAgentChatTurn } from './agent_orchestrator/agent_runner_loop.js';
-import { QuotaExceededError } from './agent_orchestrator/context_hydrator.js';
+import { QuotaExceededError, checkRemainingTokens } from './agent_orchestrator/context_hydrator.js';
 import { formatSSEPacket } from './agent_orchestrator/sse_stream_emitter.js';
 import { createToolRegistry } from './tool_registry/core_tool_handlers.js';
 import { createKnowledgeGraphEngine } from './knowledge_graph/auto_linker.js';
 import { createConceptHighlighter } from './knowledge_graph/concept_highlighter.js';
+import { compressChunkForQuery } from './rag/text_compressor.js';
+import { expandCrossLanguageQuery } from './i18n/stem_glossary.js';
 import { formatRoadmapForSystemPrompt, assessRoadmapScheduleDrift } from './roadmap/roadmap_generator.js';
 import {
   buildAdaptiveLearnerProfile,
@@ -82,8 +85,8 @@ const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg',
-  '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.mjs': 'text/javascript; charset=utf-8',   // pdf.js (vendor/pdfjs)
+  '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp',
+  '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.woff': 'font/woff', '.ttf': 'font/ttf', '.mjs': 'text/javascript; charset=utf-8',
 };
 
 /** Serves one file under `root`; false when missing or outside root (path traversal) → caller answers 404. */
@@ -111,13 +114,13 @@ function fail(res, status, errorCode, message) {
   sendJson(res, status, { error: message, error_code: errorCode, message });
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, { maxBytes = MAX_BODY_BYTES } = {}) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on('data', (c) => {
       size += c.length;
-      if (size > MAX_BODY_BYTES) {
+      if (size > maxBytes) {
         reject(Object.assign(new Error('Request body too large'), { statusCode: 413 }));
         req.destroy();
         return;
@@ -171,6 +174,26 @@ export async function buildSystemContext(storage, { signedIn, userId, courseTag 
  * @param {string} [deps.sessionSecret] - HMAC key for session cookies; random per process if omitted
  * @param {Function} [deps.signupEmailCheck] - async (email) => error message | null (email_policy.js)
  */
+/** What the chat UI needs to redraw a saved reply after reload: citations, concept chips, grounding check. */
+export function replyDecorations(packets = []) {
+  const out = {};
+  for (const p of packets) {
+    const d = p?.data || {};
+    if (p?.type === 'tool_end' && d.tool_name === 'cite_sources' && d.status === 'success') {
+      out.citations = (d.result?.citations || []).map((c) => ({
+        source: c.source, source_id: c.source_id ?? null, page: c.page ?? null, quote: String(c.quote || '').slice(0, 600),
+      }));
+    } else if (p?.type === 'ui_widget' && d.widget_type === 'concept_highlights') {
+      out.concepts = (d.concepts || []).map((c) => ({ term: c.term, short_explanation: c.short_explanation || '' }));
+    } else if (p?.type === 'ui_widget' && d.widget_type === 'hallucination_check') {
+      out.verification = d;
+    } else if (p?.type === 'done' && d.verification && !out.verification) {
+      out.verification = d.verification;
+    }
+  }
+  return out;
+}
+
 export function createAppServer({
   storage,
   featureStore = createFeatureStore(),
@@ -212,17 +235,105 @@ export function createAppServer({
   });
   const secret = sessionSecret || randomBytes(32).toString('hex');
   const loginLimiter = createLoginLimiter();
+  const signupLimiter = createLoginLimiter({ max: 20, windowMs: 15 * 60 * 1000 });
+  const clientIpOf = (req) => String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket?.remoteAddress || 'unknown';
   const chatRateLimiter = createPerUserRateLimiter({ cachePort: cache, maxRequests: chatRateLimitMax, windowSeconds: 60 });
-  const sessionUserId = (req) => verifySessionToken(parseCookies(req.headers.cookie)[SESSION_COOKIE], secret);
+  // Verified session cache (60s TTL): prevents deleted-user stale cookies from causing 500/FK errors
+  const verifiedUserCache = new Map(); // userId -> expiresAtMs
+  async function resolveVerifiedSessionUser(req, res) {
+    const rawUid = verifySessionToken(parseCookies(req.headers.cookie)[SESSION_COOKIE], secret);
+    if (!rawUid) {
+      req._verifiedUserId = null;
+      return null;
+    }
+    const nowMs = Date.now();
+    const cachedExp = verifiedUserCache.get(rawUid);
+    if (cachedExp && cachedExp > nowMs) {
+      req._verifiedUserId = rawUid;
+      return rawUid;
+    }
+    if (typeof storage.getUserById === 'function') {
+      const exists = await storage.getUserById(rawUid).catch(() => null);
+      if (!exists) {
+        verifiedUserCache.delete(rawUid);
+        req._verifiedUserId = null;
+        if (res && !res.headersSent) {
+          res.setHeader('Set-Cookie', clearSessionCookie());
+        }
+        return null;
+      }
+    }
+    if (verifiedUserCache.size > 2000) verifiedUserCache.clear();
+    verifiedUserCache.set(rawUid, nowMs + 60_000);
+    req._verifiedUserId = rawUid;
+    return rawUid;
+  }
+  const sessionUserId = (req) =>
+    req._verifiedUserId !== undefined
+      ? req._verifiedUserId
+      : verifySessionToken(parseCookies(req.headers.cookie)[SESSION_COOKIE], secret);
   const publicUser = (u) => ({ id: u.user_id, display_name: u.display_name, email: u.email });
+  /**
+   * Wraps any background LLM client (roadmap, concept explain, AI written grading, recommendations)
+   * with token quota pre-flight check + post-flight `incrementUserTokens`.
+   * If quota is exhausted, returns `null` so callers gracefully fall back to deterministic algorithms.
+   */
+  async function meterBackgroundClient(rawClient, uid) {
+    if (!rawClient || typeof rawClient.streamChatStep !== 'function') return null;
+    if (!uid) return rawClient;
+    if (typeof storage.getUserQuota === 'function') {
+      try {
+        await checkRemainingTokens(storage, uid, 100, 0);
+      } catch (err) {
+        if (err instanceof QuotaExceededError) return null; // seamless algorithmic fallback!
+      }
+    }
+    return {
+      ...rawClient,
+      async *streamChatStep(args) {
+        let reportedTokens = 0;
+        let outChars = 0;
+        const promptChars = Array.isArray(args?.messages)
+          ? args.messages.reduce((s, m) => {
+              if (Array.isArray(m?.content)) {
+                return s + m.content.reduce((acc, part) => acc + (part?.type === 'text' ? String(part.text || '').length : 600), 0);
+              }
+              return s + String(m?.content || '').length;
+            }, 0)
+          : 0;
+        try {
+          for await (const ch of rawClient.streamChatStep(args)) {
+            if (ch?.type === 'text_delta' && typeof ch.delta === 'string') outChars += ch.delta.length;
+            if (ch?.type === 'usage' && ch.usage) {
+              // Providers like Gemini emit cumulative usage on every SSE chunk; keep the max/final per step, never +=.
+              const stepTotal = Number(
+                ch.usage.total_tokens ?? (Number(ch.usage.prompt_tokens || 0) + Number(ch.usage.completion_tokens || 0))
+              );
+              if (stepTotal > reportedTokens) reportedTokens = stepTotal;
+            }
+            yield ch;
+          }
+        } finally {
+          const delta = reportedTokens > 0
+            ? reportedTokens
+            : (outChars > 0 ? Math.ceil((promptChars + outChars) / 4) : 0);
+          if (delta > 0 && typeof storage.incrementUserTokens === 'function') {
+            storage.incrementUserTokens(uid, delta).catch(() => {});
+          }
+        }
+      },
+    };
+  }
+
   const handleApiRoute = createApiRouter({
     storage,
     featureStore,
     aiClient,
-    // client LLM cho việc nền (vd. dựng roadmap): theo route admin cấu hình; không có route -> aiClient cố định (test) hoặc null
-    getAiClient: async (role) => {
+    // Metered LLM client for background tasks: enforces quota & increments tokens_used; returns null at 0 quota for graceful fallback.
+    getAiClient: async (role, opts = {}) => {
       const cfg = await runtime.get();
-      return cfg.routes?.default ? createRoutedClient({ config: cfg, role }) : aiClient;
+      const raw = cfg.routes?.default ? createRoutedClient({ config: cfg, role }) : aiClient;
+      return opts?.userId ? meterBackgroundClient(raw, opts.userId) : raw;
     },
     knowledgeGraphEngine,
     sessionSecret: secret,
@@ -233,11 +344,14 @@ export function createAppServer({
   });
 
   /** Routed client from DB/.env config, else the fixed aiClient wrapped with the same context injection. */
-  async function clientForTurn({ message, model, systemContext, onRoute }) {
+  async function clientForTurn({ message, model, systemContext, onRoute, userId: turnUid = null }) {
     const cfg = await runtime.get();
     storage.setDefaultTokenLimit?.(cfg.quotaDefaults?.token_limit ?? null);
     if (cfg.routes?.default) {
-      const { role, reason } = await pickRole(cfg, message, model);
+      const onUsage = turnUid && typeof storage.incrementUserTokens === 'function'
+        ? (delta) => { if (delta > 0) storage.incrementUserTokens(turnUid, delta).catch(() => {}); }
+        : null;
+      const { role, reason } = await pickRole(cfg, message, model, { onUsage });
       const client = createRoutedClient({ config: cfg, role, systemContext, onRoute });
       return client && { client, reason };
     }
@@ -278,6 +392,9 @@ export function createAppServer({
     };
 
     if (action === 'signup') {
+      if (signupLimiter.tooMany(`signup:${clientIpOf(req)}`)) {
+        return fail(res, 429, 'TOO_MANY_ATTEMPTS', 'Too many signup attempts from this network. Try again in 15 minutes.');
+      }
       const name = typeof body.display_name === 'string' ? body.display_name.trim() : '';
       if (!name || name.length > 40) return fail(res, 400, 'BAD_NAME', 'Enter your name');
       const emailProblem = await signupEmailCheck(email);
@@ -296,7 +413,7 @@ export function createAppServer({
     if (!EMAIL_RE.test(email) || !password || password.length > MAX_PASSWORD_CHARS) {
       return fail(res, 401, 'BAD_CREDENTIALS', 'Wrong email or password');
     }
-    const limitKey = `${req.socket.remoteAddress}|${email}`;
+    const limitKey = `${clientIpOf(req)}|${email}`;
     if (loginLimiter.tooMany(limitKey)) {
       return fail(res, 429, 'TOO_MANY_ATTEMPTS', 'Too many sign-in attempts. Try again in 15 minutes.');
     }
@@ -305,6 +422,148 @@ export function createAppServer({
     if (!user || !ok) return fail(res, 401, 'BAD_CREDENTIALS', 'Wrong email or password');
     loginLimiter.reset(limitKey);
     return signIn(user);
+  }
+
+  const socraticStateMap = new Map();
+  // One turn at a time per chat: a second question waits, so history stays question → answer → question → answer.
+  const sessionTurnChains = new Map();
+  const REVEAL_SOLUTION_RE = /(?:reveal full solution|show full solution|give me the full answer|cho tôi xem lời giải|xem lời giải đầy đủ|đáp án đầy đủ|giải hết đi)/iu;
+  const HINT_REQUEST_RE = /(?:give me a hint|another hint|next hint|gợi ý|goi y|cho tôi gợi ý)/iu;
+  const ATTEMPT_CHECK_RE = /(?:check my try|check my answer|is this right|kiểm tra bài làm|đúng chưa|mình làm thế này)/iu;
+
+  async function computeSocraticDirective(uid, sid, userMsg, activeMode) {
+    if (activeMode !== 'tutor') return null;
+    const key = `${uid}:${sid}`;
+    let prev = socraticStateMap.get(key);
+    if (!prev && typeof featureStore.getChatMeta === 'function') {
+      const meta = await featureStore.getChatMeta(uid, sid).catch(() => null);
+      if (meta?.socratic) {
+        prev = { hintLevel: Number(meta.socratic.hintLevel || 0), turnCount: Number(meta.socratic.turnCount || 0) };
+      }
+    }
+    prev ||= { hintLevel: 0, turnCount: 0 };
+    const text = String(userMsg || '').trim();
+    let nextLevel = prev.hintLevel;
+    let action = 'STRICT_TURN_1';
+
+    if (REVEAL_SOLUTION_RE.test(text)) {
+      nextLevel = 3;
+      action = 'REVEAL_UNLOCKED';
+    } else if (HINT_REQUEST_RE.test(text)) {
+      nextLevel = Math.min(2, Math.max(1, prev.hintLevel + 1));
+      action = nextLevel === 1 ? 'FORMULA_CUE' : 'WORKED_SUBSTEP';
+    } else if (ATTEMPT_CHECK_RE.test(text) || (prev.turnCount > 0 && text.length <= 160)) {
+      nextLevel = Math.max(1, Math.min(2, prev.hintLevel || 1));
+      action = 'CHECK_ATTEMPT';
+    } else {
+      nextLevel = 0;
+      action = 'STRICT_TURN_1';
+    }
+
+    if (socraticStateMap.size > 2000) {
+      const firstKey = socraticStateMap.keys().next().value;
+      if (firstKey) socraticStateMap.delete(firstKey);
+    }
+    const nextState = { hintLevel: nextLevel, turnCount: prev.turnCount + 1, updatedAt: Date.now() };
+    socraticStateMap.set(key, nextState);
+    if (typeof featureStore.setChatSocraticState === 'function') {
+      featureStore.setChatSocraticState(uid, sid, nextState).catch(() => {});
+    }
+
+    if (nextLevel === 3) {
+      return 'SOCRATIC STATE (hint_level=3, REVEAL_UNLOCKED): The student explicitly requested the full worked solution. Give the complete, clear step-by-step calculation and final numeric/code answer now.';
+    }
+    if (nextLevel === 2) {
+      return 'SOCRATIC STATE (hint_level=2, WORKED_SUBSTEP): Show the formula setup and first substitution step ONLY — do NOT reveal the final numeric/code result. End your last sentence with a literal "?" question asking the student to compute the next step.';
+    }
+    if (action === 'CHECK_ATTEMPT') {
+      return 'SOCRATIC STATE (hint_level=1, CHECK_ATTEMPT): Praise what is correct in the student attempt, gently point out the exact gap, do NOT dump the full final answer, and end your last sentence with a literal "?" question for the next step.';
+    }
+    if (nextLevel === 1) {
+      return 'SOCRATIC STATE (hint_level=1, FORMULA_CUE): Give ONE short concept or formula cue without computing the final answer, and end your last sentence with a literal "?" question asking the student to try the next step.';
+    }
+    return 'SOCRATIC STATE (hint_level=0, STRICT_TURN_1): DO NOT solve, calculate, or reveal the final numeric/code answer. Give 1 brief intuition/formula nudge only, and you MUST end your reply with a single clear stepping question containing a literal question mark "?".';
+  }
+
+  const META_FOLLOWUP_RE = /^\s*(?:reveal full solution|show full solution|give me a hint|another hint|check my try|next step|continue|explain more|try again|cho tôi xem lời giải|xem lời giải đầy đủ|gợi ý|tiếp tục)[\s.!?a-zA-Z0-9]*$/iu;
+
+  /**
+   * 0-Token Deterministic Pre-Hydrated RAG:
+   * Searches uploaded notebook chunks before LLM Step 1, splitting multi-topic comparisons
+   * (e.g. "Compare Raft and MVCC") into balanced sub-queries and compressing to <= 360 chars/chunk.
+   */
+  async function preHydrateNotebookRag({ userId: uid, courseTag: cTag, query, sourceIds: sIds }) {
+    const cleanQ = String(query || '').trim();
+    if (!cleanQ) return [];
+    // Skip RAG pre-search on short meta/coaching follow-ups ("Reveal full solution step by step now.")
+    // so conversation history stays front and center without irrelevant chunk noise!
+    if (META_FOLLOWUP_RE.test(cleanQ) && cleanQ.length <= 60) return null;
+
+    // 0-token EN<->VI STEM synonym expansion so English queries find Vietnamese slides and vice versa
+    const { expandedQuery } = expandCrossLanguageQuery(cleanQ);
+    // Split multi-topic comparison queries into up to 2 sub-queries for balanced multi-chapter coverage
+    const parts = expandedQuery
+      .split(/\s+(?:and|vs\.?|versus|và|với)\s+/iu)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 6);
+    const subQueries = parts.length >= 2 ? [parts[0], parts[1]] : [expandedQuery];
+
+    const runSearch = async (q, topK) => {
+      let rows = [];
+      if (typeof featureStore.searchSourceChunks === 'function') {
+        rows = await featureStore.searchSourceChunks({
+          userId: uid,
+          courseTag: cTag,
+          queryText: q,
+          sourceIds: sIds,
+          topK,
+        });
+      }
+      if ((!rows || rows.length === 0) && typeof storage.searchDocumentChunks === 'function') {
+        rows = await storage.searchDocumentChunks({
+          userId: uid,
+          courseTag: cTag,
+          queryText: q,
+          sourceIds: sIds,
+          topK,
+        });
+      }
+      return Array.isArray(rows) ? rows : [];
+    };
+
+    const rawCollected = [];
+    const seenKeys = new Set();
+    const pushRows = (rows, matchQuery) => {
+      for (const c of rows) {
+        const key = String(c.chunk_id || c.id || `${c.file || c.file_name}:${c.page ?? c.page_number}:${String(c.excerpt || c.content_text || '').slice(0, 40)}`);
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        const rawText = String(c.excerpt ?? c.content_text ?? '').normalize('NFC').trim();
+        if (!rawText) continue;
+        rawCollected.push({
+          chunk_id: c.chunk_id || c.id || null,
+          source_id: c.source_id || null,
+          file: c.file || c.file_name || 'LectureNotes.pdf',
+          page: Number(c.page ?? c.page_number ?? 1),
+          excerpt: compressChunkForQuery(rawText, matchQuery, { maxChars: 360 }),
+          raw_excerpt: rawText.slice(0, 1500),
+        });
+        if (rawCollected.length >= 4) break;
+      }
+    };
+
+    if (subQueries.length === 2) {
+      const [r1, r2] = await Promise.all([runSearch(subQueries[0], 2), runSearch(subQueries[1], 2)]);
+      pushRows(r1, subQueries[0]);
+      pushRows(r2, subQueries[1]);
+      if (rawCollected.length < 4) {
+        pushRows(await runSearch(cleanQ, 4), cleanQ);
+      }
+    } else {
+      pushRows(await runSearch(cleanQ, 4), cleanQ);
+    }
+
+    return rawCollected.slice(0, 4);
   }
 
   async function handleChat(req, res, sessionId) {
@@ -347,7 +606,7 @@ export function createAppServer({
     const onRoute = (info) => {
       if (res.headersSent && !res.writableEnded) res.write(formatSSEPacket('route', info));
     };
-    const turn = await clientForTurn({ message, model, systemContext, onRoute });
+    const turn = await clientForTurn({ message, model, systemContext, onRoute, userId: turnUserId });
     if (!turn) {
       return fail(res, 503, 'LLM_NOT_CONFIGURED', 'The AI model is not configured on the server (ask an admin to set a default model and key).');
     }
@@ -358,6 +617,7 @@ export function createAppServer({
     let adaptiveContext = null;
     let resourceNames = [];
     let customInstructions = null;
+    let userLanguage = 'auto';
     if (signedInId) {
       const [prefs, courseObj, roadmap, courseSources, sessionPlan, userEvents, adaptiveProfile] = await Promise.all([
         featureStore.getPreferences(signedInId),
@@ -376,6 +636,7 @@ export function createAppServer({
             })
           : null,
       ]);
+      userLanguage = prefs?.profile?.language || 'auto';
       const scheduleStatus = assessRoadmapScheduleDrift({ roadmap, events: userEvents, courseName: courseTag });
       roadmapContext = formatRoadmapForSystemPrompt(roadmap, lessonId, scheduleStatus);
       adaptiveContext = formatAdaptivePromptBlock(adaptiveProfile);
@@ -390,50 +651,66 @@ export function createAppServer({
         });
       }
 
-      if (courseTag && chatType !== 'fast') {
+      if (courseTag && mode === 'tutor' && chatType !== 'fast') {
         const d = new Date();
         const todayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
         const todayEvent = (userEvents || []).find(
           (e) => e.date === todayStr && e.status !== 'done' && e.kind === 'study' && e.course === courseTag
         );
-        const targetLesson =
-          (lessonId && roadmap?.lessons?.find((l) => l.lesson_id === lessonId)) ||
-          (todayEvent?.lesson_id && roadmap?.lessons?.find((l) => l.lesson_id === todayEvent.lesson_id)) ||
-          roadmap?.lessons?.find((l) => l.status !== 'done') ||
-          null;
-        const goalTitle = todayEvent?.title || targetLesson?.title || `${courseTag} study session`;
+        if (lessonId || todayEvent || sessionPlan) {
+          const targetLesson =
+            (lessonId && roadmap?.lessons?.find((l) => l.lesson_id === lessonId)) ||
+            (todayEvent?.lesson_id && roadmap?.lessons?.find((l) => l.lesson_id === todayEvent.lesson_id)) ||
+            roadmap?.lessons?.find((l) => l.status !== 'done') ||
+            null;
+          const goalTitle = todayEvent?.title || targetLesson?.title || `${courseTag} study session`;
 
-        if (!sessionPlan) {
-          sessionChecklistContext =
-            `SESSION PLAN PROTOCOL: Today's goal for ${courseTag} is "${goalTitle}"` +
-            `${targetLesson ? ` (lesson_id: ${targetLesson.lesson_id})` : ''}. ` +
-            `Before diving into teaching, FIRST call \`set_session_checklist\` to create an ordered 3–5 step checklist for this session, then guide the student starting with Step 1. ` +
-            `NEVER assume the student understands a step automatically: only call \`update_session_checklist\` after checking their understanding — it marks the step as pending student confirmation so the student can click "Got it" or "Not yet" themselves. On the final step include \`draft_summary\` (main_theory, formulas, ref_links, subject tags).`;
-        } else {
-          const itemsStr = sessionPlan.items
-            .map((i) => `[${i.done ? 'x' : i.pending_confirm ? 'pending confirm' : ' '}] ${i.id}: ${i.title}`)
-            .join('; ');
-          sessionChecklistContext =
-            `ACTIVE SESSION CHECKLIST for "${sessionPlan.goal_title}": ${itemsStr}. ` +
-            `Continue teaching the next unchecked step. Only call \`update_session_checklist\` after the student demonstrates understanding (the student will confirm with a button before it is ticked off; attach \`draft_summary\` on the last unchecked step).`;
+          if (!sessionPlan) {
+            sessionChecklistContext =
+              `SESSION PLAN PROTOCOL: Today's goal for ${courseTag} is "${goalTitle}"` +
+              `${targetLesson ? ` (lesson_id: ${targetLesson.lesson_id})` : ''}. ` +
+              `Call \`set_session_checklist\` for a 3–5 step checklist, then start Step 1. ` +
+              `Only call \`update_session_checklist\` after verifying student understanding (pending student confirmation; include \`draft_summary\` on final step).`;
+          } else {
+            const itemsStr = sessionPlan.items
+              .map((i) => `[${i.done ? 'x' : i.pending_confirm ? 'pending' : ' '}] ${i.id}: ${i.title}`)
+              .join('; ');
+            sessionChecklistContext =
+              `SESSION CHECKLIST ("${sessionPlan.goal_title}"): ${itemsStr}. ` +
+              `Continue next unchecked step; only call \`update_session_checklist\` after student demonstrates understanding.`;
+          }
         }
       }
     }
 
+    const chainKey = `${turnUserId}:${sessionId}`;
+    const previousTurn = sessionTurnChains.get(chainKey) || Promise.resolve();
+    let releaseTurn;
+    const thisTurn = previousTurn.then(() => new Promise((r) => { releaseTurn = r; }));
+    sessionTurnChains.set(chainKey, thisTurn);
+    await previousTurn;
+
     try {
+      const socraticDirective = await computeSocraticDirective(turnUserId, sessionId, message, mode);
       const result = await runAgentChatTurn({
         sessionId,
         userId: turnUserId,
         userMessage: message,
         courseTag,
+        lessonId,
+        chatType,
         mode,
         sourceIds,
         roadmapContext,
         sessionChecklistContext,
         adaptiveContext,
+        socraticDirective,
+        preHydrateRag: signedInId && courseTag && resourceNames.length > 0 ? preHydrateNotebookRag : null,
         resourceNames,
         customInstructions,
+        userLanguage,
         conceptHighlighter,
+        knowledgeGraphEngine,
         ports: { storage, cache, aiClient: turn.client },
         toolRegistry,
         httpResponse: res,
@@ -444,7 +721,8 @@ export function createAppServer({
       console.log(`[turn] route=${meta.route} (${turn.reason}) model=${meta.model} provider=${meta.provider} `
         + `fallback=${meta.fallback_used ? 'yes' : 'no'} tools=${tools.length}${tools.length ? `[${tools.join(',')}]` : ''} `
         + `tokens=${meta.tokens.total ?? 0} ${meta.latency_ms}ms`);
-      await storage.setLastAssistantMeta?.(turnUserId, sessionId, meta).catch((err) => console.warn('[turn] meta not stored:', err.code || err.message));
+      await storage.setLastAssistantMeta?.(turnUserId, sessionId, { ...meta, ...replyDecorations(result.packets) })
+        .catch((err) => console.warn('[turn] meta not stored:', err.code || err.message));
     } catch (err) {
       console.error('[chat]', err);
       const quota = err instanceof QuotaExceededError;
@@ -464,10 +742,18 @@ export function createAppServer({
         }));
         res.end();
       }
+    } finally {
+      releaseTurn();
+      if (sessionTurnChains.get(chainKey) === thisTurn) sessionTurnChains.delete(chainKey);
     }
   }
 
   return http.createServer((req, res) => {
+    // Baseline defense-in-depth security headers on every HTTP response
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+
     const origin = req.headers.origin;
     if (origin && LOCAL_ORIGIN_RE.test(origin)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
@@ -483,8 +769,25 @@ export function createAppServer({
 
     const urlObj = new URL(req.url, 'http://localhost');
     const path = urlObj.pathname;
-    // Frontend files on the same origin as the API, so one public link serves both (never under /api/)
+    // Frontend files on the same origin as the API, so one public link serves both (never under /api/).
+    // Primary UI: AeroStudy React+Vite build (`Frontend/aerostudy/dist`); legacy UI remains reachable at `/AI_study_assistant/`.
     if (staticDir && req.method === 'GET' && !path.startsWith('/api/')) {
+      const aeroDistDir = resolvePath(staticDir, 'aerostudy', 'dist');
+      const hasAeroBuild = existsSync(resolvePath(aeroDistDir, 'index.html'));
+      if (path.startsWith('/AI_study_assistant/') || path.startsWith('/shared/')) {
+        return serveStatic(res, staticDir, path).then((ok) => ok || fail(res, 404, 'NOT_FOUND', 'Not found'));
+      }
+      if (hasAeroBuild) {
+        let decoded = '';
+        try { decoded = decodeURIComponent(path); } catch { return fail(res, 404, 'NOT_FOUND', 'Not found'); }
+        const safeSpaRoute = !decoded.includes('..') && !decoded.includes('/.') && !extname(decoded);
+        return serveStatic(res, aeroDistDir, path).then((ok) => {
+          if (ok) return true;
+          // SPA fallback only for clean non-traversal client routes without file extensions (e.g. /today, /courses)
+          if (safeSpaRoute) return serveStatic(res, aeroDistDir, '/index.html');
+          return false;
+        }).then((ok) => ok || fail(res, 404, 'NOT_FOUND', 'Not found'));
+      }
       if (path === '/') { res.writeHead(302, { Location: '/AI_study_assistant/' }); return res.end(); }
       return serveStatic(res, staticDir, path).then((ok) => ok || fail(res, 404, 'NOT_FOUND', 'Not found'));
     }
@@ -500,31 +803,39 @@ export function createAppServer({
     }
     const a = path.match(AUTH_ROUTE_RE);
     if (a && req.method === (a[1] === 'me' ? 'GET' : 'POST')) {
-      return handleAuth(req, res, a[1]).catch((err) => {
-        console.error('[auth]', err.message);
-        if (!res.headersSent) fail(res, 500, 'INTERNAL_ERROR', 'Unexpected server error');
-      });
+      return resolveVerifiedSessionUser(req, res)
+        .then(() => handleAuth(req, res, a[1]))
+        .catch((err) => {
+          console.error('[auth]', err.message);
+          if (!res.headersSent) fail(res, 500, 'INTERNAL_ERROR', 'Unexpected server error');
+        });
     }
     const m = path.match(CHAT_ROUTE_RE);
     if (m && req.method === 'POST') {
-      return handleChat(req, res, decodeURIComponent(m[1])).catch((err) => {
-        console.error('[chat]', err);
-        if (!res.headersSent) fail(res, 500, 'INTERNAL_ERROR', 'Unexpected server error');
-        else res.end();
-      });
+      let decodedSid;
+      try { decodedSid = decodeURIComponent(m[1]); } catch { return fail(res, 400, 'BAD_SESSION_ID', 'Invalid chat session id'); }
+      return resolveVerifiedSessionUser(req, res)
+        .then(() => handleChat(req, res, decodedSid))
+        .catch((err) => {
+          console.error('[chat]', err);
+          if (!res.headersSent) fail(res, 500, 'INTERNAL_ERROR', 'Unexpected server error');
+          else res.end();
+        });
     }
-    const ctx = {
-      path, url: urlObj, userId: sessionUserId(req),
-      send: (status, payload) => sendJson(res, status, payload),
-      fail: (status, code, msg) => fail(res, status, code, msg),
-    };
-    // Both routers share the same storage. The feature-store router owns notebook create/list/edit/delete
-    // (it also builds the week/day roadmap); api_routes.js owns everything else it serves (+ /api/admin).
-    const teamFirst = TEAM_FIRST_ROUTES.some(([re, methods]) => re.test(path) && methods.includes(req.method));
-    const first = teamFirst ? () => handleApiRoute(req, res, urlObj) : () => apiRoutes(req, res, ctx);
-    const second = teamFirst ? () => apiRoutes(req, res, ctx) : () => handleApiRoute(req, res, urlObj);
-    return first()
-      .then((matched) => matched || second())
+    return resolveVerifiedSessionUser(req, res)
+      .then((verifiedUid) => {
+        const ctx = {
+          path, url: urlObj, userId: verifiedUid,
+          send: (status, payload) => sendJson(res, status, payload),
+          fail: (status, code, msg) => fail(res, status, code, msg),
+        };
+        // Both routers share the same storage. The feature-store router owns notebook create/list/edit/delete
+        // (it also builds the week/day roadmap); api_routes.js owns everything else it serves (+ /api/admin).
+        const teamFirst = TEAM_FIRST_ROUTES.some(([re, methods]) => re.test(path) && methods.includes(req.method));
+        const first = teamFirst ? () => handleApiRoute(req, res, urlObj) : () => apiRoutes(req, res, ctx);
+        const second = teamFirst ? () => apiRoutes(req, res, ctx) : () => handleApiRoute(req, res, urlObj);
+        return first().then((matched) => matched || second());
+      })
       .then((handled) => {
         if (!handled && !res.headersSent) fail(res, 404, 'NOT_FOUND', `Unknown endpoint ${req.method} ${path}`);
       })

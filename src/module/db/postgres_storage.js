@@ -16,6 +16,8 @@
  */
 
 import pg from 'pg';
+import { chunkDocumentPages } from '../rag/text_compressor.js';
+import { combinedStopWords, foldVietnamese } from '../i18n/index.js';
 const { Pool } = pg;
 
 // users.is_admin arrives with migration 002; to_jsonb keeps these queries valid before it is applied.
@@ -248,7 +250,7 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
      */
     async getSessionMessages(sessionId, userId, limit = 20) {
       const rows = await query(
-        `SELECT m.message_id, m.session_id, m.role, m.content, m.tool_calls, m.tool_call_id, m.tokens_used, m.created_at
+        `SELECT m.message_id, m.session_id, m.role, m.content, m.tool_calls, m.tool_call_id, m.tokens_used, m.created_at, m.meta
          FROM chat_messages m
          JOIN chat_sessions s ON s.session_id = m.session_id
          WHERE m.session_id = $1 AND s.user_id = $3::uuid   -- only the owner may read a session
@@ -342,11 +344,21 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
         }));
       }
 
-      // Chưa có embedding: tìm theo TỪ (trước đây cả câu hỏi phải nằm nguyên văn trong trang nên gần như không bao giờ khớp).
-      // Xếp hạng = số từ của câu hỏi có trong trang.
-      const STOP = new Set(['the', 'and', 'for', 'what', 'how', 'why', 'with', 'this', 'that', 'are', 'is', 'của', 'và', 'là', 'gì', 'cho', 'các', 'những', 'trong', 'được', 'một']);
-      const words = [...new Set(String(queryText || '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => (w.length >= 3 || /[^\x00-\x7f]/.test(w)) && !STOP.has(w)))].slice(0, 12)   // từ tiếng Việt có dấu thường chỉ 2 chữ
-        .map((w) => w.replace(/[\\%_]/g, (ch) => `\\${ch}`));
+      // Chưa có embedding: tìm theo TỪ (Unicode NFC + tiếng Việt có/không dấu, bỏ từ nối EN+VI).
+      // Xếp hạng = số từ khớp trong đoạn (đoạn ~650 ký tự đã chia nhỏ khi tải lên).
+      const STOP = combinedStopWords();
+      const rawWords = String(queryText || '')
+        .normalize('NFC')
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter((w) => (w.length >= 3 || (/[^\x00-\x7f]/.test(w) && w.length >= 2)) && !STOP.has(w));
+      const wordSet = new Set();
+      for (const w of rawWords) {
+        wordSet.add(w);
+        const folded = foldVietnamese(w);
+        if (folded && folded !== w && folded.length >= 3 && !STOP.has(folded)) wordSet.add(folded);
+      }
+      const words = [...wordSet].slice(0, 14).map((w) => w.replace(/[\\%_]/g, (ch) => `\\${ch}`));
       if (!words.length) return [];
       const rows = await query(
         `SELECT dc.chunk_id, dc.document_id, d.source_id, dc.course_tag, dc.file_name, dc.page_number, dc.content_text, s.score
@@ -538,6 +550,16 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
       )]);
       const nodes = rows.map((r) => ({ ...r, mastery_score: r.metadata?.mastery_score ?? null, content: r.metadata?.content || '', tags: r.metadata?.tags || [] }));
       return { nodes, edges };
+    },
+
+    /** Single-query fetch of all graph nodes across all courses for a user (avoids N-course fan-out). */
+    async getAllGraphNodes(userId) {
+      const rows = await query(
+        `SELECT node_id AS id, node_type, title, course_tag, metadata, x, y, width, height, color, updated_at
+         FROM graph_nodes WHERE user_id = $1`,
+        [userId]
+      );
+      return rows.map((r) => ({ ...r, mastery_score: r.metadata?.mastery_score ?? null, content: r.metadata?.content || '', tags: r.metadata?.tags || [] }));
     },
 
     // ── Personal data: /api/me/preferences · /layout · /avatar (migration 001) ──
@@ -895,18 +917,31 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
           `INSERT INTO documents (source_id, user_id, course_tag, file_name) VALUES ($1, $2, $3, $4) RETURNING document_id`,
           [sourceId, userId, tag, src.fileName]
         );
-        for (let i = 0; i < src.pages.length; i += 1) {
+        if (src.pages.length > 0) {
+          const pageNums = src.pages.map((_, i) => i + 1);
           await client.query(
-            `INSERT INTO source_pages (source_id, user_id, page_number, text) VALUES ($1, $2, $3, $4)`,
-            [sourceId, userId, i + 1, src.pages[i]]
+            `INSERT INTO source_pages (source_id, user_id, page_number, text)
+             SELECT $1, $2, p, t
+             FROM unnest($3::int[], $4::text[]) AS u(p, t)`,
+            [sourceId, userId, pageNums, src.pages]
           );
-          if (src.pages[i].trim()) {
-            await client.query(
-              `INSERT INTO document_chunks (document_id, user_id, course_tag, file_name, page_number, content_text)
-               VALUES ($1, $2, $3, $4, $5, $6)`,
-              [doc.rows[0].document_id, userId, tag, src.fileName, i + 1, src.pages[i]]
-            );
-          }
+        }
+        // Paragraph-aware ~650-char overlapping chunks so .txt/.md/.docx and dense PDF pages are fully searchable
+        const chunks = chunkDocumentPages(src.pages, { maxChunkChars: 650, overlapChars: 100 });
+        if (chunks.length > 0) {
+          await client.query(
+            `INSERT INTO document_chunks (document_id, user_id, course_tag, file_name, page_number, content_text)
+             SELECT $1, $2, $3, $4, p, t
+             FROM unnest($5::int[], $6::text[]) AS u(p, t)`,
+            [
+              doc.rows[0].document_id,
+              userId,
+              tag,
+              src.fileName,
+              chunks.map((c) => c.page_number),
+              chunks.map((c) => c.content_text),
+            ]
+          );
         }
         return sourceOut({ ...rows[0], course: src.course?.name ?? null });
       });
@@ -939,6 +974,51 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
       if (!UUID_RE.test(String(sourceId))) return false;
       const rows = await query(`DELETE FROM sources WHERE user_id = $1 AND source_id = $2 RETURNING source_id`, [userId, sourceId]);
       return rows.length > 0;
+    },
+
+    /** Replaces one source page's extracted text (e.g. cached Vision OCR) and refreshes its RAG chunks atomically. */
+    async updateSourcePageText(userId, sourceId, pageNumber, text) {
+      if (!UUID_RE.test(String(sourceId))) return false;
+      const pNum = Math.floor(Number(pageNumber));
+      if (!Number.isFinite(pNum) || pNum < 1) return false;
+      const cleanText = String(text || '').trim();
+      return withTransaction(async (client) => {
+        const srcRows = await client.query(
+          `SELECT source_id, course_tag, file_name FROM sources WHERE user_id = $1 AND source_id = $2`,
+          [userId, sourceId]
+        );
+        if (!srcRows.rows[0]) return false;
+        const src = srcRows.rows[0];
+        await client.query(
+          `INSERT INTO source_pages (source_id, user_id, page_number, text)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (source_id, page_number) DO UPDATE SET text = EXCLUDED.text`,
+          [sourceId, userId, pNum, cleanText]
+        );
+        const docRows = await client.query(
+          `SELECT document_id FROM documents WHERE user_id = $1 AND source_id = $2 LIMIT 1`,
+          [userId, sourceId]
+        );
+        if (docRows.rows[0]) {
+          const docId = docRows.rows[0].document_id;
+          await client.query(
+            `DELETE FROM document_chunks WHERE user_id = $1 AND document_id = $2 AND page_number = $3`,
+            [userId, docId, pNum]
+          );
+          if (cleanText) {
+            const pageChunks = chunkDocumentPages([cleanText], { maxChunkChars: 650, overlapChars: 100 });
+            if (pageChunks.length > 0) {
+              await client.query(
+                `INSERT INTO document_chunks (document_id, user_id, course_tag, file_name, page_number, content_text)
+                 SELECT $1, $2, $3, $4, $5, t
+                 FROM unnest($6::text[]) AS u(t)`,
+                [docId, userId, src.course_tag || 'GENERAL', src.file_name, pNum, pageChunks.map((c) => c.content_text)]
+              );
+            }
+          }
+        }
+        return true;
+      });
     },
 
     /** → {id, name, type, mime_type, byte_size, pages:[{page, text}]} | null.  withFile adds `file` (Buffer). */

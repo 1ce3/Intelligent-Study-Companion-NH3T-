@@ -53,6 +53,7 @@ export function validatePreferences(p) {
   if (p.profile.program != null && !isStr(p.profile.program, 80)) throw bad('Program must be 80 characters or fewer');
   if (p.profile.year != null && !isStr(p.profile.year, 30)) throw bad('Year must be 30 characters or fewer');
   if (p.profile.theme != null && !['system', 'light', 'dark'].includes(p.profile.theme)) throw bad('Theme must be system, light or dark');
+  if (p.profile.language != null && !['auto', 'en', 'vi'].includes(p.profile.language)) throw bad('Language must be auto, en or vi');
   // giờ rảnh = khoảng giờ, phiên 45/90, giới hạn ngày bước 45 (planner/study_prefs.js); dữ liệu cũ được đổi trước khi kiểm
   const s = normalizeStudy({ ...p.study, horizon_days: p.study.horizon_days ?? DEFAULT_STUDY.horizon_days });   // omitted → default plan length
   if (!Array.isArray(s.availability)) throw bad('Availability is not valid');
@@ -67,7 +68,7 @@ export function validatePreferences(p) {
   for (const [k, v] of Object.entries(conf)) if (k.length > 60 || !(Number.isInteger(v) && v >= 1 && v <= 5)) throw bad('Confidence must be 1–5');
   if (p.instructions != null && !isStr(p.instructions, 2000)) throw bad('Instructions must be 2000 characters or fewer');
   return {
-    profile: { display_name: name, program: p.profile.program ?? '', year: p.profile.year ?? '', theme: p.profile.theme ?? 'system' },   // theme trong profile (jsonb): không cần cột mới
+    profile: { display_name: name, program: p.profile.program ?? '', year: p.profile.year ?? '', theme: p.profile.theme ?? 'system', language: p.profile.language ?? 'auto' },   // theme + language trong profile (jsonb): không cần cột mới
     study: {
       availability: s.availability, max_minutes_per_day: s.max_minutes_per_day, session_minutes: s.session_minutes,
       horizon_days: s.horizon_days, reminder_days: s.reminder_days, spaced_review: s.spaced_review, default_mode: s.default_mode,
@@ -270,7 +271,12 @@ export function createApiRoutes({ storage, config, lessonRoadmap = null }) {
     ['POST', /^\/api\/sources$/, async (_m, ctx) => {
       const { fields, file } = parseMultipart(await readRawBody(ctx.req), ctx.req.headers['content-type']);
       if (!file || file.field !== 'file' || !file.data.length) throw bad('Choose a file to upload');
-      const fileName = file.filename.replace(/[\\/\x00-\x1f]/g, '_').trim().slice(0, 200);
+      const fileName = file.filename
+        .replace(/^.*[/\\]/, '')
+        .replace(/\.\.+/g, '.')
+        .replace(/[\\/\x00-\x1f]/g, '_')
+        .trim()
+        .slice(0, 200);
       if (!fileName) throw bad('The file needs a name');
       const type = detectType(fileName, file.data);
       const course = await courseFromName(ctx.userId, fields.course);
@@ -293,15 +299,27 @@ export function createApiRoutes({ storage, config, lessonRoadmap = null }) {
       if (!s) throw bad('Source not found', 404);
       if (!raw) return s;
       if (!s.file) throw bad('The original file is not stored for this source', 404);
-      ctx.res.writeHead(200, {
+      const etag = `"src-${s.id}-${s.file.length}"`;
+      const ifNoneMatch = String(ctx.req.headers['if-none-match'] || '').trim();
+      const baseHeaders = {
         'Content-Type': s.mime_type || 'application/octet-stream',
-        'Content-Length': s.file.length,
         'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(s.name)}`,
         'X-Content-Type-Options': 'nosniff',
         // CSP `sandbox` makes Chromium refuse to run its PDF viewer (blank iframe). PDFs are signature-checked on
         // upload (source_upload.js) and the viewer is sandboxed by the browser, so they only get frame-ancestors.
         'Content-Security-Policy': s.mime_type === 'application/pdf' ? "frame-ancestors 'self'" : "default-src 'none'; sandbox",
-        'Cache-Control': 'private, no-store',
+        'ETag': etag,
+        'Cache-Control': 'private, max-age=86400',
+        'Vary': 'Cookie',
+      };
+      if (ifNoneMatch === etag) {
+        ctx.res.writeHead(304, baseHeaders);
+        ctx.res.end();
+        return undefined;
+      }
+      ctx.res.writeHead(200, {
+        ...baseHeaders,
+        'Content-Length': s.file.length,
       });
       ctx.res.end(s.file);
       return undefined;

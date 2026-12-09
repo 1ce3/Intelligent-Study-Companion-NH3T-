@@ -18,9 +18,13 @@ CMakeUserPresets.json
 #  option (not recommended) you can uncomment the following to ignore the entire idea folder.
 #cmake-build-*
 
-# Node / secrets
+# Node / secrets / frontend build
 node_modules/
+Frontend/aerostudy/dist/
 .env
 
 # Cấu hình editor / Claude cá nhân (không đưa lên repo chung)
 Frontend/ClaudePersonal/
+
+# Gói nộp báo cáo (handoff, minh chứng, sản phẩm từng mục): chỉ lưu local, không đưa lên repo code
+docs/report-package/

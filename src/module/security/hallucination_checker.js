@@ -21,19 +21,7 @@ import {
   checkSubjectAnswerEquivalence,
 } from '../study_and_gamification/quiz_and_diagnostic.js';
 import { isAllowedExternalUrl } from './guardrails.js';
-
-const GROUNDING_STOP_WORDS = new Set([
-  'the', 'and', 'for', 'that', 'this', 'with', 'from', 'your', 'have', 'are', 'was', 'were',
-  'will', 'would', 'could', 'should', 'into', 'onto', 'about', 'there', 'their', 'they',
-  'them', 'then', 'than', 'when', 'where', 'what', 'which', 'while', 'also', 'more', 'most',
-  'some', 'such', 'only', 'very', 'just', 'like', 'make', 'made', 'does', 'done', 'each',
-  'used', 'using', 'over', 'after', 'before', 'between', 'under', 'above', 'here', 'note',
-  'notes', 'study', 'example', 'question', 'answer', 'step', 'steps', 'help', 'lesson',
-  'because', 'however', 'therefore', 'basically', 'simply', 'really', 'actually', 'usually',
-  'different', 'similar', 'important', 'common', 'simple', 'given', 'known', 'called',
-  'shows', 'means', 'allows', 'helps', 'works', 'takes', 'gives', 'needs', 'creates',
-  'according', 'source', 'page', 'pages', 'document', 'lecture', 'uploaded', 'file', 'text',
-]);
+import { tokenizeUnicode, detectLanguage, foldVietnamese } from '../i18n/index.js';
 
 function stripFencedCode(text = '') {
   return String(text || '').replace(/```[\s\S]*?```/g, ' ');
@@ -46,11 +34,7 @@ function stripUrls(text = '') {
 function tokenizeContent(text = '') {
   return [
     ...new Set(
-      stripUrls(stripFencedCode(text))
-        .toLowerCase()
-        .replace(/[^a-z0-9\s-]/g, ' ')
-        .split(/\s+/)
-        .filter((w) => w.length >= 4 && !GROUNDING_STOP_WORDS.has(w) && !/^\d+$/.test(w))
+      tokenizeUnicode(stripUrls(stripFencedCode(text)), { minAsciiLen: 4, dropStopWords: true })
     ),
   ];
 }
@@ -145,6 +129,23 @@ export function verifyPracticeQuizPayload(rawQuestions = []) {
   };
 }
 
+/** True when the reply cites "file.pdf, p. N" (or "page N") for a page that was actually retrieved. */
+export function citesRetrievedPage(proseNoUrls = '', retrievedChunks = []) {
+  const pagesByFile = new Map();
+  for (const c of retrievedChunks) {
+    const file = String(c.file || c.file_name || '').trim().toLowerCase();
+    const page = Number(c.page ?? c.page_number ?? NaN);
+    if (!file || !Number.isFinite(page)) continue;
+    if (!pagesByFile.has(file)) pagesByFile.set(file, new Set());
+    pagesByFile.get(file).add(page);
+  }
+  const re = /\b([A-Za-z0-9][A-Za-z0-9._-]{1,80}\.(?:pdf|txt|md|markdown|docx|pptx|csv|tex))\*?\s*(?:,|\(|:)?\s*(?:pages?|pp?\.?|trang)\s*(\d+)/gi;
+  for (const m of String(proseNoUrls).matchAll(re)) {
+    if (pagesByFile.get(m[1].toLowerCase())?.has(Number(m[2]))) return true;
+  }
+  return false;
+}
+
 /**
  * Layer 2: Checks cited filenames and page numbers against retrieved RAG chunks & known notebook files.
  */
@@ -213,9 +214,9 @@ function checkCitations({ proseNoUrls, retrievedChunks = [], ragCalled = false, 
     }
   }
 
-  // 2. When RAG was used with chunks, check standalone page citations (`page 19`, `p. 19`) not already tied to a file
+  // 2. When RAG was used with chunks, check standalone page citations (`page 19`, `p. 19`, `trang 19`)
   if (ragCalled && allRetrievedPages.size > 0) {
-    const standalonePageRe = /\b(?:page|p\.)\s*(\d{1,4})\b/gi;
+    const standalonePageRe = /(?:^|[^\p{L}\p{N}])(?:page|p\.|trang)\s*(\d{1,4})(?=$|[^\p{L}\p{N}])/giu;
     const seenPages = new Set();
     for (const m of proseNoUrls.matchAll(standalonePageRe)) {
       const p = Number(m[1]);
@@ -234,9 +235,9 @@ function checkCitations({ proseNoUrls, retrievedChunks = [], ragCalled = false, 
     }
   }
 
-  // 3. Zero-retrieval check: RAG returned 0 chunks, yet AI claims facts come from the student's uploaded docs
+  // 3. Zero-retrieval check: RAG returned 0 chunks, yet AI claims facts come from the student's uploaded docs (EN + VI)
   if (ragCalled && retrievedChunks.length === 0) {
-    const falseAttributionRe = /\b(?:according to (?:your|the) (?:notes?|uploaded|lecture|document|pdf|file|textbook)|as (?:stated|shown|written) in (?:your|the) (?:notes?|uploaded|lecture|document|pdf|file))\b/i;
+    const falseAttributionRe = /(?:(?:^|[^\p{L}\p{N}])(?:according to (?:your|the) (?:notes?|uploaded|lecture|document|pdf|file|textbook)|as (?:stated|shown|written) in (?:your|the) (?:notes?|uploaded|lecture|document|pdf|file))(?=$|[^\p{L}\p{N}])|(?:theo (?:tài liệu|slide|bài giảng|ghi chú) (?:của bạn|đã tải lên)|như (?:tài liệu|slide|bài giảng) đã nêu))/iu;
     if (falseAttributionRe.test(proseNoUrls)) {
       flags.push({
         code: 'UNSUPPORTED_SOURCE_CLAIM',
@@ -251,23 +252,30 @@ function checkCitations({ proseNoUrls, retrievedChunks = [], ragCalled = false, 
 
 /**
  * Layer 3: Deterministic lexical + physical-quantity grounding score against retrieved RAG chunks.
+ * Cross-language aware: when uploaded excerpts are in English and the reply is in Vietnamese (or vice versa),
+ * avoids false-positive "Low overlap" warnings while still reporting a clean `crossLanguage` partial status.
  */
 function computeRagGrounding({ proseNoUrls, retrievedChunks = [] }) {
   const chunkCombinedText = retrievedChunks
-    .map((c) => String(c.excerpt ?? c.content_text ?? ''))
+    .map((c) => String(c.raw_excerpt ?? c.excerpt ?? c.content_text ?? ''))
     .join('\n');
   const chunkTokens = tokenizeContent(chunkCombinedText);
   const chunkTokenSet = new Set(chunkTokens);
   const chunkStemSet = new Set(chunkTokens.map(stemPrefix));
+  const chunkFoldSet = new Set(chunkTokens.map(foldVietnamese));
 
   const replyTokens = tokenizeContent(proseNoUrls);
   if (replyTokens.length === 0 || chunkTokens.length === 0) {
-    return { score: null, flags: [] };
+    return { score: null, crossLanguage: false, flags: [] };
   }
+
+  const replyLang = detectLanguage(proseNoUrls);
+  const chunkLang = detectLanguage(chunkCombinedText);
+  const crossLanguage = replyLang !== chunkLang;
 
   let matchedCount = 0;
   for (const tok of replyTokens) {
-    if (chunkTokenSet.has(tok) || chunkStemSet.has(stemPrefix(tok))) {
+    if (chunkTokenSet.has(tok) || chunkStemSet.has(stemPrefix(tok)) || chunkFoldSet.has(foldVietnamese(tok))) {
       matchedCount += 1;
     }
   }
@@ -292,7 +300,7 @@ function computeRagGrounding({ proseNoUrls, retrievedChunks = [] }) {
   ).toFixed(2));
 
   const flags = [];
-  if (replyTokens.length >= 6 && combined < 0.3) {
+  if (!crossLanguage && replyTokens.length >= 6 && combined < 0.3) {
     flags.push({
       code: 'LOW_RAG_GROUNDING',
       severity: 'warning',
@@ -300,7 +308,7 @@ function computeRagGrounding({ proseNoUrls, retrievedChunks = [] }) {
     });
   }
 
-  return { score: combined, flags };
+  return { score: combined, crossLanguage, flags };
 }
 
 /**
@@ -392,7 +400,9 @@ export function verifyAssistantReply({
     };
   }
 
-  const proseText = stripFencedCode(raw);
+  // Models often write "sample‑lecture.pdf" with a non-breaking hyphen (U+2011); read every dash as '-' so the
+  // file name is not cut to "lecture.pdf" and flagged as a fabricated source (B-10)
+  const proseText = stripFencedCode(raw).replace(/[‐-―−]/g, '-');
   const proseNoUrls = stripUrls(proseText);
   const flags = [];
 
@@ -401,9 +411,11 @@ export function verifyAssistantReply({
 
   // Layer 3: RAG Grounding Score (ONLY when RAG actually retrieved chunks)
   let groundingScore = null;
+  let crossLanguage = false;
   if (ragCalled && retrievedChunks.length > 0) {
     const grounding = computeRagGrounding({ proseNoUrls, retrievedChunks });
     groundingScore = grounding.score;
+    crossLanguage = Boolean(grounding.crossLanguage);
     flags.push(...grounding.flags);
   }
 
@@ -415,7 +427,8 @@ export function verifyAssistantReply({
   let status = 'verified';
   if (hasWarning) {
     status = 'warning';
-  } else if (ragCalled && retrievedChunks.length > 0 && groundingScore !== null && groundingScore < 0.6) {
+  } else if (ragCalled && retrievedChunks.length > 0 && (crossLanguage || (groundingScore !== null && groundingScore < (citesRetrievedPage(proseNoUrls, retrievedChunks) ? 0.35 : 0.6)))) {
+    // A paraphrase that cites a page we actually retrieved is grounded even with lower word overlap.
     status = 'partial';
   }
 
@@ -424,6 +437,9 @@ export function verifyAssistantReply({
   let summary = '';
   if (status === 'warning') {
     summary = flags.find((f) => f.severity === 'warning')?.detail || 'Potential hallucination or unverified claim detected.';
+  } else if (status === 'partial' && crossLanguage) {
+    const files = [...new Set(retrievedChunks.map((c) => c.file || c.file_name).filter(Boolean))];
+    summary = `Cross-language answer based on ${files.slice(0, 2).join(', ') || 'your uploaded sources'} — translated/paraphrased into your language.`;
   } else if (status === 'partial') {
     summary = `Partially grounded in your uploaded sources (${Math.round(groundingScore * 100)}% overlap) — includes extra explanation beyond retrieved excerpts.`;
   } else if (ragCalled && retrievedChunks.length > 0) {

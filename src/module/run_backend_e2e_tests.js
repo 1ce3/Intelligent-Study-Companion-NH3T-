@@ -429,7 +429,8 @@ test('Planner Algorithm: time-range free time, 45-min units, spaced test prep, o
     // a study session two days ago that was never ticked done -> catch-up
     await api(appUrl, 'POST', '/api/events', { title: 'Newton laws', course: 'Physics', date: addDaysToDateStr(todayStr, -2), time: '18:00', minutes: 45, kind: 'study' }, cookie);
 
-    const draft = await api(appUrl, 'POST', '/api/plan/drafts', { notebook_ids: [nb.json.id], today: todayStr }, cookie);
+    // Pin clock to 10:00 AM (now_minutes: 600) so `18:00-21:00` is available today regardless of local wall-clock time
+    const draft = await api(appUrl, 'POST', '/api/plan/drafts', { notebook_ids: [nb.json.id], today: todayStr, now_minutes: 600 }, cookie);
     assert.equal(draft.res.status, 201);
     const items = draft.json.items;
     for (const it of items) {

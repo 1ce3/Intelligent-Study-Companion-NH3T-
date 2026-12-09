@@ -61,7 +61,11 @@ export function parseCookies(header = '') {
   const out = {};
   for (const part of String(header).split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i > 0) {
+      const k = part.slice(0, i).trim();
+      const rawV = part.slice(i + 1).trim();
+      try { out[k] = decodeURIComponent(rawV); } catch { out[k] = rawV; }
+    }
   }
   return out;
 }
@@ -72,7 +76,7 @@ export const clearSessionCookie = () =>
   `${SESSION_COOKIE}=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0`;
 
 /**
- * Fixed-window limiter for login attempts (per IP + email), in memory.
+ * Fixed-window limiter for login/signup attempts (per IP + email), in memory with bounded eviction.
  * shortcut: per-process memory – resets on restart and is not shared across instances; move to Redis
  *           (redis_cache.incrementRateLimit) before running more than one server.
  */
@@ -80,6 +84,10 @@ export function createLoginLimiter({ max = 10, windowMs = 15 * 60 * 1000 } = {})
   const hits = new Map();
   return {
     tooMany(key, now = Date.now()) {
+      if (hits.size > 5000) {
+        for (const [k, v] of hits) if (now - v.start > windowMs) hits.delete(k);
+        if (hits.size > 5000) hits.clear();
+      }
       const h = hits.get(key);
       if (!h || now - h.start > windowMs) { hits.set(key, { start: now, n: 1 }); return false; }
       h.n += 1;

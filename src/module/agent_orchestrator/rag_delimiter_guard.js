@@ -56,8 +56,9 @@ export function wrapSingleChunk(chunk) {
 
   const wrappedText = `${UNTRUSTED_OPEN_TAG}\n[Source: ${fileName} | Page: ${pageNumber}]\n${safeBody}\n${UNTRUSTED_CLOSE_TAG}`;
 
+  const { raw_excerpt: _rawEx, content_text: _ct, ...restChunk } = chunk;
   return {
-    ...chunk,
+    ...restChunk,
     file: fileName,
     page: pageNumber,
     excerpt: wrappedText,

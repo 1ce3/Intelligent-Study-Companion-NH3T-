@@ -95,7 +95,8 @@ export function createOpenAICompatibleClient({
   apiKey,
   model,
   embeddingModel = null,
-  timeoutMs = 60000,
+  timeoutMs = 45000,
+  firstTokenTimeoutMs = 0,
   echoExtraContent = true,
 }) {
   if (!baseUrl || !apiKey || !model) {
@@ -106,30 +107,76 @@ export function createOpenAICompatibleClient({
   const embedUrl = `${cleanBase}/embeddings`;
 
   return {
-    async *streamChatStep({ messages, tools = [], model: callModel = null }) {
+    async *streamChatStep({ messages, tools = [], model: callModel = null, maxTokens = null, remainingTokens = null, signal = null }) {
       const effectiveModel = callModel && callModel !== 'auto' ? callModel : model;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({
-          model: effectiveModel,
-          stream: true,
-          stream_options: { include_usage: true },
-          messages: toWireMessages(messages, { echoExtraContent }),
-          tools: tools.length ? tools.map((t) => ({ type: 'function', function: t })) : undefined,
-        }),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (!res.ok) {
-        const raw = await res.text().catch(() => '');
-        console.error(`[aiClient] provider ${res.status} (${effectiveModel}):`, raw.slice(0, 1000));
-        // Providers wrap errors as {error:{message}} or [{error:{message}}]; show only the message to the user.
-        let detail = raw.slice(0, 200);
-        try { const j = JSON.parse(raw); detail = (Array.isArray(j) ? j[0] : j)?.error?.message || detail; } catch {}
-        const wait = Number(res.headers.get('retry-after')) || Number(detail.match(/try again in ([\d.]+)s/i)?.[1]) || null;   // giây
-        throw Object.assign(new Error(`AI provider error ${res.status}: ${detail.slice(0, 200)}`), { providerStatus: res.status, retryAfterSec: wait });
+      const requestedCap = Number.isFinite(Number(maxTokens)) && Number(maxTokens) > 0 ? Math.round(Number(maxTokens)) : 2048;
+      const quotaCap = Number.isFinite(Number(remainingTokens)) && Number(remainingTokens) > 0
+        ? Math.max(256, Math.min(4096, Math.round(Number(remainingTokens))))
+        : 4096;
+      const max_tokens = Math.min(requestedCap, quotaCap);
+
+      const controller = new AbortController();
+      let timedOutReason = null;
+      const onCallerAbort = () => controller.abort();
+      if (signal) {
+        if (signal.aborted) controller.abort();
+        else signal.addEventListener('abort', onCallerAbort, { once: true });
       }
-      yield* parseCompletionStream(res.body);
+      const overallTimer = setTimeout(() => {
+        timedOutReason = `AI provider timeout (${timeoutMs}ms)`;
+        controller.abort();
+      }, timeoutMs);
+      let firstTokenTimer = null;
+      if (firstTokenTimeoutMs > 0 && firstTokenTimeoutMs < timeoutMs) {
+        firstTokenTimer = setTimeout(() => {
+          timedOutReason = `AI provider first-token timeout (${firstTokenTimeoutMs}ms)`;
+          controller.abort();
+        }, firstTokenTimeoutMs);
+      }
+      const clearFirstTokenTimer = () => {
+        if (firstTokenTimer) { clearTimeout(firstTokenTimer); firstTokenTimer = null; }
+      };
+
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            model: effectiveModel,
+            stream: true,
+            max_tokens,
+            stream_options: { include_usage: true },
+            messages: toWireMessages(messages, { echoExtraContent }),
+            tools: tools.length ? tools.map((t) => ({ type: 'function', function: t })) : undefined,
+          }),
+          signal: controller.signal,
+        });
+        if (!res.ok) {
+          clearFirstTokenTimer();
+          const raw = await res.text().catch(() => '');
+          console.error(`[aiClient] provider ${res.status} (${effectiveModel}):`, raw.slice(0, 1000));
+          // Providers wrap errors as {error:{message}} or [{error:{message}}]; show only the message to the user.
+          let detail = raw.slice(0, 200);
+          try { const j = JSON.parse(raw); detail = (Array.isArray(j) ? j[0] : j)?.error?.message || detail; } catch {}
+          const wait = Number(res.headers.get('retry-after')) || Number(detail.match(/try again in ([\d.]+)s/i)?.[1]) || null;   // giây
+          throw Object.assign(new Error(`AI provider error ${res.status}: ${detail.slice(0, 200)}`), { providerStatus: res.status, retryAfterSec: wait });
+        }
+        for await (const ch of parseCompletionStream(res.body)) {
+          if ((ch.type === 'text_delta' && String(ch.delta || '').trim().length > 0) || ch.type === 'tool_call') {
+            clearFirstTokenTimer();
+          }
+          yield ch;
+        }
+      } catch (err) {
+        if (timedOutReason) {
+          throw Object.assign(new Error(timedOutReason), { code: 'FIRST_TOKEN_TIMEOUT' });
+        }
+        throw err;
+      } finally {
+        clearFirstTokenTimer();
+        clearTimeout(overallTimer);
+        if (signal) signal.removeEventListener('abort', onCallerAbort);
+      }
     },
 
     async generateEmbeddings(texts = [], { model: embedOverride = null } = {}) {

@@ -25,6 +25,13 @@
 
 import { randomUUID, createHash } from 'node:crypto';
 import { checkSubjectAnswerEquivalence } from '../study_and_gamification/quiz_and_diagnostic.js';
+import {
+  combinedStopWords,
+  EN_PACK,
+  VI_PACK,
+  tokenizeUnicode,
+  foldVietnamese,
+} from '../i18n/index.js';
 
 const GENERIC_NOTE_TAGS = new Set([
   'concept', 'concepts', 'general', 'summary', 'note', 'notes', 'lesson',
@@ -32,6 +39,7 @@ const GENERIC_NOTE_TAGS = new Set([
 ]);
 
 const STOP_WORDS = new Set([
+  ...combinedStopWords(),
   // Function words, pronouns, auxiliaries, prepositions, conjunctions
   'the', 'and', 'for', 'that', 'this', 'with', 'from', 'your', 'have', 'are', 'was', 'were',
   'will', 'would', 'could', 'should', 'into', 'onto', 'about', 'there', 'their', 'they',
@@ -318,9 +326,10 @@ function cleanCandidateTerm(raw) {
     .trim()
     .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}+#]+$/gu, '')
     .replace(/\s+/g, ' ');
-  // Strip leading agenda/action verbs from multi-word Title-Case phrases (e.g. "Applying Computational Thinking" -> "Computational Thinking")
+  // Strip leading agenda/action verbs (EN + VI) from multi-word phrases
+  // e.g. "Applying Computational Thinking" -> "Computational Thinking", "Áp dụng Tư duy máy tính" -> "Tư duy máy tính"
   term = term.replace(
-    /^(?:Applying|Using|Understanding|Learning|Exploring|Introducing|Building|Creating|Setting\s+Up|Getting\s+Started\s+With|Working\s+With|Week\s+\d+\s+Day\s+\d+[:\s-]*|Week\s+\d+[:\s-]*|Day\s+\d+[:\s-]*)\s+/i,
+    /^(?:Applying|Using|Understanding|Learning|Exploring|Introducing|Building|Creating|Setting\s+Up|Getting\s+Started\s+With|Working\s+With|Áp\s+dụng|Tìm\s+hiểu|Phân\s+tích|Giới\s+thiệu|Ôn\s+tập|Thực\s+hành|Khám\s+phá|Xây\s+dựng|Sử\s+dụng|Week\s+\d+\s+Day\s+\d+[:\s-]*|Week\s+\d+[:\s-]*|Day\s+\d+[:\s-]*|Tuần\s+\d+[:\s-]*|Ngày\s+\d+[:\s-]*)\s+/iu,
     ''
   ).trim();
   return term;
@@ -388,11 +397,10 @@ export function extractTfIdfConcepts(
     addCandidate(m[1], 2.6, true);
   }
 
-  // Signal 2: Definition patterns (English & Vietnamese)
+  // Signal 2: Definition patterns (English & Vietnamese from i18n packs)
   const defPatterns = [
-    /\b(?:called|known as|termed|named)\s+(?:the\s+|an?\s+)?([\p{Lu}][\p{L}\p{N}-]+(?:\s+[\p{Lu}][\p{L}\p{N}-]+){0,3})/gu,
-    /\b([\p{Lu}][\p{L}\p{N}-]+(?:\s+[\p{L}\p{N}-]+){0,3})\s+(?:is defined as|refers to|is a technique|is an algorithm|is a theorem|is a law)\b/gu,
-    /(?:gọi là|được gọi là|là khái niệm)\s+[“"']?([\p{L}][\p{L}\p{N}\s-]{2,36})[”"']?/giu,
+    ...EN_PACK.definitionPatterns,
+    ...VI_PACK.definitionPatterns,
   ];
   for (const re of defPatterns) {
     for (const m of prose.matchAll(re)) addCandidate(m[1], 2.3, true);
@@ -451,8 +459,15 @@ export function extractTfIdfConcepts(
     }
   }
 
+  // Vietnamese detection: Vietnamese syllables are 4–7 chars individually (e.g. "chuyển", "nghĩa", "tuyến")
+  // and are meaningless alone — NEVER highlight standalone Vietnamese syllables via single-word TF-IDF!
+  const VI_DIACRITIC_RE = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
+  const isVietnameseProse = VI_DIACRITIC_RE.test(cleanProse);
+
   for (const [word, tf] of termFreq.entries()) {
     if (candidateScores.has(word) || phraseSubWords.has(word)) continue;
+    // Never emit isolated single-syllable Vietnamese words as "concepts" (must be compound phrase / bold / known!)
+    if (isVietnameseProse && !word.includes(' ') && (VI_DIACRITIC_RE.test(word) || word.length <= 7)) continue;
     // Skip standalone English gerunds/participles/adverbs (e.g. "applying", "running", "quickly")
     if (/(?:ing|ed|ly)$/i.test(word) && !/^(?:string|spring|ring|king|wing|thing|seed|feed|speed|grid)$/i.test(word)) continue;
     const inCorpus = corpusSet.has(word);
@@ -505,11 +520,11 @@ function snippetForTerm(text, term) {
     .filter((s) => s.length >= 12 && !META_SENTENCE_RE.test(s));
   const lower = term.toLowerCase();
 
-  // Prefer a genuine definitional sentence containing the term (English or Vietnamese)
+  // Prefer a genuine definitional sentence containing the term (Unicode-safe EN + VI, no broken ASCII \b on Vietnamese!)
   const defHit = sentences.find(
     (s) =>
       s.toLowerCase().includes(lower) &&
-      /(?:\b(?:is|are|refers to|means|defined as|represents|computes|measures|converts|transforms)\b|\b(?:là|dùng để|giúp|biểu diễn|tính toán)\b)/i.test(s)
+      (EN_PACK.definitionSignalRe.test(s) || VI_PACK.definitionSignalRe.test(s))
   );
   if (defHit) return defHit.slice(0, 220);
 
@@ -675,20 +690,13 @@ export function gradeQuickCheckAnswer({
     }
   }
 
-  // 2. Deterministic key-concept token overlap against the saved note's theory
-  const tokenize = (s) =>
-    [...new Set(
-      String(s || '')
-        .toLowerCase()
-        .replace(/[^a-z0-9\s]/g, ' ')
-        .split(/\s+/)
-        .filter((w) => w.length >= 4 && !STOP_WORDS.has(w))
-    )];
-
-  const expectedTokens = tokenize(reference);
-  const studentSet = new Set(tokenize(cleanStudent));
+  // 2. Deterministic key-concept token overlap against the saved note's theory (Unicode EN + VI + accent-folded!)
+  const expectedTokens = [...new Set(tokenizeUnicode(reference, { minAsciiLen: 3, dropStopWords: true }))];
+  const studentTokens = tokenizeUnicode(cleanStudent, { minAsciiLen: 3, dropStopWords: true });
+  const studentSet = new Set(studentTokens);
+  const studentFolded = new Set(studentTokens.map(foldVietnamese));
   if (expectedTokens.length > 0) {
-    const matched = expectedTokens.filter((t) => studentSet.has(t));
+    const matched = expectedTokens.filter((t) => studentSet.has(t) || studentFolded.has(foldVietnamese(t)));
     const ratio = matched.length / Math.min(expectedTokens.length, 6);
     if (ratio >= 0.4) {
       return {
@@ -739,6 +747,10 @@ export function createConceptHighlighter({
     return st;
   }
 
+  // Short-TTL per-user graph node cache (eliminates 12-course DB fan-out on every chat turn)
+  const graphCache = new Map(); // userId -> { at, nodes }
+  const GRAPH_CACHE_TTL_MS = 45_000;
+
   return {
     async analyzeReply({
       userId,
@@ -746,6 +758,7 @@ export function createConceptHighlighter({
       courseTag = 'GENERAL',
       mode = 'tutor',
       text = '',
+      resourceNames = [],
     }) {
       const origText = String(text || '');
       if (!origText.trim()) {
@@ -757,9 +770,9 @@ export function createConceptHighlighter({
       const knownVariantSet = new Set();
       const activeCourseLower = String(courseTag || '').trim().toLowerCase();
 
-      // 1. Load Knowledge Graph nodes across ALL notebooks (Postgres requires non-null course_tag, so fan out per course!)
+      // 1. Load Knowledge Graph nodes across ALL notebooks in 1 query (cached 45s per user; falls back to fan-out only for legacy ports)
       const graphSource =
-        storagePort && typeof storagePort.getKnowledgeSubgraph === 'function'
+        storagePort && (typeof storagePort.getAllGraphNodes === 'function' || typeof storagePort.getKnowledgeSubgraph === 'function')
           ? storagePort
           : (featureStore && typeof featureStore.getKnowledgeSubgraph === 'function' ? featureStore : null);
 
@@ -768,31 +781,37 @@ export function createConceptHighlighter({
       let graphNodes = [];
       if (graphSource && userId) {
         try {
-          const allGraph = await graphSource.getKnowledgeSubgraph(userId, null);
-          const seenNodeIds = new Set();
-          const pushNodes = (arr) => {
-            for (const node of Array.isArray(arr) ? arr : []) {
-              if (!node || !node.id || seenNodeIds.has(node.id)) continue;
-              seenNodeIds.add(node.id);
-              graphNodes.push(node);
-            }
-          };
-          pushNodes(allGraph?.nodes);
-
-          // Postgres `WHERE lower(course_tag) = lower($2)` returns 0 rows for null, so also query user's courses
-          if (graphNodes.length === 0) {
-            const courseTags = new Set();
-            if (courseTag) courseTags.add(courseTag);
-            if (featureStore && typeof featureStore.listCourses === 'function') {
-              const userCourses = await featureStore.listCourses(userId).catch(() => []);
-              for (const c of userCourses || []) {
-                if (c?.name) courseTags.add(c.name);
+          const cachedGraph = graphCache.get(userId);
+          if (cachedGraph && Date.now() - cachedGraph.at < GRAPH_CACHE_TTL_MS) {
+            graphNodes = cachedGraph.nodes;
+          } else {
+            const seenNodeIds = new Set();
+            const pushNodes = (arr) => {
+              for (const node of Array.isArray(arr) ? arr : []) {
+                if (!node || !node.id || seenNodeIds.has(node.id)) continue;
+                seenNodeIds.add(node.id);
+                graphNodes.push(node);
+              }
+            };
+            if (typeof graphSource.getAllGraphNodes === 'function') {
+              pushNodes(await graphSource.getAllGraphNodes(userId));
+            } else {
+              const allGraph = await graphSource.getKnowledgeSubgraph(userId, null);
+              pushNodes(allGraph?.nodes);
+              if (graphNodes.length === 0) {
+                const courseTags = new Set();
+                if (courseTag) courseTags.add(courseTag);
+                if (featureStore && typeof featureStore.listCourses === 'function') {
+                  const userCourses = await featureStore.listCourses(userId).catch(() => []);
+                  for (const c of userCourses || []) if (c?.name) courseTags.add(c.name);
+                }
+                const subgraphs = await Promise.all(
+                  [...courseTags].slice(0, 12).map((tag) => graphSource.getKnowledgeSubgraph(userId, tag).catch(() => null))
+                );
+                for (const sg of subgraphs) pushNodes(sg?.nodes);
               }
             }
-            const subgraphs = await Promise.all(
-              [...courseTags].slice(0, 12).map((tag) => graphSource.getKnowledgeSubgraph(userId, tag).catch(() => null))
-            );
-            for (const sg of subgraphs) pushNodes(sg?.nodes);
+            graphCache.set(userId, { at: Date.now(), nodes: graphNodes });
           }
 
           for (const node of graphNodes) {
@@ -923,9 +942,20 @@ export function createConceptHighlighter({
         maxTerms: 10,
       });
 
+      const suppressedTerms =
+        featureStore && typeof featureStore.getSuppressedConceptTerms === 'function'
+          ? await featureStore.getSuppressedConceptTerms(userId).catch(() => new Set())
+          : new Set();
+
       const newMatcher = new AhoCorasickMatcher();
+      // Uploaded file names ("sample-lecture.pdf") are not concepts.
+      const fileNameTerms = new Set(resourceNames.flatMap((n) => {
+        const stem = String(n || '').replace(/\.[a-z0-9]+$/i, '').toLowerCase().trim();
+        return stem ? [stem, stem.replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ').trim()] : [];
+      }));
       for (const cand of tfidfCandidates) {
         const lower = cand.term.toLowerCase();
+        if (suppressedTerms.has(lower) || fileNameTerms.has(lower) || fileNameTerms.has(lower.replace(/[_\-.]+/g, ' '))) continue;
         const variants = expandMorphologicalVariants(cand.term);
         const alreadyKnown = variants.some((v) => knownVariantSet.has(v));
         const alreadyHighlighted = sessState && sessState.highlightedTerms.has(lower);

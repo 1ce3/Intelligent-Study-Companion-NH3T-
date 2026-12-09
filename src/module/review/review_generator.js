@@ -12,6 +12,10 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { checkSubjectAnswerEquivalence } from '../study_and_gamification/quiz_and_diagnostic.js';
 import { prepareFlashcardDeck } from '../study_and_gamification/flashcard_srs.js';
+import { detectLanguage, getLangPack } from '../i18n/index.js';
+import { computeTopicUrgency } from '../adaptive/mastery_engine.js';
+import { extractFactsFromSourceChunks, predicateOf } from './question_bank.js';
+import { conceptNodeId } from '../knowledge_graph/node_edge_manager.js';
 
 function deterministicShuffle(arr, seedStr) {
   const out = [...arr];
@@ -45,77 +49,109 @@ export function allocateMixCounts(count = 8, ratio = DEFAULT_MIX_RATIO) {
   return { mcq, connect, short };
 }
 
-function buildItemsFromFacts(facts, form, count, ratio) {
+function buildItemsFromFacts(facts, form, count, ratio, { language = 'auto', extraDistractors = [], seed = '' } = {}) {
   const pool = facts.length
     ? facts
     : [{ title: 'Core Concept', theory: 'Key foundational principle of the course.', formula: null }];
+
+  const sampleText = pool.slice(0, 5).map((f) => `${f.title} ${f.theory}`).join(' ');
+  const langCode = detectLanguage(sampleText, language);
+  const stems = getLangPack(langCode).reviewStems;
 
   if (form === 'flashcards') {
     const cards = Array.from({ length: count }, (_, i) => {
       const f = pool[i % pool.length];
       return {
-        front: `Explain: ${f.title}`,
-        back: f.formula ? `${f.theory} (Formula: ${f.formula})` : f.theory,
+        front: langCode === 'vi' ? `Giải thích: ${f.title}` : `Explain: ${f.title}`,
+        back: f.formula ? `${f.theory} (${langCode === 'vi' ? 'Công thức' : 'Formula'}: ${f.formula})` : f.theory,
         difficulty: 'medium',
       };
     });
     return prepareFlashcardDeck({ userId: 'review', courseTag: 'GENERAL', topic: 'Review', cards });
   }
 
-  const makeMcq = (f, idx) => {
-    const distractors = pool
-      .filter((x) => x.title !== f.title)
-      .slice(0, 3)
-      .map((x) => x.theory.slice(0, 120));
-    while (distractors.length < 3) {
-      distractors.push(`Unrelated concept definition #${distractors.length + 1}`);
-    }
-    const tagged = [
-      { text: f.theory.slice(0, 120), isCorrect: true },
-      ...distractors.map((d) => ({ text: d, isCorrect: false })),
-    ];
-    const shuffled = deterministicShuffle(tagged, `mcq:${f.title}:${idx}`);
-    const answerIndex = shuffled.findIndex((o) => o.isCorrect);
-    return {
-      id: `q_mcq_${idx + 1}`,
-      type: 'mcq',
-      concept: f.title,
-      question: `Which statement best describes "${f.title}"?`,
-      options: shuffled.map((o) => o.text),
-      answer_index: answerIndex,
-      explanation: f.theory,
-    };
-  };
+  let itemSeq = 0;
 
   const makeTrueFalse = (f, idx) => {
     const alt = pool.find((x) => x.title !== f.title && x.theory !== f.theory);
     const makeFalse = Boolean(alt) && idx % 2 === 1;
     const shownTheory = makeFalse ? alt.theory.slice(0, 140) : f.theory.slice(0, 140);
     return {
-      id: `q_tf_${idx + 1}`,
+      id: `q_tf_${++itemSeq}`,
       type: 'truefalse',
       concept: f.title,
-      question: `True or False: ${f.title} — ${shownTheory}`,
+      concept_id: f.concept_id || null,
+      lesson_id: f.lesson_id || null,
+      difficulty: 1,
+      bloom_level: 'recall',
+      question: stems.trueFalse(f.title, shownTheory),
       answer: !makeFalse,
       explanation: makeFalse
-        ? `False — that statement describes "${alt.title}". "${f.title}" actually means: ${f.theory}`
+        ? stems.trueFalseWrong(alt.title, f.title, f.theory)
         : f.theory,
     };
   };
 
-  const makeShort = (f, idx) => ({
-    id: `q_short_${idx + 1}`,
+  const makeShort = (f) => ({
+    id: `q_short_${++itemSeq}`,
     type: 'short',
     concept: f.title,
-    question: f.formula
-      ? `Write the formula or value for "${f.title}".`
-      : `Briefly explain "${f.title}" in your own words.`,
+    concept_id: f.concept_id || null,
+    lesson_id: f.lesson_id || null,
+    difficulty: 2,
+    bloom_level: 'understand',
+    question: f.formula ? stems.shortFormula(f.title) : stems.shortConcept(f.title),
     expected_answer: f.formula || f.theory,
-    explanation: f.formula ? `Expected: ${f.formula}` : f.theory,
+    explanation: f.formula ? stems.shortExpected(f.formula) : f.theory,
   });
 
+  const makeMcq = (f, idx) => {
+    // Option text = the concept-free meaning ("keeps the details that matter…"), clipped at a word boundary
+    const optionOf = (x) => clipText(x.answer || x.theory);
+    const seen = new Set([optionOf(f).toLowerCase()]);
+    const distractors = [];
+    for (const x of [...pool, ...extraDistractors]) {
+      if (!x || x.title === f.title) continue;
+      const cand = optionOf(x);
+      if (cand.length < 8) continue;
+      const k = cand.toLowerCase();
+      if (seen.has(k)) continue;
+      seen.add(k);
+      distractors.push({ text: cand, concept: x.title });
+      if (distractors.length >= 3) break;
+    }
+    // Never emit fake "Unrelated concept definition #1" options! If < 2 real distractors exist, use Short Answer instead.
+    if (distractors.length < 2) {
+      return makeShort(f);
+    }
+    const tagged = [
+      { text: optionOf(f), concept: f.title, isCorrect: true },
+      ...distractors.map((d) => ({ text: d.text, concept: d.concept, isCorrect: false })),
+    ];
+    const shuffled = deterministicShuffle(tagged, `mcq:${f.title}:${idx}${seed}`);
+    const answerIndex = shuffled.findIndex((o) => o.isCorrect);
+    return {
+      id: `q_mcq_${++itemSeq}`,
+      type: 'mcq',
+      concept: f.title,
+      concept_id: f.concept_id || null,
+      lesson_id: f.lesson_id || null,
+      difficulty: 1,
+      bloom_level: 'recall',
+      question: stems.mcq(f.title),
+      options: shuffled.map((o) => o.text),
+      option_concepts: shuffled.map((o) => o.concept),
+      answer_index: answerIndex,
+      explanation: f.theory,
+    };
+  };
+
   const makeConnect = (idx) => {
-    const slice = pool.slice(0, Math.min(4, Math.max(2, pool.length)));
+    if (pool.length < 2) return makeShort(pool[0]);
+    const size = Math.min(4, pool.length);
+    const offset = (idx * size) % pool.length;
+    const slice = [];
+    for (let k = 0; k < size; k += 1) slice.push(pool[(offset + k) % pool.length]);
     const terms = slice.map((f) => f.title);
     const taggedMeanings = slice.map((f, origIdx) => ({
       origIdx,
@@ -129,10 +165,14 @@ function buildItemsFromFacts(facts, form, count, ratio) {
     const meanings = shuffled.map((m) => m.text);
     const answer = terms.map((_, termIdx) => shuffled.findIndex((m) => m.origIdx === termIdx));
     return {
-      id: `q_conn_${idx + 1}`,
+      id: `q_conn_${++itemSeq}`,
       type: 'connect',
       concept: terms[0],
-      question: 'Match each concept to its correct definition.',
+      concept_id: slice[0]?.concept_id || null,
+      lesson_id: slice[0]?.lesson_id || null,
+      difficulty: 2,
+      bloom_level: 'understand',
+      question: stems.connect(),
       terms,
       meanings,
       answer,
@@ -147,7 +187,8 @@ function buildItemsFromFacts(facts, form, count, ratio) {
   } else if (form === 'short') {
     for (let i = 0; i < count; i += 1) items.push(makeShort(pool[i % pool.length], i));
   } else if (form === 'connect') {
-    for (let i = 0; i < Math.max(1, Math.min(count, 3)); i += 1) items.push(makeConnect(i));
+    const maxConnect = Math.max(1, Math.min(count, Math.ceil(pool.length / 4), 3));
+    for (let i = 0; i < maxConnect; i += 1) items.push(makeConnect(i));
   } else {
     // Defined-ratio mixed test
     const alloc = allocateMixCounts(count, ratio);
@@ -208,6 +249,45 @@ export function buildPreLessonCheckIn({ roadmap, nextLessonId = null, notes = []
   };
 }
 
+const stripMarkdown = (s) => String(s || '')
+  .replace(/```[\s\S]*?```/g, ' ')
+  .replace(/\(\*[^*]+\*,\s*p\.\s*\d+\)/g, '') // "(*file.pdf*, p. 2)" citation
+  .replace(/[*_`#>]+/g, '')
+  .replace(/\s+/g, ' ')
+  .replace(/\s+([.,;:!?])/g, '$1')
+  .trim();
+
+/** Cut at a word (prefer sentence) boundary instead of mid-word. */
+export function clipText(s, max = 140) {
+  const t = String(s || '').trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max);
+  const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('; '));
+  return end > max * 0.5 ? cut.slice(0, end + 1) : `${cut.slice(0, cut.lastIndexOf(' ')).replace(/[,;:]$/, '')}…`;
+}
+
+const GENERIC_NOTE_TITLE = /(?:study note|chat selection|chat note|untitled|new note)$/i;
+
+/**
+ * A saved note as a quiz fact. Notes saved from chat carry a generic title ("CTC 101 Study Note") and a raw
+ * Markdown answer: take the first **bold** term as the concept and its sentence as the meaning, or skip the note.
+ */
+export function noteToFact(n) {
+  const raw = String(n?.main_theory || n?.text || '');
+  let title = String(n?.title || '').trim();
+  if (!title || GENERIC_NOTE_TITLE.test(title)) {
+    const bold = raw.match(/\*\*([^*\n]{2,48})\*\*/);
+    if (!bold) return null;
+    title = bold[1].trim();
+  }
+  const sentences = stripMarkdown(raw).split(/(?<=[.!?])\s+/);
+  const lower = title.toLowerCase();
+  const sentence = sentences.find((s) => s.toLowerCase().includes(lower)) || sentences[0] || '';
+  if (sentence.length < 12) return null;
+  const answer = predicateOf(title, sentence.replace(/^(?:according to your (?:lecture|notes),?\s*)/i, ''));
+  return { title, theory: clipText(sentence, 220), answer: answer ? clipText(answer) : null };
+}
+
 /**
  * Generates a User-Initiated or Planned Review Set (single form OR defined-ratio mix).
  */
@@ -215,27 +295,69 @@ export function buildReviewSet({
   course = 'GENERAL',
   notes = [],
   roadmap = null,
+  sourceChunks = [],
+  masteryMap = null,
   form = 'mix',
   count = 8,
   ratio = DEFAULT_MIX_RATIO,
   trigger = 'user_choice',
+  language = 'auto',
+  now = new Date(),
+  seed = '',
 }) {
   const facts = [];
   for (const n of notes) {
-    facts.push({
-      title: n.title || n.text.slice(0, 48),
-      theory: n.main_theory || n.text,
-      formula: n.formulas?.[0] || null,
-    });
+    const f = noteToFact(n);
+    if (!f) continue;
+    facts.push({ ...f, concept_id: conceptNodeId(course, f.title), formula: n.formulas?.[0] || null, lesson_id: n.lesson_id || null });
   }
   for (const l of (roadmap?.lessons || []).filter((x) => x.status === 'done')) {
     if (!facts.some((f) => f.title === l.title)) {
-      facts.push({ title: l.title, theory: l.description || l.title, formula: null });
+      facts.push({
+        concept_id: conceptNodeId(course, l.title),
+        title: l.title,
+        theory: l.description || l.title,
+        formula: null,
+        lesson_id: l.lesson_id || l.id || null,
+      });
     }
   }
+  // Supplement from uploaded source chunks (0 tokens) so notebooks with PDFs/TXT & few notes still get real questions!
+  if (facts.length < 4 && Array.isArray(sourceChunks) && sourceChunks.length > 0) {
+    for (const sf of extractFactsFromSourceChunks(sourceChunks, 10)) {
+      if (!facts.some((f) => f.title.toLowerCase() === sf.title.toLowerCase())) {
+        facts.push({
+          concept_id: conceptNodeId(course, sf.title),
+          title: sf.title,
+          theory: sf.theory,
+          answer: sf.answer || null,
+          formula: sf.formula || null,
+          lesson_id: sf.lesson_id || null,
+        });
+      }
+    }
+  }
+  // Prioritize weakest / most-decayed / misconception-flagged concepts first when BKT masteryMap is available
+  if (masteryMap && typeof masteryMap === 'object' && Object.keys(masteryMap).length > 0 && facts.length > 1) {
+    facts.sort((a, b) => {
+      const recA = masteryMap[a.concept_id] || Object.values(masteryMap).find((r) => String(r?.title || '').toLowerCase() === a.title.toLowerCase()) || null;
+      const recB = masteryMap[b.concept_id] || Object.values(masteryMap).find((r) => String(r?.title || '').toLowerCase() === b.title.toLowerCase()) || null;
+      const uA = computeTopicUrgency(recA, { now }).urgency;
+      const uB = computeTopicUrgency(recB, { now }).urgency;
+      return uB - uA;
+    });
+  }
+  const extraDistractors = (roadmap?.lessons || [])
+    .filter((l) => l && l.description && !facts.some((f) => f.title === l.title))
+    .map((l) => ({ title: l.title, theory: l.description }));
 
   const safeCount = Math.max(1, Math.min(25, Number(count) || 8));
-  const items = buildItemsFromFacts(facts, form, safeCount, ratio);
+  // "Regenerate" must not return the identical set: with a seed, the weakest-first half stays, the rest varies
+  if (seed && facts.length > 1) {
+    const keep = facts.length > safeCount ? Math.floor(safeCount / 2) : 0;
+    facts.splice(keep, facts.length - keep, ...deterministicShuffle(facts.slice(keep), seed));
+  }
+  const items = buildItemsFromFacts(facts, form, safeCount, ratio, { language, extraDistractors, seed });
   const allocation = form === 'mix' ? allocateMixCounts(safeCount, ratio) : null;
 
   return {
@@ -245,6 +367,7 @@ export function buildReviewSet({
     form,
     ratio: form === 'mix' ? ratio : null,
     allocation,
+    adaptive_prioritized: Boolean(masteryMap && Object.keys(masteryMap).length > 0),
     items,
     created_at: new Date().toISOString(),
   };
@@ -266,10 +389,14 @@ export function gradeReviewSet({ items = [], answers = [] }) {
 
     if (it.type === 'mcq') {
       correct = Number(sub) === Number(it.answer_index);
-      detail = correct ? 'Correct option.' : `Expected option index ${it.answer_index}.`;
+      const right = Array.isArray(it.options) ? it.options[it.answer_index] : '';
+      const why = String(it.explanation || '').trim();
+      detail = correct
+        ? (why || `"${right}" is right.`)
+        : `The right answer is "${String(right || `option ${Number(it.answer_index) + 1}`).replace(/[.…]+$/, '')}". ${why}`.trim();
     } else if (it.type === 'truefalse') {
       correct = Boolean(sub) === Boolean(it.answer);
-      detail = correct ? 'Correct.' : `Expected ${Boolean(it.answer)}.`;
+      detail = correct ? 'Correct.' : `The statement is ${it.answer ? 'true' : 'false'}.`;
     } else if (it.type === 'connect') {
       const expected = Array.isArray(it.answer) ? it.answer : [];
       const given = Array.isArray(sub) ? sub : [];
