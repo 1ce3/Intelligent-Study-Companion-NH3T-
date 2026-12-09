@@ -495,11 +495,33 @@ export const StudyChatPanel: React.FC = () => {
   const tc = getThemeClasses(activeTheme);
   const enabledFileCount = activeCourse ? activeCourse.files.filter((f) => f.enabled).length : 0;
 
+  const prevMsgCountRef = useRef(activeCourse?.messages.length ?? 0);
+
   useEffect(() => {
-    endRef.current?.scrollIntoView({
-      behavior: reducedMotion ? 'auto' : 'smooth',
-      block: 'nearest',
-    });
+    const container = messagesContainerRef.current;
+    const msgCount = activeCourse?.messages.length ?? 0;
+    const addedOrTyping = msgCount > prevMsgCountRef.current || isTyping;
+    prevMsgCountRef.current = msgCount;
+    if (!container) return;
+
+    // On desktop/tablet where the pane is internally scrollable, scroll ONLY inside the pane
+    // so the outer page never slips the course title half-under the sticky header (B-09).
+    const style = window.getComputedStyle(container);
+    const isInternalScroll =
+      (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
+      container.scrollHeight > container.clientHeight + 2;
+
+    if (isInternalScroll) {
+      container.scrollTo({
+        top: container.scrollHeight,
+        behavior: reducedMotion ? 'auto' : 'smooth',
+      });
+    } else if (addedOrTyping) {
+      endRef.current?.scrollIntoView({
+        behavior: reducedMotion ? 'auto' : 'smooth',
+        block: 'nearest',
+      });
+    }
   }, [activeCourse?.messages.length, isTyping, reducedMotion]);
 
   // Item #16: Manual text-selection floating pill inside assistant bubbles
@@ -781,13 +803,13 @@ export const StudyChatPanel: React.FC = () => {
         </section>
       )}
 
-      {/* Chat Messages Container */}
+      {/* Chat Messages Container (single page scroll below 768px or <= 540px height) */}
       <div
         ref={messagesContainerRef}
         onMouseUp={() => window.setTimeout(evaluateAssistantSelection, 10)}
         onKeyUp={() => window.setTimeout(evaluateAssistantSelection, 10)}
         onTouchEnd={() => window.setTimeout(evaluateAssistantSelection, 20)}
-        className={`${tc.card} p-4 sm:p-6 space-y-5 min-h-[340px] max-h-[calc(100vh-340px)] overflow-y-auto`}
+        className={`${tc.card} aero-chat-messages-pane p-4 sm:p-6 space-y-5`}
         aria-live="polite"
         aria-label="Study conversation"
       >
@@ -1235,24 +1257,28 @@ export const StudyChatPanel: React.FC = () => {
           document.body,
         )}
 
-      {/* Starter prompts + Composer */}
-      <div data-tour="chat-ask-area" className="space-y-3">
-        <div className="flex flex-wrap gap-2" aria-label="Quick question ideas">
-          {activeCourse.starterPrompts.map((prompt, pIdx) => (
-            <button
-              key={prompt}
-              type="button"
-              disabled={isTyping}
-              data-tour={pIdx === 0 ? 'suggested-prompt-0' : undefined}
-              onClick={() => sendMessage(prompt)}
-              className={`${tc.btnSecondary} px-3.5 py-2 text-xs sm:text-sm text-left max-w-full whitespace-normal cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`}
-            >
-              {prompt}
-            </button>
-          ))}
-        </div>
+      {/* Starter prompts */}
+      <div className="flex flex-wrap gap-2" aria-label="Quick question ideas">
+        {activeCourse.starterPrompts.map((prompt, pIdx) => (
+          <button
+            key={prompt}
+            type="button"
+            disabled={isTyping}
+            data-tour={pIdx === 0 ? 'suggested-prompt-0' : undefined}
+            onClick={() => sendMessage(prompt)}
+            className={`${tc.btnSecondary} px-3.5 py-2 text-xs sm:text-sm text-left max-w-full whitespace-normal cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`}
+          >
+            {prompt}
+          </button>
+        ))}
+      </div>
 
-        <form onSubmit={handleSubmit} className={`${tc.card} p-3.5 sm:p-4 space-y-3`}>
+      {/* Composer (direct child of StudyChatPanel so sticky bottom dock works across full mobile scroll) */}
+      <form
+        data-tour="chat-ask-area"
+        onSubmit={handleSubmit}
+        className={`${tc.card} aero-mobile-composer-dock p-3 sm:p-4 space-y-2.5 sm:space-y-3`}
+      >
           <label htmlFor="study-chat-input" className="sr-only">
             Ask a question about {activeCourse.title}
           </label>
@@ -1349,7 +1375,6 @@ export const StudyChatPanel: React.FC = () => {
             </div>
           </div>
         </form>
-      </div>
     </div>
   );
 };

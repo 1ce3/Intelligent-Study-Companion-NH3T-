@@ -1,6 +1,6 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { Plus, ArrowLeft, LayoutGrid, Pencil, Trash2, X } from 'lucide-react';
+import { Plus, ArrowLeft, LayoutGrid, Pencil, Trash2, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useStudy, type CourseTab } from '../../context/StudyContext';
 import { getThemeClasses } from '../../utils/themeTokens';
 import { ThemeIcon, type IconName } from '../icons/ThemeIcons';
@@ -35,11 +35,44 @@ export const CourseWorkspaceView: React.FC = () => {
   } = useStudy();
 
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const tabStripRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [editName, setEditName] = useState('');
   const [editGoal, setEditGoal] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [savingMeta, setSavingMeta] = useState(false);
+
+  const updateTabScrollCues = () => {
+    const el = tabStripRef.current;
+    if (!el) return;
+    const maxScroll = el.scrollWidth - el.clientWidth;
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(maxScroll - el.scrollLeft > 4);
+  };
+
+  useEffect(() => {
+    const el = tabStripRef.current;
+    if (!el) return;
+    updateTabScrollCues();
+    el.addEventListener('scroll', updateTabScrollCues, { passive: true });
+    window.addEventListener('resize', updateTabScrollCues);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateTabScrollCues) : null;
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener('scroll', updateTabScrollCues);
+      window.removeEventListener('resize', updateTabScrollCues);
+      ro?.disconnect();
+    };
+  }, [courseTab, activeCourse?.id]);
+
+  const scrollTabStrip = (dir: -1 | 1) => {
+    const el = tabStripRef.current;
+    if (!el) return;
+    playClick('click');
+    el.scrollBy({ left: dir * 160, behavior: 'smooth' });
+  };
 
   const tc = getThemeClasses(activeTheme);
 
@@ -274,69 +307,103 @@ export const CourseWorkspaceView: React.FC = () => {
         <div className="flex flex-col lg:flex-row gap-4 lg:gap-5 items-start">
           <aside
             aria-label="Notebook study tools"
-            className="sticky top-[5.15rem] lg:top-24 z-20 w-full lg:w-52 shrink-0"
+            className="aero-notebook-sidebar z-20 w-full lg:w-52 shrink-0"
           >
-            <div
-              role="tablist"
-              aria-label="Switch study tool"
-              data-tour="course-module-tabs"
-              className="aero-dock rounded-full lg:rounded-3xl p-1.5 flex flex-nowrap items-center lg:items-stretch lg:flex-col gap-1 overflow-x-auto no-scrollbar"
-            >
-              <button
-                type="button"
-                onClick={() => setCourseTab('board')}
-                className="px-2.5 sm:px-3 lg:px-3.5 py-1.5 sm:py-2 rounded-full text-xs lg:text-sm font-bold text-[#0b3c5d] hover:bg-white/75 inline-flex items-center gap-1.5 lg:gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            <div className="relative">
+              <div
+                ref={tabStripRef}
+                role="tablist"
+                aria-label="Switch study tool"
+                data-tour="course-module-tabs"
+                className="aero-dock rounded-full lg:rounded-3xl p-1.5 flex flex-nowrap items-center lg:items-stretch lg:flex-col gap-1 overflow-x-auto no-scrollbar"
               >
-                <LayoutGrid size={15} aria-hidden="true" />
-                <span>
-                  Board<span className="hidden lg:inline"> Home</span>
-                </span>
-              </button>
-              <div
-                className="w-px h-5 bg-[#89cef0]/65 shrink-0 mx-0.5 lg:hidden"
-                aria-hidden="true"
-              />
-              <div
-                className="hidden lg:block h-px bg-[#89cef0]/60 my-1"
-                aria-hidden="true"
-              />
-              {TOOL_TABS.map((tab, idx) => {
-                const isActive = courseTab === tab.id;
-                return (
+                <button
+                  type="button"
+                  onClick={() => setCourseTab('board')}
+                  className="px-2.5 sm:px-3 lg:px-3.5 py-1.5 sm:py-2 rounded-full text-xs lg:text-sm font-bold text-[#0b3c5d] hover:bg-white/75 inline-flex items-center gap-1.5 lg:gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+                >
+                  <LayoutGrid size={15} aria-hidden="true" />
+                  <span>
+                    Board<span className="hidden lg:inline"> Home</span>
+                  </span>
+                </button>
+                <div
+                  className="w-px h-5 bg-[#89cef0]/65 shrink-0 mx-0.5 lg:hidden"
+                  aria-hidden="true"
+                />
+                <div
+                  className="hidden lg:block h-px bg-[#89cef0]/60 my-1"
+                  aria-hidden="true"
+                />
+                {TOOL_TABS.map((tab, idx) => {
+                  const isActive = courseTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      ref={(el) => {
+                        tabRefs.current[idx] = el;
+                      }}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      tabIndex={isActive ? 0 : -1}
+                      data-tour={
+                        tab.id === 'map'
+                          ? 'graph-tab'
+                          : tab.id === 'quiz'
+                          ? 'quiz-cards-tabs'
+                          : tab.id === 'bookmarks'
+                          ? 'bookmarks-tab'
+                          : undefined
+                      }
+                      onClick={() => setCourseTab(tab.id)}
+                      onKeyDown={(e) => handleKeyDownForList(e, idx, TOOL_TABS)}
+                      className={`px-2.5 sm:px-3 lg:px-3.5 py-1.5 sm:py-2 lg:py-2.5 rounded-full text-xs lg:text-sm font-bold inline-flex items-center justify-between gap-1.5 lg:gap-2 whitespace-nowrap shrink-0 cursor-pointer transition ${
+                        isActive ? 'aero-btn-primary' : 'text-[#0b3c5d] hover:bg-white/70'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-1.5 lg:gap-2">
+                        <ThemeIcon theme="aero" name={tab.icon} size={15} />
+                        <span>{tab.label}</span>
+                      </span>
+                      {tab.id === 'bookmarks' && (
+                        <span className="text-[11px] opacity-80 tabular-nums">{courseBookmarkCount}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Overflow cues on narrow viewports so Graph & Bookmarks stay discoverable */}
+              {canScrollLeft && (
+                <div
+                  className="lg:hidden pointer-events-none absolute inset-y-0 left-0 w-12 rounded-l-full bg-gradient-to-r from-[#dff4ff] via-[#dff4ff]/90 to-transparent flex items-center pl-1"
+                >
                   <button
-                    key={tab.id}
-                    ref={(el) => {
-                      tabRefs.current[idx] = el;
-                    }}
                     type="button"
-                    role="tab"
-                    aria-selected={isActive}
-                    tabIndex={isActive ? 0 : -1}
-                    data-tour={
-                      tab.id === 'map'
-                        ? 'graph-tab'
-                        : tab.id === 'quiz'
-                        ? 'quiz-cards-tabs'
-                        : tab.id === 'bookmarks'
-                        ? 'bookmarks-tab'
-                        : undefined
-                    }
-                    onClick={() => setCourseTab(tab.id)}
-                    onKeyDown={(e) => handleKeyDownForList(e, idx, TOOL_TABS)}
-                    className={`px-2.5 sm:px-3 lg:px-3.5 py-1.5 sm:py-2 lg:py-2.5 rounded-full text-xs lg:text-sm font-bold inline-flex items-center justify-between gap-1.5 lg:gap-2 whitespace-nowrap shrink-0 cursor-pointer transition ${
-                      isActive ? 'aero-btn-primary' : 'text-[#0b3c5d] hover:bg-white/70'
-                    }`}
+                    onClick={() => scrollTabStrip(-1)}
+                    aria-label="Scroll study tools left"
+                    className="pointer-events-auto w-7 h-7 rounded-full bg-white/95 border border-[#75c5ed] text-[#073a5c] shadow-sm flex items-center justify-center cursor-pointer hover:bg-white"
                   >
-                    <span className="inline-flex items-center gap-1.5 lg:gap-2">
-                      <ThemeIcon theme="aero" name={tab.icon} size={15} />
-                      <span>{tab.label}</span>
-                    </span>
-                    {tab.id === 'bookmarks' && (
-                      <span className="text-[11px] opacity-80 tabular-nums">{courseBookmarkCount}</span>
-                    )}
+                    <ChevronLeft size={15} aria-hidden="true" />
                   </button>
-                );
-              })}
+                </div>
+              )}
+              {canScrollRight && (
+                <div
+                  data-tour="course-tabs-overflow-cue"
+                  className="lg:hidden pointer-events-none absolute inset-y-0 right-0 w-12 rounded-r-full bg-gradient-to-l from-[#dff4ff] via-[#dff4ff]/90 to-transparent flex items-center justify-end pr-1"
+                >
+                  <button
+                    type="button"
+                    onClick={() => scrollTabStrip(1)}
+                    aria-label="Scroll study tools right to see more tabs"
+                    className="pointer-events-auto w-7 h-7 rounded-full bg-white/95 border border-[#75c5ed] text-[#073a5c] shadow-sm flex items-center justify-center cursor-pointer hover:bg-white"
+                  >
+                    <ChevronRight size={15} aria-hidden="true" />
+                  </button>
+                </div>
+              )}
             </div>
           </aside>
 

@@ -225,3 +225,53 @@ html.a11y-reduced-motion * {
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+/* Item #24: Responsive sticky chrome & single-scroll chat panes (WCAG 1.4.10 Reflow) */
+.aero-top-header {
+  position: sticky;
+  top: 0;
+}
+
+@media (max-height: 480px) {
+  .aero-top-header {
+    position: static;
+  }
+}
+
+.aero-notebook-sidebar {
+  position: static;
+}
+
+@media (min-width: 1024px) and (min-height: 540px) {
+  .aero-notebook-sidebar {
+    position: sticky;
+    top: 5rem;
+  }
+}
+
+.aero-chat-messages-pane {
+  min-height: 220px;
+}
+
+@media (min-width: 768px) and (min-height: 540px) {
+  .aero-chat-messages-pane {
+    min-height: 340px;
+    max-height: calc(100vh - 340px);
+    overflow-y: auto;
+  }
+}
+
+@media (min-width: 768px) and (min-height: 540px) {
+  .aero-guest-chat-pane {
+    max-height: 50vh;
+    overflow-y: auto;
+  }
+}
+
+@media (max-width: 767px) and (min-height: 560px) {
+  .aero-mobile-composer-dock {
+    position: sticky;
+    bottom: 0.5rem;
+    z-index: 25;
+  }
+}

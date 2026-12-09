@@ -75,8 +75,8 @@ export const GuestChatView: React.FC = () => {
         </button>
       </section>
 
-      <section className={`${tc.card} p-5 space-y-4 min-h-[360px] flex flex-col justify-between`}>
-        <div className="space-y-3 overflow-y-auto max-h-[50vh]">
+      <section className={`${tc.card} p-4 sm:p-5 space-y-4 flex flex-col justify-between`}>
+        <div className="space-y-3 aero-guest-chat-pane">
           {messages.length === 0 && (
             <div className={`${tc.cardSoft} p-5 text-center space-y-2`}>
               <p className="font-bold text-sm">Ask any question to get started</p>
@@ -122,7 +122,7 @@ export const GuestChatView: React.FC = () => {
             <button
               type="submit"
               disabled={!draft.trim() || busy}
-              className={`${tc.btnPrimary} hit-target px-4 py-3 text-sm inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50`}
+              className={`${tc.btnPrimary} hit-target px-4 py-3 text-sm inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-65 disabled:cursor-not-allowed`}
             >
               <span>Send</span>
               <Send size={15} aria-hidden="true" />
