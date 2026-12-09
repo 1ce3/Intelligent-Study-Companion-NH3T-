@@ -613,7 +613,7 @@ export const TodayView: React.FC = () => {
                       <p className={`${tc.muted} text-sm`}>{course.subtitle}</p>
                     </div>
                   </div>
-                  <span className={`${tc.badgeSuccess} px-2.5 py-1 text-xs tabular-nums`}>
+                  <span className={`${course.progress > 0 ? tc.badgeSuccess : tc.badge} px-2.5 py-1 text-xs tabular-nums`}>
                     {course.progress}% ready
                   </span>
                 </div>

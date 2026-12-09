@@ -29,6 +29,35 @@ import { ymd } from '../../api/adapters';
 import type { BeEvent } from '../../api/client';
 
 const DAYS: PlanBlock['day'][] = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+interface WeekDayInfo {
+  day: PlanBlock['day'];
+  dateYmd: string;
+  shortDate: string; // e.g. "14 Dec"
+  headerLabel: string; // e.g. "Mon 14 Dec"
+  isToday: boolean;
+}
+
+function getWeekDays(weekOffset: number): WeekDayInfo[] {
+  const now = new Date();
+  const todayYmd = ymd(now);
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const offsetFromMon = (monday.getDay() + 6) % 7;
+  monday.setDate(monday.getDate() - offsetFromMon + weekOffset * 7);
+  return DAYS.map((day, idx) => {
+    const d = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + idx);
+    const dateYmd = ymd(d);
+    const shortDate = `${d.getDate()} ${MONTHS_SHORT[d.getMonth()]}`;
+    return {
+      day,
+      dateYmd,
+      shortDate,
+      headerLabel: `${day} ${shortDate}`,
+      isToday: dateYmd === todayYmd,
+    };
+  });
+}
 const TIME_BANDS: { id: TimeSlotBand; label: string; range: string; Icon: React.FC<{ size?: number }> }[] = [
   { id: 'morning', label: 'Morning', range: '8 AM – 12 PM', Icon: Sun },
   { id: 'afternoon', label: 'Afternoon', range: '12 PM – 5 PM', Icon: Sunset },
@@ -70,6 +99,7 @@ export const WeeklyPlanView: React.FC = () => {
   } = useStudy();
 
   const [courseFilter, setCourseFilter] = useState<string>('ALL');
+  const [weekOffset, setWeekOffset] = useState<number>(0);
   const [viewMode, setViewMode] = useState<'auto' | 'week' | 'day'>('auto');
   const [isLgUp, setIsLgUp] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
@@ -145,6 +175,16 @@ export const WeeklyPlanView: React.FC = () => {
 
   const filteredBlocks =
     courseFilter === 'ALL' ? planBlocks : planBlocks.filter((b) => b.courseCode === courseFilter);
+
+  const weekDays = getWeekDays(weekOffset);
+  const weekRangeLabel = `${weekDays[0].shortDate} – ${weekDays[6].shortDate}`;
+  const blocksForDayInfo = (info: WeekDayInfo, slot?: TimeSlotBand) =>
+    filteredBlocks.filter((b) => {
+      const matchesDay = b.date ? b.date === info.dateYmd : weekOffset === 0 && b.day === info.day;
+      return matchesDay && (slot ? b.slot === slot : true);
+    });
+  const totalBlocksInVisibleWeek = weekDays.reduce((acc, info) => acc + blocksForDayInfo(info).length, 0);
+  const activeMobileDayInfo = weekDays.find((w) => w.day === mobileDay) || weekDays[0];
 
   const openEditModal = (block: PlanBlock) => {
     playClick('pop');
@@ -434,38 +474,84 @@ export const WeeklyPlanView: React.FC = () => {
             })}
           </div>
 
-          {/* Week Grid / Day View Toggle Pill */}
-          <div
-            className="inline-flex items-center rounded-full bg-white/75 border border-[#8fd1f4] p-0.5 shrink-0"
-            role="group"
-            aria-label="Schedule layout"
-          >
-            <button
-              type="button"
-              aria-pressed={effectiveView === 'week'}
-              onClick={() => {
-                playClick('click');
-                setViewMode('week');
-              }}
-              className={`px-3 py-1 rounded-full text-xs font-bold cursor-pointer transition ${
-                effectiveView === 'week' ? tc.btnPrimary : 'text-[#083858] hover:bg-white/80'
-              }`}
+          {/* Week Navigation + Week Grid / Day View Toggle */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div
+              className="inline-flex items-center gap-1 rounded-full bg-white/80 border border-[#8fd1f4] px-1 py-0.5"
+              role="group"
+              aria-label="Week navigation"
             >
-              Week
-            </button>
-            <button
-              type="button"
-              aria-pressed={effectiveView === 'day'}
-              onClick={() => {
-                playClick('click');
-                setViewMode('day');
-              }}
-              className={`px-3 py-1 rounded-full text-xs font-bold cursor-pointer transition ${
-                effectiveView === 'day' ? tc.btnPrimary : 'text-[#083858] hover:bg-white/80'
-              }`}
+              <button
+                type="button"
+                aria-label="Previous week"
+                onClick={() => {
+                  playClick('click');
+                  setWeekOffset((w) => w - 1);
+                }}
+                className="w-7 h-7 rounded-full hover:bg-[#e6f5ff] text-[#083858] flex items-center justify-center cursor-pointer transition"
+              >
+                <ChevronLeft size={15} aria-hidden="true" />
+              </button>
+              <span className="px-2 text-xs font-bold text-[#072236] tabular-nums whitespace-nowrap">
+                {weekRangeLabel}
+              </span>
+              <button
+                type="button"
+                aria-label="Next week"
+                onClick={() => {
+                  playClick('click');
+                  setWeekOffset((w) => w + 1);
+                }}
+                className="w-7 h-7 rounded-full hover:bg-[#e6f5ff] text-[#083858] flex items-center justify-center cursor-pointer transition"
+              >
+                <ChevronRight size={15} aria-hidden="true" />
+              </button>
+              {weekOffset !== 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick('click');
+                    setWeekOffset(0);
+                  }}
+                  className="px-2 py-0.5 rounded-full bg-[#e0f2fe] text-[#035388] text-[11px] font-bold hover:bg-[#bae6fd] cursor-pointer transition"
+                >
+                  This week
+                </button>
+              )}
+            </div>
+
+            <div
+              className="inline-flex items-center rounded-full bg-white/75 border border-[#8fd1f4] p-0.5 shrink-0"
+              role="group"
+              aria-label="Schedule layout"
             >
-              Day
-            </button>
+              <button
+                type="button"
+                aria-pressed={effectiveView === 'week'}
+                onClick={() => {
+                  playClick('click');
+                  setViewMode('week');
+                }}
+                className={`px-3 py-1 rounded-full text-xs font-bold cursor-pointer transition ${
+                  effectiveView === 'week' ? tc.btnPrimary : 'text-[#083858] hover:bg-white/80'
+                }`}
+              >
+                Week
+              </button>
+              <button
+                type="button"
+                aria-pressed={effectiveView === 'day'}
+                onClick={() => {
+                  playClick('click');
+                  setViewMode('day');
+                }}
+                className={`px-3 py-1 rounded-full text-xs font-bold cursor-pointer transition ${
+                  effectiveView === 'day' ? tc.btnPrimary : 'text-[#083858] hover:bg-white/80'
+                }`}
+              >
+                Day
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -525,7 +611,23 @@ export const WeeklyPlanView: React.FC = () => {
       )}
 
       {/* SCHEDULE WORKSPACE: Day Tabs (< 1024px default) + 7-Column Calendar Grid (>= 1024px default, or toggled via Week/Day pill) */}
-      <section data-tour="calendar-grid" aria-label="Weekly schedule">
+      <section data-tour="calendar-grid" aria-label="Weekly schedule" className="space-y-3">
+        {/* TODO(logic): StudyContext/adapters.ts toPlanBlocks() currently loads only today..today+6 study/activity events; expand calendar loading to support arbitrary week ranges & show deadlines/tests on the grid */}
+        {weekOffset !== 0 && totalBlocksInVisibleWeek === 0 && (
+          <div className={`${tc.cardSoft} px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs`}>
+            <span className={tc.muted}>
+              Showing {weekRangeLabel}. Only scheduled study sessions within the next 7 days are synced to this week grid.
+            </span>
+            <button
+              type="button"
+              onClick={() => setWeekOffset(0)}
+              className="font-bold underline underline-offset-4 text-[#035388] cursor-pointer"
+            >
+              Jump back to this week
+            </button>
+          </div>
+        )}
+
         {/* DAY-TAB VIEW */}
         {effectiveView === 'day' && (
           <div className="space-y-4">
@@ -536,24 +638,24 @@ export const WeeklyPlanView: React.FC = () => {
               role="tablist"
               aria-label="Choose day of week"
             >
-              {DAYS.map((day) => {
-                const count = filteredBlocks.filter((b) => b.day === day).length;
-                const active = mobileDay === day;
-                const isToday = day === DAYS[(new Date().getDay() + 6) % 7];
+              {weekDays.map((info) => {
+                const count = blocksForDayInfo(info).length;
+                const active = mobileDay === info.day;
                 return (
                   <button
-                    key={day}
+                    key={info.dateYmd}
                     type="button"
                     role="tab"
                     aria-selected={active}
-                    onClick={() => setMobileDay(day)}
-                    className={`px-3 py-2 text-xs font-bold shrink-0 md:flex-1 cursor-pointer flex flex-col items-center min-w-[54px] min-h-[44px] justify-center ${
+                    aria-label={`${info.headerLabel}, ${count} ${count === 1 ? 'item' : 'items'}`}
+                    onClick={() => setMobileDay(info.day)}
+                    className={`px-3 py-2 text-xs font-bold shrink-0 md:flex-1 cursor-pointer flex flex-col items-center min-w-[68px] min-h-[44px] justify-center ${
                       active ? tc.btnPrimary : tc.btnSecondary
                     }`}
                   >
-                    <span className="inline-flex items-center gap-1">
-                      {day}
-                      {isToday && (
+                    <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                      {info.headerLabel}
+                      {info.isToday && (
                         <span
                           className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-white' : 'bg-[#0070c9]'}`}
                           aria-label="Today"
@@ -597,7 +699,7 @@ export const WeeklyPlanView: React.FC = () => {
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
             {TIME_BANDS.map(({ id: slotId, label, range, Icon }) => {
-              const blocks = filteredBlocks.filter((b) => b.day === mobileDay && b.slot === slotId);
+              const blocks = blocksForDayInfo(activeMobileDayInfo, slotId);
               return (
                 <div key={slotId} className={`${tc.card} p-4 space-y-3`}>
                   <div className="flex items-center justify-between gap-2">
@@ -695,33 +797,37 @@ export const WeeklyPlanView: React.FC = () => {
         {effectiveView === 'week' && (
           <div className="overflow-x-auto pb-2">
             <div className="grid grid-cols-7 min-w-[920px] lg:min-w-0 gap-2 xl:gap-3 items-stretch">
-              {DAYS.map((day) => {
-                const isToday = day === DAYS[(new Date().getDay() + 6) % 7];
-                const dayBlocksCount = filteredBlocks.filter((b) => b.day === day).length;
+              {weekDays.map((info) => {
+                const { day, dateYmd, shortDate, headerLabel, isToday } = info;
+                const dayBlocksCount = blocksForDayInfo(info).length;
                 return (
                   <div
-                    key={day}
+                    key={dateYmd}
                     className={`rounded-2xl xl:rounded-3xl p-2 xl:p-2.5 flex flex-col gap-2 xl:gap-2.5 min-w-0 transition-colors ${
                       isToday
                         ? 'aero-glass ring-2 ring-[#38bdf8]/70 bg-gradient-to-b from-[#eefaff]/95 to-white/90'
                         : 'aero-glass-subtle'
                     }`}
                   >
-                    {/* Day Column Header */}
-                    <div className="flex items-center justify-between gap-1 px-1 pt-0.5 pb-1.5 border-b border-[#8fd1f4]/45">
-                      <div className="flex items-center gap-1 min-w-0">
-                        <span className="aero-heading font-extrabold text-xs xl:text-sm text-[#072236]">{day}</span>
-                        {isToday && (
-                          <>
+                    {/* Day Column Header with Real Date (B-25) */}
+                    <div className="flex items-start justify-between gap-1 px-1 pt-0.5 pb-1.5 border-b border-[#8fd1f4]/45">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1 min-w-0">
+                          <span className="aero-heading font-extrabold text-xs xl:text-sm text-[#072236] whitespace-nowrap">
+                            {headerLabel}
+                          </span>
+                          {isToday && (
                             <span
-                              className="w-2 h-2 rounded-full bg-[#0284c7] shrink-0 xl:hidden"
+                              className="w-2 h-2 rounded-full bg-[#0284c7] shrink-0"
                               title="Today"
                               aria-label="Today"
                             />
-                            <span className={`${tc.badgeAccent} hidden xl:inline-flex px-1.5 py-0.5 text-[10px] leading-none`}>
-                              Today
-                            </span>
-                          </>
+                          )}
+                        </div>
+                        {isToday && (
+                          <span className="text-[10px] font-bold text-[#0369a1] block leading-tight">
+                            Today
+                          </span>
                         )}
                       </div>
                       <div className="flex items-center gap-0.5 shrink-0">
@@ -731,8 +837,8 @@ export const WeeklyPlanView: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => openAddModal(day, 'evening', 'study')}
-                          aria-label={`Add study session on ${day}`}
-                          title={`Add event on ${day}`}
+                          aria-label={`Add study session on ${headerLabel}`}
+                          title={`Add event on ${day} ${shortDate}`}
                           className="w-6 h-6 rounded-full hover:bg-white/90 text-[#09507d] flex items-center justify-center cursor-pointer transition-colors"
                         >
                           <Plus size={13} aria-hidden="true" />
@@ -740,12 +846,12 @@ export const WeeklyPlanView: React.FC = () => {
                       </div>
                     </div>
 
-                {/* Morning / Afternoon / Evening Drop Zones inside the Day Column */}
+                {/* Morning / Afternoon / Evening Drop Zones inside the Day Column (grow naturally without clipping — B-23) */}
                 <div className="flex-1 flex flex-col gap-2">
                   {TIME_BANDS.map(({ id: slotId, label, range, Icon }) => {
-                    const zoneKey = `${day}-${slotId}`;
+                    const zoneKey = `${dateYmd}-${slotId}`;
                     const isOver = hoverZone === zoneKey;
-                    const blocks = filteredBlocks.filter((b) => b.day === day && b.slot === slotId);
+                    const blocks = blocksForDayInfo(info, slotId);
 
                     return (
                       <div
@@ -758,7 +864,7 @@ export const WeeklyPlanView: React.FC = () => {
                           if (hoverZone === zoneKey) setHoverZone(null);
                         }}
                         onDrop={(e) => handleDrop(day, slotId, e)}
-                        className={`flex-1 min-h-[118px] p-2 rounded-2xl border flex flex-col gap-1.5 transition-colors ${
+                        className={`grow shrink-0 basis-auto min-h-[124px] p-2 rounded-2xl border flex flex-col gap-1.5 transition-colors ${
                           isOver
                             ? 'bg-[#d8f3ff] border-2 border-dashed border-[#0070c9]'
                             : 'bg-white/70 border-[#9ad4f2]/55'

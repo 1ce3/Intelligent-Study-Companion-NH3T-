@@ -855,29 +855,70 @@ export const NotebookBoardPanel: React.FC = () => {
           <p className={`text-xs sm:text-sm ${tc.muted}`}>
             Pick how to kick off <strong>{activeCourse.title}</strong>:
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="rounded-2xl bg-gradient-to-b from-[#eaf7ff] to-[#dff2ff]/80 border border-[#7cc6ec] p-3.5 flex flex-col justify-between gap-3">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className="inline-flex items-center gap-1.5 font-extrabold text-xs text-[#053559]">
-                    <Upload size={14} className="text-[#0284c7] shrink-0" aria-hidden="true" />
-                    Upload Class Slides/PDF
-                  </span>
-                  <span className={`${tc.badgeAccent} px-2 py-0.5 text-[10px]`}>0 tokens</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 2xl:grid-cols-2 gap-3">
+            {activeCourse.files.length > 0 ? (
+              <div className="rounded-2xl bg-gradient-to-b from-[#eaf7ff] to-[#dff2ff]/80 border border-[#7cc6ec] p-3.5 flex flex-col justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="inline-flex items-center gap-1.5 font-extrabold text-xs text-[#053559] min-w-0">
+                      <BookOpen size={14} className="text-[#0284c7] shrink-0" aria-hidden="true" />
+                      <span className="truncate" title={activeCourse.files[0].title}>
+                        Build roadmap from {activeCourse.files.length === 1 ? activeCourse.files[0].title : `${activeCourse.files.length} class files`}
+                      </span>
+                    </span>
+                    <span className={`${tc.badgeAccent} px-2 py-0.5 text-[10px] shrink-0`}>
+                      {activeCourse.files.length} {activeCourse.files.length === 1 ? 'file ready' : 'files ready'}
+                    </span>
+                  </div>
+                  <p className={`text-[11px] leading-snug ${tc.muted}`}>
+                    Use {activeCourse.files[0].title}
+                    {activeCourse.files.length > 1 ? ` and ${activeCourse.files.length - 1} more` : ''} to build a study roadmap grounded in your readings.
+                  </p>
                 </div>
-                <p className={`text-[11px] leading-snug ${tc.muted}`}>
-                  Upload your syllabus, lecture PDFs, or DOCX notes to extract a document-grounded roadmap.
-                </p>
+                <div className="space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={openRoadmapBuilder}
+                    className={`${tc.btnPrimary} w-full px-3 py-2 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer`}
+                  >
+                    <Wand2 size={13} aria-hidden="true" />
+                    <span className="truncate">
+                      Build roadmap from {activeCourse.files.length === 1 ? activeCourse.files[0].title : 'your files'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => boardUploadRef.current?.click()}
+                    className={`w-full py-1 text-[11px] font-bold underline underline-offset-4 ${tc.muted} cursor-pointer`}
+                  >
+                    Upload another file
+                  </button>
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => boardUploadRef.current?.click()}
-                className={`${tc.btnPrimary} w-full px-3 py-2 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer`}
-              >
-                <Upload size={13} aria-hidden="true" />
-                <span>Upload Class Slides/PDF</span>
-              </button>
-            </div>
+            ) : (
+              <div className="rounded-2xl bg-gradient-to-b from-[#eaf7ff] to-[#dff2ff]/80 border border-[#7cc6ec] p-3.5 flex flex-col justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="inline-flex items-center gap-1.5 font-extrabold text-xs text-[#053559]">
+                      <Upload size={14} className="text-[#0284c7] shrink-0" aria-hidden="true" />
+                      Upload Class Slides/PDF
+                    </span>
+                    <span className={`${tc.badgeAccent} px-2 py-0.5 text-[10px]`}>From files</span>
+                  </div>
+                  <p className={`text-[11px] leading-snug ${tc.muted}`}>
+                    Upload your syllabus, lecture PDFs, or DOCX notes to extract a document-grounded roadmap.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => boardUploadRef.current?.click()}
+                  className={`${tc.btnPrimary} w-full px-3 py-2 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer`}
+                >
+                  <Upload size={13} aria-hidden="true" />
+                  <span>Upload Class Slides/PDF</span>
+                </button>
+              </div>
+            )}
 
             <div className="rounded-2xl bg-gradient-to-b from-[#ebfdf2] to-[#dcfce7]/80 border border-[#6ee7a0] p-3.5 flex flex-col justify-between gap-3">
               <div className="space-y-1">

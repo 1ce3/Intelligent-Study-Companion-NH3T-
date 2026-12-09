@@ -141,7 +141,7 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
       ) : (
         <div className="relative z-10 min-h-screen flex flex-col">
           {/* REVISED TOP FROSTED GLASS HEADER (Full-bleed top seal — zero peeking gap, <= 64px, non-sticky at <= 480px height) */}
-          <header className="aero-top-header z-30 w-full px-2 sm:px-5 lg:px-6 py-1.5 bg-[#e6f6ff]/92 backdrop-blur-md border-b border-[#98d4f2]/55">
+          <header className="aero-top-header z-30 w-full px-2 sm:px-5 lg:px-6 py-1.5 bg-[#e6f6ff]/95 border-b border-[#98d4f2]/55">
             <div className="w-full max-w-[1880px] mx-auto aero-dock rounded-full px-2 sm:px-4 py-1 sm:py-1.5 flex items-center justify-between gap-1.5 sm:gap-2">
               {/* Brand + Mobile Menu Button */}
               <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
