@@ -1401,7 +1401,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           writeHash(theme, 'courses', 'board');
         }
         await reloadSourcesAndCourses().catch(() => undefined);
-        toast.success(`Deleted notebook “${target?.title ?? 'notebook'}” (sources kept in General)`);
+        toast.success(`Deleted notebook “${target?.title ?? 'notebook'}” — its files stay in your Class Readings`);
       } catch (err) {
         showError(err);
       }

@@ -612,7 +612,7 @@ export const WeeklyPlanView: React.FC = () => {
 
       {/* SCHEDULE WORKSPACE: Day Tabs (< 1024px default) + 7-Column Calendar Grid (>= 1024px default, or toggled via Week/Day pill) */}
       <section data-tour="calendar-grid" aria-label="Weekly schedule" className="space-y-3">
-        {/* TODO(logic): StudyContext/adapters.ts toPlanBlocks() currently loads only today..today+6 study/activity events; expand calendar loading to support arbitrary week ranges & show deadlines/tests on the grid */}
+
         {weekOffset !== 0 && totalBlocksInVisibleWeek === 0 && (
           <div className={`${tc.cardSoft} px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs`}>
             <span className={tc.muted}>

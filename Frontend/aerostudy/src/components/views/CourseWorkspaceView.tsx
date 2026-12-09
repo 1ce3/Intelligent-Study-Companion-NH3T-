@@ -230,7 +230,7 @@ export const CourseWorkspaceView: React.FC = () => {
                     Delete &ldquo;{activeCourse.title}&rdquo;?
                   </p>
                   <p className="text-xs text-[#7f1d1d] leading-snug">
-                    {/* TODO(logic): StudyContext.tsx:1404 deleteNotebook toast says "(sources kept in General)" — update toast text there to say files stay in Class Readings / All files */}
+
                     Any uploaded PDFs or files stay safely in your account and can be reassigned to another notebook from Class Readings.
                   </p>
                   <div className="flex items-center gap-2 pt-0.5">

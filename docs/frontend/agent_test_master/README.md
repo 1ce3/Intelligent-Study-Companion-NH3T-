@@ -6,7 +6,9 @@ Started 2026-12-08 on branch `ui/antigravity`. **Read this first when resuming.*
 ## Status (update this block every session)
 - Run 1 (2026-12-08): 4 agents launched in parallel. User expects them to run out of tokens before finishing.
   At launch they wrote reports only at the end; they were then messaged to write `reports/agent-x.md` **after each finding**, so partial reports should exist.
-- Compiled report: NOT written yet → target `docs/frontend/agent_test_master/REPORT.md`.
+- 2026-12-09: all 4 agents hit the 5-hour usage limit mid-run, were resumed after the server restart, and finished every persona flow. Final reports and screenshots are in `runs/2026-12-09/`, compiled into `REPORT.md` (33 distinct issues: 1 Blocker, 10 Major).
+- 2026-12-09: Claude Code fixed the logic side (see the status block at the top of `REPORT.md`); Antigravity did the UI side as Round 3, items 24–34 in `../ANTIGRAVITY_HANDOFF.md`, merged into `Frontend`.
+- **Project finished.** A future run would only be a re-test of `REPORT.md` items (personas B and D cover most of them).
 
 ## Resume checklist
 1. Run `bash docs/frontend/agent_test_master/sync.sh "<old workdir>"` to save whatever run 1 left (old workdir below). It may already be gone after a reboot.

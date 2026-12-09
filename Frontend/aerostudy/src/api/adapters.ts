@@ -676,10 +676,13 @@ const codeOf = (course: string | undefined, courses: CourseData[]) =>
   courses.find((c) => c.title === course)?.code ?? (course ? deriveCourseCode(course) : 'GEN');
 
 export function toPlanBlocks(events: BeEvent[], courses: CourseData[], today = new Date()): PlanBlock[] {
-  const start = ymd(today);
-  const end = lastPlanDay(today);
+  // Weekly Plan pages through weeks (prev/next) and matches blocks by exact date, so load 5 weeks back to
+  // 8 weeks ahead, with deadlines/tests on the grid too (was today..today+6 study/activity only: B-25, §8 #2)
+  const shift = (days: number) => ymd(new Date(today.getFullYear(), today.getMonth(), today.getDate() + days));
+  const start = shift(-35);
+  const end = shift(56);
   return events
-    .filter((e) => e.date >= start && e.date <= end && (e.kind === 'study' || e.kind === 'activity'))
+    .filter((e) => e.date >= start && e.date <= end)
     .map((e) => ({
       id: e.id,
       day: dayOf(e.date),
