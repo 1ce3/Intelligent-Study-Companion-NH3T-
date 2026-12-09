@@ -14,7 +14,7 @@ export function computeNextStreak(prev, dateStr) {
   const longest = Number(prev?.longest_streak || 0);
   const lastDate = prev?.last_completed_date ? String(prev.last_completed_date).slice(0, 10) : null;
 
-  if (lastDate === dateStr) {
+  if (lastDate && lastDate >= dateStr) {
     return {
       current_streak: current,
       longest_streak: longest,
@@ -35,20 +35,7 @@ export function computeNextStreak(prev, dateStr) {
   };
 }
 
-export async function evaluateDailyStreaks({ featureStore, userId, dateStr = formatLocalDate() }) {
-  if (!featureStore || typeof featureStore.listEvents !== 'function') {
-    return { user_completed_day: false, user_streak: null, updated_groups: [] };
-  }
-
-  const allEvents = await featureStore.listEvents(userId);
-  const dayPlanEvents = allEvents.filter(
-    (ev) => ev.date === dateStr && (ev.kind === 'study' || ev.kind === 'activity' || ev.kind === 'test')
-  );
-
-  if (dayPlanEvents.length === 0 || !dayPlanEvents.every((ev) => ev.status === 'done')) {
-    return { user_completed_day: false, user_streak: null, updated_groups: [] };
-  }
-
+async function advancePersonalAndGroupStreaks({ featureStore, userId, dateStr }) {
   // 1. Update personal user streak
   const prevUserStreak = await featureStore.getUserStreak(userId);
   const nextUserStreak = computeNextStreak(prevUserStreak, dateStr);
@@ -61,7 +48,7 @@ export async function evaluateDailyStreaks({ featureStore, userId, dateStr = for
     const memberStreaks = await featureStore.getGroupMemberStreaks(group.group_id);
     if (!Array.isArray(memberStreaks) || memberStreaks.length === 0) continue;
 
-    // Group streak increments IFF EVERY member completed their daily plan for dateStr
+    // Group streak increments IFF EVERY member completed their daily plan/study for dateStr
     const everyMemberCompleted = memberStreaks.every(
       (m) => m.last_completed_date && String(m.last_completed_date).slice(0, 10) >= dateStr
     );
@@ -89,4 +76,33 @@ export async function evaluateDailyStreaks({ featureStore, userId, dateStr = for
     user_streak: savedUserStreak,
     updated_groups: updatedGroups,
   };
+}
+
+export async function evaluateDailyStreaks({ featureStore, userId, dateStr = formatLocalDate() }) {
+  if (!featureStore || typeof featureStore.listEvents !== 'function') {
+    return { user_completed_day: false, user_streak: null, updated_groups: [] };
+  }
+
+  const allEvents = await featureStore.listEvents(userId);
+  const dayPlanEvents = allEvents.filter(
+    (ev) => ev.date === dateStr && (ev.kind === 'study' || ev.kind === 'activity' || ev.kind === 'test')
+  );
+
+  if (dayPlanEvents.length === 0 || !dayPlanEvents.every((ev) => ev.status === 'done')) {
+    return { user_completed_day: false, user_streak: null, updated_groups: [] };
+  }
+
+  return advancePersonalAndGroupStreaks({ featureStore, userId, dateStr });
+}
+
+/**
+ * Records a completed active-study milestone (quiz, adaptive quiz, Feynman recall, quick-check,
+ * SM-2 flashcard review, or completed roadmap lesson) toward the student's daily streak even
+ * when they have not scheduled calendar events for today (#20 / B-27).
+ */
+export async function recordStudyActivityStreak({ featureStore, userId, dateStr = formatLocalDate() }) {
+  if (!featureStore || typeof featureStore.getUserStreak !== 'function') {
+    return { user_completed_day: false, user_streak: null, updated_groups: [] };
+  }
+  return advancePersonalAndGroupStreaks({ featureStore, userId, dateStr });
 }

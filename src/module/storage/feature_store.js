@@ -884,11 +884,46 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
     },
     async saveFlashcards(userId, courseTag = 'GENERAL', topic = 'General Study', inputCards = []) {
       const list = arrOf(state.flashcards, userId);
+      const normCourse = String(courseTag || 'GENERAL').trim().toLowerCase();
+      const normText = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
       const saved = [];
       for (const raw of Array.isArray(inputCards) ? inputCards : []) {
-        const cardId = raw.card_id || raw.id || randomUUID();
         const front = String(raw.front || raw.front_text || '').trim();
         const back = String(raw.back || raw.back_text || '').trim();
+        if (!front || !back) continue;
+        const frontKey = normText(front);
+        const existingByIdIdx = raw.card_id || raw.id
+          ? list.findIndex((c) => String(c.card_id || c.id) === String(raw.card_id || raw.id))
+          : -1;
+        const existingByFrontIdx = existingByIdIdx >= 0
+          ? existingByIdIdx
+          : list.findIndex(
+              (c) =>
+                String(c.course_tag || '').trim().toLowerCase() === normCourse &&
+                normText(c.front || c.front_text) === frontKey
+            );
+
+        if (existingByFrontIdx >= 0) {
+          // Deduplicate without resetting existing SM-2 spaced-repetition progress
+          const prev = list[existingByFrontIdx];
+          const merged = {
+            ...prev,
+            topic: prev.topic || topic,
+            back: back || prev.back,
+            back_text: back || prev.back_text,
+            ...(raw.source_citation && !prev.source_citation ? { source_citation: String(raw.source_citation) } : {}),
+            ...(raw.source_file && !prev.source_file ? { source_file: String(raw.source_file) } : {}),
+            ...(raw.page != null && prev.page == null ? { page: Number(raw.page) || raw.page } : {}),
+            ...(raw.source_id && !prev.source_id ? { source_id: String(raw.source_id) } : {}),
+            ...(raw.concept_id && !prev.concept_id ? { concept_id: String(raw.concept_id) } : {}),
+            ...(raw.lesson_id && !prev.lesson_id ? { lesson_id: String(raw.lesson_id) } : {}),
+          };
+          list[existingByFrontIdx] = merged;
+          saved.push({ ...merged });
+          continue;
+        }
+
+        const cardId = raw.card_id || raw.id || randomUUID();
         const record = {
           id: cardId,
           card_id: cardId,
@@ -905,13 +940,17 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
           repetitions: Number(raw.repetitions ?? 0),
           next_review_at: raw.next_review_at || new Date().toISOString(),
           created_at: raw.created_at || new Date().toISOString(),
+          ...(raw.source_citation ? { source_citation: String(raw.source_citation) } : {}),
+          ...(raw.source_file ? { source_file: String(raw.source_file) } : {}),
+          ...(raw.page != null ? { page: Number(raw.page) || raw.page } : {}),
+          ...(raw.source_id ? { source_id: String(raw.source_id) } : {}),
+          ...(raw.concept_id ? { concept_id: String(raw.concept_id) } : {}),
+          ...(raw.lesson_id ? { lesson_id: String(raw.lesson_id) } : {}),
         };
-        const idx = list.findIndex((c) => String(c.card_id || c.id) === String(cardId));
-        if (idx >= 0) list[idx] = record;
-        else list.push(record);
+        list.push(record);
         saved.push({ ...record });
       }
-      await flush();
+      await flush('flashcards', userId);
       return saved;
     },
     async listFlashcards(userId, courseTag = null) {

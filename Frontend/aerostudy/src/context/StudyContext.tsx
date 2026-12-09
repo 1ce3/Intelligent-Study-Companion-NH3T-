@@ -75,6 +75,7 @@ import {
   toSegments,
   toSessionChecklist,
   toSharedNote,
+  stripInlineProseCitations,
   toTasks,
   ymd,
 } from '../api/adapters';
@@ -285,6 +286,7 @@ interface StudyContextValue {
     rawItems: BeReviewItem[],
     answers: Array<number | boolean | number[] | string | null>
   ) => Promise<BeReviewGradeRes | null>;
+  refreshCourseAndProgress: (courseId?: string) => Promise<void>;
   loadPreLessonCheckIn: (lessonId?: string) => Promise<BePreLessonRes | null>;
   runQuickCheck: (payload: Parameters<typeof Api.quickCheck>[0]) => Promise<BeQuickCheckRes | null>;
   loadRecallHistory: (courseName?: string) => Promise<RecallHistoryView[]>;
@@ -1263,6 +1265,14 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setReminders([]);
     setDashboardAnalytics(null);
     setSessionChecklists({});
+    try {
+      for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+        const k = sessionStorage.key(i);
+        if (k && k.startsWith('aerostudy:quiz-draft:')) sessionStorage.removeItem(k);
+      }
+    } catch {
+      // sessionStorage unavailable
+    }
     writeHash(theme, 'today', 'board');
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, [playClick, theme]);
@@ -1292,11 +1302,14 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (targetTab) setCourseTabState(targetTab);
       writeHash(theme, next, resolvedTab);
       window.scrollTo({ top: 0, behavior: 'auto' });
+      if (next === 'today') {
+        void reloadEventsAndDashboard(preferences.study.reminder_days || 3);
+      }
       if (tutorialActive && currentTutorialStep?.requiredNav && currentTutorialStep.requiredNav !== next) {
         setTutorialLeaveReason('navigated');
       }
     },
-    [courseTab, currentTutorialStep?.requiredNav, theme, playClick, tutorialActive]
+    [courseTab, currentTutorialStep?.requiredNav, preferences.study.reminder_days, theme, playClick, reloadEventsAndDashboard, tutorialActive]
   );
 
   const setCourseTab = useCallback(
@@ -1304,6 +1317,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       playClick('click');
       setCourseTabState(next);
       writeHash(theme, 'course', next);
+      window.scrollTo({ top: 0, behavior: 'auto' });
       if (next === 'chat' && tutorialActive && currentTutorialStep?.id === 'notebook-board') {
         advanceTutorialIfStep('notebook-board');
       }
@@ -1366,6 +1380,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setNavState('course');
       setCourseTabState('board');
       writeHash(theme, 'course', 'board');
+      window.scrollTo({ top: 0, behavior: 'auto' });
       advanceTutorialIfStep('add-notebook-submit');
     },
     [advanceTutorialIfStep, theme, playClick]
@@ -1452,8 +1467,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         prev.map((c) => {
           if (c.id !== activeCourse.id || !c.roadmap) return c;
           const roadmap = c.roadmap.map((s) => (s.id === stepId ? { ...s, status: nextStatus } : s));
-          const done = roadmap.filter((s) => s.status === 'done').length;
-          return { ...c, roadmap, progress: Math.round((done / Math.max(1, roadmap.length)) * 100) };
+          return { ...c, roadmap };
         })
       );
       toast.success(
@@ -1463,8 +1477,12 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ? 'Marked step in progress'
           : 'Moved step back to Up next'
       );
+      void reloadCourse(activeCourse.id).catch(() => undefined);
+      if (nextStatus === 'done') {
+        void reloadEventsAndDashboard(preferences.study.reminder_days || 3);
+      }
     },
-    [activeCourse, playClick]
+    [activeCourse, playClick, preferences.study.reminder_days, reloadCourse, reloadEventsAndDashboard]
   );
 
   const forgetMemoryItem = useCallback(
@@ -1762,9 +1780,10 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             ? paragraphs[paragraphs.length - 1]
             : undefined;
         const body = followUp ? paragraphs.slice(0, -1).join('\n\n') : res.reply;
+        const cleanBody = citeRefs.length > 0 ? stripInlineProseCitations(body) : body;
         const terms = [...res.concepts.map((c) => c.term), ...Object.values(concepts).map((d) => d.term)];
         const segments: ChatSegment[] = [
-          ...toSegments(body, terms),
+          ...toSegments(cleanBody, terms),
           ...citeRefs.flatMap((r): ChatSegment[] => [
             { type: 'text', content: ' ' },
             { type: 'citation', content: r.label, citationId: r.id },
@@ -2173,6 +2192,17 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [playClick]
   );
 
+  const refreshCourseAndProgress = useCallback(
+    async (courseId?: string) => {
+      const targetId = courseId || activeCourse?.id;
+      await Promise.all([
+        targetId ? reloadCourse(targetId).catch(() => undefined) : Promise.resolve(),
+        reloadEventsAndDashboard(preferences.study.reminder_days || 3).catch(() => undefined),
+      ]);
+    },
+    [activeCourse?.id, preferences.study.reminder_days, reloadCourse, reloadEventsAndDashboard]
+  );
+
   const generateReview = useCallback(
     async (form: ReviewFormType, count = 4) => {
       if (!activeCourse) return { items: [], rawItems: [], error: 'Open a notebook first' };
@@ -2181,6 +2211,13 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         playClick('pop');
         if (form === 'flashcards') {
           const cards = (res.items as any[]).map(toFlashcard);
+          await reloadCourse(activeCourse.id).catch(() => undefined);
+          const added = typeof res.added_count === 'number' ? res.added_count : cards.length;
+          if (added > 0) {
+            toast.success(`Added ${added} new flashcard${added === 1 ? '' : 's'} to ${activeCourse.title}`);
+          } else if (cards.length > 0) {
+            toast.info(`${activeCourse.title} flashcard deck is already up to date`);
+          }
           return { items: [], rawItems: [], flashcards: cards };
         }
         const rawItems = (res.items as BeReviewItem[]) || [];
@@ -2190,7 +2227,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return { items: [], rawItems: [], error: msg };
       }
     },
-    [activeCourse, playClick]
+    [activeCourse, playClick, reloadCourse]
   );
 
   const gradeReview = useCallback(
@@ -2200,14 +2237,14 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const res = await Api.gradeReview(activeCourse.title, rawItems, answers);
         if (res.percent >= 60) celebrate();
         else playClick('pop');
-        reloadCourse(activeCourse.id).catch(() => undefined);
+        void refreshCourseAndProgress(activeCourse.id);
         return res;
       } catch (err) {
         showError(err);
         return null;
       }
     },
-    [activeCourse, celebrate, playClick, reloadCourse]
+    [activeCourse, celebrate, playClick, refreshCourseAndProgress]
   );
 
   const loadPreLessonCheckIn = useCallback(
@@ -2233,13 +2270,14 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           course: payload.course || activeCourse?.title,
         });
         playClick(res.correct ? 'success' : 'click');
+        void refreshCourseAndProgress(activeCourse?.id);
         return res;
       } catch (err) {
         showError(err);
         return null;
       }
     },
-    [activeCourse?.title, playClick]
+    [activeCourse?.id, activeCourse?.title, playClick, refreshCourseAndProgress]
   );
 
   const loadRecallHistory = useCallback(async (courseName?: string) => {
@@ -2268,6 +2306,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         );
         const due = await Api.flashcards(undefined, true).catch(() => []);
         setDueFlashcardsCount(due.length);
+        void refreshCourseAndProgress(activeCourse.id);
         advanceTutorialIfStep('flashcards-sm2');
         return mapped;
       } catch (err) {
@@ -2275,7 +2314,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         return null;
       }
     },
-    [activeCourse, advanceTutorialIfStep, playClick]
+    [activeCourse, advanceTutorialIfStep, playClick, refreshCourseAndProgress]
   );
 
   const markFlashcard = useCallback(
@@ -2895,6 +2934,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         resetQuiz,
         generateReview,
         gradeReview,
+        refreshCourseAndProgress,
         loadPreLessonCheckIn,
         runQuickCheck,
         loadRecallHistory,

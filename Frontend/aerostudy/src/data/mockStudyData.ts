@@ -352,6 +352,7 @@ export interface CourseData {
   messages: ChatMessage[];
   flashcards: Flashcard[];
   quiz: QuizQuestion[];
+  questionsCount?: number;
   conceptNodes: ConceptNode[];
   graphNodes?: ConceptNode[];
   notes: SavedNote[];

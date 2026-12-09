@@ -40,11 +40,13 @@ const REVIEW_FORMS: { id: ReviewFormType; label: string }[] = [
 
 export const QuizPanel: React.FC = () => {
   const {
+    user,
     activeTheme,
     activeCourse,
     setCourseTab,
     generateReview,
     gradeReview,
+    refreshCourseAndProgress,
     loadPreLessonCheckIn,
     loadRecallHistory,
     toggleBookmark,
@@ -66,6 +68,10 @@ export const QuizPanel: React.FC = () => {
   const [answers, setAnswers] = useState<Record<string, number | boolean | string | number[]>>({});
   const [gradeResult, setGradeResult] = useState<BeReviewGradeRes | null>(null);
   const [grading, setGrading] = useState(false);
+  // Track hydrated draft key in React state (not a ref mutated in Effect 1) so Effect 2 never runs with stale state in StrictMode (R-01)
+  const [hydratedKey, setHydratedKey] = useState<string | null>(null);
+  const activeCourseIdRef = useRef<string | null>(activeCourse?.id ?? null);
+  activeCourseIdRef.current = activeCourse?.id ?? null;
 
   const [preLesson, setPreLesson] = useState<BePreLessonRes | null>(null);
   const [loadingPreLesson, setLoadingPreLesson] = useState(false);
@@ -107,40 +113,102 @@ export const QuizPanel: React.FC = () => {
 
   const tc = getThemeClasses(activeTheme);
 
-  // Sync default MCQ set from activeCourse when course changes
+  const quizDraftKey = activeCourse ? `aerostudy:quiz-draft:${user?.id || 'anon'}:${activeCourse.id}` : null;
+
+  // Restore persisted quiz draft across reloads / tab switches (#19 / B-18 / R-01 / R-05), or sync from activeCourse
   useEffect(() => {
-    if (!activeCourse) return;
-    setGradeResult(null);
-    setAnswers({});
+    if (!activeCourse || !quizDraftKey) return;
+    let cancelled = false;
     setGenError(null);
     setPreLesson(null);
-    if (activeCourse.quiz.length > 0) {
-      const mapped: ReviewQuestionView[] = activeCourse.quiz.map((q) => ({
-        id: q.id,
-        type: 'mcq',
-        concept: q.prompt.match(/"([^"]+)"/)?.[1] || '',
-        question: q.prompt,
-        options: q.options,
-        answerIndex: q.correctIndex,
-        explanation: q.correctExplanation,
-      }));
-      const raw: BeReviewItem[] = activeCourse.quiz.map((q) => ({
-        id: q.id,
-        type: 'mcq',
-        concept: q.prompt.match(/"([^"]+)"/)?.[1],
-        question: q.prompt,
-        options: q.options,
-        answer_index: q.correctIndex,
-        explanation: q.correctExplanation,
-      }));
-      setItems(mapped);
-      setRawItems(raw);
-    } else {
-      setItems([]);
-      setRawItems([]);
+    // Reset course-specific CAT & Feynman panels on course change so Course A never bleeds into Course B (R-05)
+    setCatOpen(false);
+    setCatQuizId(null);
+    setCatQuestion(null);
+    setCatHints([]);
+    setCatLastFeedback(null);
+    setCatSummary(null);
+    setCatError(null);
+    if (feynmanPrefill === null) {
+      setFeynmanOpen(false);
+      setFeynmanTopic('');
+      setFeynmanDraft('');
+      setFeynmanResult(null);
+      setFeynmanError(null);
     }
-    loadRecallHistory(activeCourse.title).then(setHistory);
-  }, [activeCourse?.id, activeCourse?.notes.length, loadRecallHistory]);
+
+    let restored = false;
+    try {
+      const saved = sessionStorage.getItem(quizDraftKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed?.items) && parsed.items.length > 0 && Array.isArray(parsed?.rawItems)) {
+          if (parsed.form) setForm(parsed.form);
+          if (typeof parsed.count === 'number') setCount(parsed.count);
+          setItems(parsed.items);
+          setRawItems(parsed.rawItems);
+          setAnswers(parsed.answers && typeof parsed.answers === 'object' ? parsed.answers : {});
+          setGradeResult(parsed.gradeResult ?? null);
+          restored = true;
+        }
+      }
+    } catch {
+      // sessionStorage unavailable or corrupted draft
+    }
+    if (!restored) {
+      setGradeResult(null);
+      setAnswers({});
+      if (activeCourse.quiz.length > 0) {
+        const mapped: ReviewQuestionView[] = activeCourse.quiz.map((q) => ({
+          id: q.id,
+          type: 'mcq',
+          concept: q.prompt.match(/"([^"]+)"/)?.[1] || '',
+          question: q.prompt,
+          options: q.options,
+          answerIndex: q.correctIndex,
+          explanation: q.correctExplanation,
+        }));
+        const raw: BeReviewItem[] = activeCourse.quiz.map((q) => ({
+          id: q.id,
+          type: 'mcq',
+          concept: q.prompt.match(/"([^"]+)"/)?.[1],
+          question: q.prompt,
+          options: q.options,
+          answer_index: q.correctIndex,
+          explanation: q.correctExplanation,
+        }));
+        setItems(mapped);
+        setRawItems(raw);
+      } else {
+        setItems([]);
+        setRawItems([]);
+      }
+    }
+    setHydratedKey(quizDraftKey);
+    loadRecallHistory(activeCourse.title).then((h) => {
+      if (!cancelled) setHistory(h);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCourse?.id, quizDraftKey, loadRecallHistory]);
+
+  // Save active generated quiz & in-progress answers only AFTER hydratedKey matches on the committed render (R-01)
+  useEffect(() => {
+    if (!activeCourse || !quizDraftKey || hydratedKey !== quizDraftKey) return;
+    try {
+      if (items.length > 0) {
+        sessionStorage.setItem(
+          quizDraftKey,
+          JSON.stringify({ form, count, items, rawItems, answers, gradeResult })
+        );
+      } else {
+        sessionStorage.removeItem(quizDraftKey);
+      }
+    } catch {
+      // ignore quota/privacy errors
+    }
+  }, [activeCourse?.id, quizDraftKey, hydratedKey, form, count, items, rawItems, answers, gradeResult]);
 
   if (!activeCourse) return null;
 
@@ -195,6 +263,7 @@ export const QuizPanel: React.FC = () => {
         setCatQuestion(null);
         setCatSummary(res.summary);
         loadRecallHistory(activeCourse.title).then(setHistory);
+        void refreshCourseAndProgress(activeCourse.id);
       } else {
         setCatQuestion(res.next_question);
       }
@@ -208,28 +277,38 @@ export const QuizPanel: React.FC = () => {
   const handleEvaluateFeynman = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!activeCourse || !feynmanTopic.trim() || !feynmanDraft.trim() || feynmanBusy) return;
+    const targetCourseId = activeCourse.id;
+    const targetCourseTitle = activeCourse.title;
     setFeynmanBusy(true);
     setFeynmanError(null);
     try {
-      const res = await Api.evaluateFeynman(activeCourse.id, {
+      const res = await Api.evaluateFeynman(targetCourseId, {
         topic: feynmanTopic.trim(),
         explanation: feynmanDraft.trim(),
       });
+      if (activeCourseIdRef.current !== targetCourseId) return;
       setFeynmanResult(res);
-      loadRecallHistory(activeCourse.title).then(setHistory);
+      loadRecallHistory(targetCourseTitle).then((h) => {
+        if (activeCourseIdRef.current === targetCourseId) setHistory(h);
+      });
+      void refreshCourseAndProgress(targetCourseId);
     } catch (err) {
-      setFeynmanError(err instanceof Error ? err.message : 'Could not evaluate Feynman recall');
+      if (activeCourseIdRef.current === targetCourseId) {
+        setFeynmanError(err instanceof Error ? err.message : 'Could not evaluate Feynman recall');
+      }
     } finally {
-      setFeynmanBusy(false);
+      if (activeCourseIdRef.current === targetCourseId) {
+        setFeynmanBusy(false);
+      }
     }
   };
 
   const handleGenerate = async (selectedForm: ReviewFormType = form, selectedCount = count) => {
+    const targetCourseId = activeCourse.id;
     setGenError(null);
     setLoadingSet(true);
-    setGradeResult(null);
-    setAnswers({});
     const res = await generateReview(selectedForm, selectedCount);
+    if (activeCourseIdRef.current !== targetCourseId) return;
     setLoadingSet(false);
     if (res.error) {
       setGenError(res.error);
@@ -239,6 +318,8 @@ export const QuizPanel: React.FC = () => {
       setCourseTab('cards');
       return;
     }
+    setGradeResult(null);
+    setAnswers({});
     setItems(res.items);
     setRawItems(res.rawItems);
     if (res.items.length === 0) {

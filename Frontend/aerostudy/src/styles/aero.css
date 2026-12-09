@@ -50,9 +50,10 @@
 }
 
 /* Frosted crystal glass card — high opacity backing for >11:1 ink contrast.
-   Avoids backdrop-filter on scrolled interior cards to prevent Chromium's GPU backdrop-tile bleed artifact (B-19). */
+   Avoids backdrop-filter on scrolled interior cards to prevent Chromium's GPU backdrop-tile bleed artifact (B-19).
+   Intentionally omits `position: relative` so Tailwind v4 `@layer utilities` (`fixed` on Radix dialogs/portals,
+   `sticky` on `.aero-mobile-composer-dock`, `absolute` on `.flip-card-face`) is never overridden. */
 .aero-glass {
-  position: relative;
   isolation: isolate;
   background: linear-gradient(
     180deg,
@@ -69,7 +70,6 @@
 }
 
 .aero-glass-subtle {
-  position: relative;
   isolation: isolate;
   background: rgba(255, 255, 255, 0.88);
   border: 1px solid rgba(120, 198, 238, 0.52);

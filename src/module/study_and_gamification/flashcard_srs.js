@@ -126,6 +126,12 @@ export function prepareFlashcardDeck({
       repetitions: 0,
       next_review_at: nextReviewAt,
       created_at: now.toISOString(),
+      ...(rawCard.source_citation ? { source_citation: String(rawCard.source_citation) } : {}),
+      ...(rawCard.source_file ? { source_file: String(rawCard.source_file) } : {}),
+      ...(rawCard.page != null ? { page: Number(rawCard.page) || rawCard.page } : {}),
+      ...(rawCard.source_id ? { source_id: String(rawCard.source_id) } : {}),
+      ...(rawCard.concept_id ? { concept_id: String(rawCard.concept_id) } : {}),
+      ...(rawCard.lesson_id ? { lesson_id: String(rawCard.lesson_id) } : {}),
     };
   });
 }

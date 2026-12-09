@@ -69,6 +69,8 @@ export interface BeCourse {
   duration_weeks?: number;
   source_count?: number;
   roadmap_progress?: { done: number; total: number };
+  readiness_percent?: number;
+  questions_count?: number;
 }
 export interface BeLesson {
   id?: string;
@@ -180,6 +182,9 @@ export interface BeFlashcard {
   interval_days?: number;
   ease_factor?: number;
   next_review_at?: string | null;
+  source_citation?: string | null;
+  source_file?: string | null;
+  page?: number | null;
 }
 export interface BeGraphNode {
   id: string;
@@ -280,6 +285,9 @@ export interface BeReviewSet {
   review_id?: string;
   form?: string;
   items: BeReviewItem[] | BeFlashcard[];
+  saved_count?: number;
+  added_count?: number;
+  total_deck_count?: number;
 }
 export interface BeReviewGradeRes {
   score: number;
@@ -380,6 +388,9 @@ export interface BeAdaptiveProfile {
   course_id: string | null;
   course: string;
   confidence: number;
+  readiness_percent?: number;
+  questions_answered?: number;
+  reviewed_flashcards_count?: number;
   adaptive_strategy: 'scaffold' | 'balanced' | 'accelerate';
   recent_review_avg: number | null;
   recent_review_count: number;

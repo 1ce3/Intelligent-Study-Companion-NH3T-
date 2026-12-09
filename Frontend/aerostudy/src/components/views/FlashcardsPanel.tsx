@@ -29,6 +29,7 @@ export const FlashcardsPanel: React.FC = () => {
     activeCourse,
     reviewFlashcardSm2,
     loadDueFlashcards,
+    generateReview,
     toggleBookmark,
     isBookmarked,
     setCourseTab,
@@ -42,21 +43,58 @@ export const FlashcardsPanel: React.FC = () => {
   const [index, setIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [ratingBusy, setRatingBusy] = useState(false);
+  const [generatingDeck, setGeneratingDeck] = useState(false);
+  const [genError, setGenError] = useState<string | null>(null);
   const [typedMode, setTypedMode] = useState(false);
   const [typedDraft, setTypedDraft] = useState('');
   const [typedCheck, setTypedCheck] = useState<BeRecallCheckResult | null>(null);
   const [checkingTyped, setCheckingTyped] = useState(false);
 
+  const activeCourseIdRef = React.useRef<string | null>(activeCourse?.id ?? null);
+  activeCourseIdRef.current = activeCourse?.id ?? null;
+
   useEffect(() => {
+    let cancelled = false;
     setIndex(0);
     setFlipped(false);
+    setGenError(null);
     if (activeCourse) {
-      loadDueFlashcards(activeCourse.title).then(setDueCards);
+      loadDueFlashcards(activeCourse.title).then((due) => {
+        if (!cancelled) setDueCards(due);
+      });
     }
+    return () => {
+      cancelled = true;
+    };
   }, [activeCourse?.id, activeCourse?.flashcards.length, loadDueFlashcards]);
 
   if (!activeCourse) return null;
   const tc = getThemeClasses(activeTheme);
+
+  const handleGenerateFromFiles = async () => {
+    if (generatingDeck) return;
+    const targetCourseId = activeCourse.id;
+    const targetCourseTitle = activeCourse.title;
+    setGenError(null);
+    setGeneratingDeck(true);
+    try {
+      const res = await generateReview('flashcards', 8);
+      if (activeCourseIdRef.current !== targetCourseId) return;
+      if (res.error) {
+        setGenError(res.error);
+      } else {
+        const refreshed = await loadDueFlashcards(targetCourseTitle);
+        if (activeCourseIdRef.current !== targetCourseId) return;
+        setDueCards(refreshed);
+        setIndex(0);
+        setFlipped(false);
+      }
+    } finally {
+      if (activeCourseIdRef.current === targetCourseId) {
+        setGeneratingDeck(false);
+      }
+    }
+  };
 
   const allCards = activeCourse.flashcards;
   const cards = deckMode === 'due' ? dueCards : allCards;
@@ -70,19 +108,32 @@ export const FlashcardsPanel: React.FC = () => {
       <div data-tour="flashcards-workspace" className={`${tc.card} max-w-xl mx-auto p-8 text-center space-y-4`}>
         <h2 className={`${tc.heading} text-2xl`}>No flashcards in {activeCourse.title} yet</h2>
         <p className={`text-sm sm:text-base ${tc.muted} leading-relaxed`}>
-          Ask Study Chat to generate spaced-repetition flashcards from your class notes or uploaded handouts.
+          Generate spaced-repetition flashcards directly from your uploaded files &amp; notes, or ask Study Chat for custom cards.
         </p>
+        {genError && (
+          <p role="alert" className="text-xs font-semibold text-[#b91c1c]">
+            {genError}
+          </p>
+        )}
         <div className="flex flex-wrap justify-center gap-2.5 pt-1">
+          <button
+            type="button"
+            disabled={generatingDeck}
+            onClick={() => void handleGenerateFromFiles()}
+            className={`${tc.btnPrimary} hit-target px-5 py-2.5 text-sm inline-flex items-center gap-2 cursor-pointer`}
+          >
+            <Sparkles size={15} aria-hidden="true" />
+            {generatingDeck ? 'Generating cards…' : 'Generate from my files'}
+          </button>
           <button
             type="button"
             onClick={() => {
               setCourseTab('chat');
               sendMessage(`Make flashcards for ${activeCourse.title}`);
             }}
-            className={`${tc.btnPrimary} hit-target px-5 py-2.5 text-sm inline-flex items-center gap-2 cursor-pointer`}
+            className={`${tc.btnSecondary} hit-target px-5 py-2.5 text-sm inline-flex items-center gap-2 cursor-pointer`}
           >
-            <Sparkles size={15} aria-hidden="true" />
-            Ask Study Chat to make flashcards
+            Ask Study Chat
           </button>
         </div>
       </div>
@@ -191,6 +242,16 @@ export const FlashcardsPanel: React.FC = () => {
           >
             {typedMode ? 'Typed recall: ON' : 'Type answer'}
           </button>
+          <button
+            type="button"
+            disabled={generatingDeck}
+            onClick={() => void handleGenerateFromFiles()}
+            className={`${tc.btnSecondary} px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1 cursor-pointer`}
+            title="Generate additional flashcards from your uploaded readings and notes"
+          >
+            <Sparkles size={12} aria-hidden="true" />
+            {generatingDeck ? 'Generating…' : '+ From files'}
+          </button>
         </div>
 
         <div className="flex items-center gap-3 flex-1 max-w-[220px]">
@@ -205,6 +266,12 @@ export const FlashcardsPanel: React.FC = () => {
           </span>
         </div>
       </div>
+
+      {genError && (
+        <div role="alert" className="px-4 py-2.5 rounded-2xl bg-[#fee2e2] border border-[#fca5a5] text-xs font-semibold text-[#991b1b]">
+          {genError}
+        </div>
+      )}
 
       {/* Due deck empty state */}
       {!card ? (

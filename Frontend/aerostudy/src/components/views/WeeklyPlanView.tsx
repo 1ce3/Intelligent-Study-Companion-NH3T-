@@ -809,40 +809,40 @@ export const WeeklyPlanView: React.FC = () => {
                         : 'aero-glass-subtle'
                     }`}
                   >
-                    {/* Day Column Header with Real Date (B-25) */}
-                    <div className="flex items-start justify-between gap-1 px-1 pt-0.5 pb-1.5 border-b border-[#8fd1f4]/45">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1 min-w-0">
-                          <span className="aero-heading font-extrabold text-xs xl:text-sm text-[#072236] whitespace-nowrap">
-                            {headerLabel}
+                    {/* Day Column Header with Real Date — uniform 2-row stack (Today pill on Row 2) so 1024px–1080px & largeText never collide (R-08) */}
+                    <div className="min-h-[44px] flex flex-col justify-between gap-0.5 px-1 pt-0.5 pb-1.5 border-b border-[#8fd1f4]/45">
+                      <div className="flex items-center justify-between gap-1 min-w-0">
+                        <span className="aero-heading font-extrabold text-xs xl:text-sm text-[#072236] leading-tight whitespace-nowrap truncate">
+                          {day}
+                        </span>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <span className={`text-[11px] font-bold tabular-nums ${tc.muted}`}>
+                            {dayBlocksCount}
                           </span>
-                          {isToday && (
-                            <span
-                              className="w-2 h-2 rounded-full bg-[#0284c7] shrink-0"
-                              title="Today"
-                              aria-label="Today"
-                            />
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => openAddModal(day, 'evening', 'study')}
+                            aria-label={`Add study session on ${headerLabel}`}
+                            title={`Add event on ${day} ${shortDate}`}
+                            className="w-5 h-5 xl:w-6 xl:h-6 rounded-full hover:bg-white/90 text-[#09507d] flex items-center justify-center cursor-pointer transition-colors"
+                          >
+                            <Plus size={12} aria-hidden="true" />
+                          </button>
                         </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-1 min-w-0">
+                        <span className={`text-[11px] font-semibold leading-tight whitespace-nowrap truncate ${isToday ? 'text-[#0369a1]' : tc.muted}`}>
+                          {shortDate}
+                        </span>
                         {isToday && (
-                          <span className="text-[10px] font-bold text-[#0369a1] block leading-tight">
+                          <span
+                            className="px-1.5 py-0.5 rounded-full bg-[#0284c7]/15 text-[#0369a1] text-[9px] font-extrabold uppercase tracking-wide leading-none shrink-0"
+                            title="Today"
+                            aria-label="Today"
+                          >
                             Today
                           </span>
                         )}
-                      </div>
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        <span className={`text-[11px] font-bold tabular-nums ${tc.muted}`}>
-                          {dayBlocksCount}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => openAddModal(day, 'evening', 'study')}
-                          aria-label={`Add study session on ${headerLabel}`}
-                          title={`Add event on ${day} ${shortDate}`}
-                          className="w-6 h-6 rounded-full hover:bg-white/90 text-[#09507d] flex items-center justify-center cursor-pointer transition-colors"
-                        >
-                          <Plus size={13} aria-hidden="true" />
-                        </button>
                       </div>
                     </div>
 
