@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useRef } from 'react';
+import * as Dialog from '@radix-ui/react-dialog';
 import {
   BookmarkPlus,
   Check,
@@ -11,6 +12,7 @@ import {
   Copy,
   Flame,
   Plus,
+  LogOut,
 } from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
 import { getThemeClasses } from '../../utils/themeTokens';
@@ -28,6 +30,7 @@ export const StudyGroupView: React.FC = () => {
     leaderboard,
     createStudyGroup,
     joinStudyGroup,
+    leaveStudyGroup,
   } = useStudy();
 
   const [tab, setTab] = useState<'notes' | 'groups'>('notes');
@@ -40,6 +43,11 @@ export const StudyGroupView: React.FC = () => {
   const [joinCode, setJoinCode] = useState('');
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
   const [groupBusy, setGroupBusy] = useState(false);
+  const [leaveTarget, setLeaveTarget] = useState<{ id: string; name: string; memberCount: number } | null>(null);
+  const [leavingBusy, setLeavingBusy] = useState(false);
+  const [deleteShareTarget, setDeleteShareTarget] = useState<{ id: string; title: string } | null>(null);
+  const [deletingShareBusy, setDeletingShareBusy] = useState(false);
+  const dialogOpenerRef = useRef<HTMLElement | null>(null);
 
   const [courseFilter, setCourseFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -174,12 +182,19 @@ export const StudyGroupView: React.FC = () => {
           <div className="lg:col-span-7 space-y-5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <form onSubmit={handleCreateGroup} className={`${tc.card} p-5 space-y-3`}>
-                <h2 className={`${tc.heading} text-base flex items-center gap-1.5`}>
-                  <Plus size={15} aria-hidden="true" />
-                  Create a study group
-                </h2>
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="new-group-name" className={`${tc.heading} text-base flex items-center gap-1.5`}>
+                    <Plus size={15} aria-hidden="true" />
+                    <span>Create a study group</span>
+                  </label>
+                  <span className={`text-[11px] font-bold tabular-nums ${tc.muted}`}>
+                    {newGroupName.length}/60
+                  </span>
+                </div>
                 <input
+                  id="new-group-name"
                   type="text"
+                  maxLength={60}
                   value={newGroupName}
                   onChange={(e) => setNewGroupName(e.target.value)}
                   placeholder="Group name (e.g. DSA Finals Squad)"
@@ -188,18 +203,19 @@ export const StudyGroupView: React.FC = () => {
                 <button
                   type="submit"
                   disabled={!newGroupName.trim() || groupBusy}
-                  className={`${tc.btnGreen} w-full px-4 py-2 text-xs font-bold cursor-pointer disabled:opacity-50`}
+                  className={`${tc.btnGreen} w-full px-4 py-2 text-xs font-bold cursor-pointer disabled:opacity-100 disabled:bg-[#dce9f2] disabled:bg-none disabled:text-[#2a4a62] disabled:border-[#9ebdd4] disabled:shadow-none disabled:cursor-not-allowed`}
                 >
                   {groupBusy ? 'Creating…' : 'Create group'}
                 </button>
               </form>
 
               <form onSubmit={handleJoinGroup} className={`${tc.card} p-5 space-y-3`}>
-                <h2 className={`${tc.heading} text-base flex items-center gap-1.5`}>
+                <label htmlFor="join-group-code" className={`${tc.heading} text-base flex items-center gap-1.5`}>
                   <Users size={15} aria-hidden="true" />
-                  Join via invite code
-                </h2>
+                  <span>Join via invite code</span>
+                </label>
                 <input
+                  id="join-group-code"
                   type="text"
                   value={joinCode}
                   onChange={(e) => setJoinCode(e.target.value)}
@@ -209,7 +225,7 @@ export const StudyGroupView: React.FC = () => {
                 <button
                   type="submit"
                   disabled={!joinCode.trim() || groupBusy}
-                  className={`${tc.btnPrimary} w-full px-4 py-2 text-xs font-bold cursor-pointer disabled:opacity-50`}
+                  className={`${tc.btnPrimary} w-full px-4 py-2 text-xs font-bold cursor-pointer disabled:opacity-100 disabled:bg-[#dce9f2] disabled:bg-none disabled:text-[#2a4a62] disabled:border-[#9ebdd4] disabled:shadow-none disabled:cursor-not-allowed`}
                 >
                   {groupBusy ? 'Joining…' : 'Join group'}
                 </button>
@@ -226,24 +242,38 @@ export const StudyGroupView: React.FC = () => {
                 <div className="space-y-2.5">
                   {groups.map((g) => (
                     <div key={g.id} className={`${tc.cardSoft} p-3.5 flex flex-wrap items-center justify-between gap-3`}>
-                      <div>
-                        <p className="font-bold text-sm">{g.name}</p>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-bold text-sm break-words">{g.name}</p>
                         <p className={`text-xs ${tc.muted}`}>
                           {g.memberCount} {g.memberCount === 1 ? 'member' : 'members'} · Streak: {g.currentStreak}d (best {g.longestStreak}d)
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(g.inviteCode).catch(() => {});
-                          setCopiedCode(g.inviteCode);
-                          window.setTimeout(() => setCopiedCode(null), 1800);
-                        }}
-                        className={`${tc.btnSecondary} px-3 py-1.5 text-xs inline-flex items-center gap-1.5 cursor-pointer`}
-                      >
-                        {copiedCode === g.inviteCode ? <Check size={12} /> : <Copy size={12} />}
-                        <span>{copiedCode === g.inviteCode ? 'Copied!' : `Code: ${g.inviteCode}`}</span>
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(g.inviteCode).catch(() => {});
+                            setCopiedCode(g.inviteCode);
+                            window.setTimeout(() => setCopiedCode(null), 1800);
+                          }}
+                          className={`${tc.btnSecondary} min-h-[32px] px-3 py-1.5 text-xs inline-flex items-center gap-1.5 cursor-pointer`}
+                        >
+                          {copiedCode === g.inviteCode ? <Check size={12} /> : <Copy size={12} />}
+                          <span>{copiedCode === g.inviteCode ? 'Copied!' : `Code: ${g.inviteCode}`}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            dialogOpenerRef.current = e.currentTarget;
+                            setLeaveTarget({ id: g.id, name: g.name, memberCount: g.memberCount });
+                          }}
+                          aria-label={`Leave group ${g.name}`}
+                          className="min-h-[32px] px-3 py-1.5 rounded-full border border-[#fca5a5] bg-[#fef2f2] hover:bg-[#fee2e2] text-[#b91c1c] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                        >
+                          <LogOut size={12} aria-hidden="true" />
+                          <span>Leave group</span>
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -270,7 +300,9 @@ export const StudyGroupView: React.FC = () => {
                         {idx + 1}
                       </span>
                       <div className="min-w-0">
-                        <p className="font-bold truncate">{entry.name}</p>
+                        <p className="font-bold line-clamp-2 break-words leading-snug" title={entry.name}>
+                          {entry.name}
+                        </p>
                         <p className={`text-[11px] ${tc.muted}`}>
                           {entry.memberCount} {entry.memberCount === 1 ? 'member' : 'members'}
                         </p>
@@ -426,12 +458,15 @@ export const StudyGroupView: React.FC = () => {
                       {item.isOwn && (
                         <button
                           type="button"
-                          onClick={() => deleteOwnShare(item.id)}
+                          onClick={(e) => {
+                            dialogOpenerRef.current = e.currentTarget;
+                            setDeleteShareTarget({ id: item.id, title: item.title });
+                          }}
                           aria-label={`Delete your shared note ${item.title}`}
-                          title="Delete shared note"
-                          className="p-1 rounded hover:bg-black/8 text-[#b91c1c] cursor-pointer"
+                          className="min-h-[32px] px-2.5 py-1 rounded-full border border-[#fca5a5] bg-[#fef2f2] hover:bg-[#fee2e2] text-[#b91c1c] text-xs font-bold inline-flex items-center gap-1 cursor-pointer transition-colors"
                         >
                           <Trash2 size={13} aria-hidden="true" />
+                          <span>Delete</span>
                         </button>
                       )}
                     </div>
@@ -440,26 +475,32 @@ export const StudyGroupView: React.FC = () => {
                   <p className={`text-sm leading-relaxed ${tc.muted}`}>{item.preview}</p>
                 </div>
 
-                <button
-                  type="button"
-                  disabled={item.added}
-                  onClick={() => saveSharedNote(item.id)}
-                  className={`${
-                    item.added ? tc.btnSecondary : tc.btnGreen
-                  } hit-target w-full px-4 py-2.5 inline-flex items-center justify-center gap-2 text-sm cursor-pointer disabled:opacity-75`}
-                >
-                  {item.added ? (
-                    <>
-                      <Check size={16} aria-hidden="true" />
-                      <span>Saved to Bookmarks</span>
-                    </>
-                  ) : (
-                    <>
-                      <BookmarkPlus size={16} aria-hidden="true" />
-                      <span>Add to my Bookmarks</span>
-                    </>
-                  )}
-                </button>
+                {item.isOwn ? (
+                  <p className={`text-xs font-semibold ${tc.muted} pt-1`}>
+                    Shared by you
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={item.added}
+                    onClick={() => saveSharedNote(item.id)}
+                    className={`${
+                      item.added ? tc.btnSecondary : tc.btnGreen
+                    } hit-target w-full px-4 py-2.5 inline-flex items-center justify-center gap-2 text-sm cursor-pointer disabled:opacity-75`}
+                  >
+                    {item.added ? (
+                      <>
+                        <Check size={16} aria-hidden="true" />
+                        <span>Saved to Bookmarks</span>
+                      </>
+                    ) : (
+                      <>
+                        <BookmarkPlus size={16} aria-hidden="true" />
+                        <span>Add to my Bookmarks</span>
+                      </>
+                    )}
+                  </button>
+                )}
               </article>
             ))}
           </div>
@@ -467,6 +508,150 @@ export const StudyGroupView: React.FC = () => {
       </section>
         </>
       )}
+
+      {/* Confirm Leave Study Group Dialog (Item #30 — D-18) */}
+      <Dialog.Root
+        open={Boolean(leaveTarget)}
+        onOpenChange={(open) => {
+          if (!open && !leavingBusy) setLeaveTarget(null);
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-[78] bg-black/40 backdrop-blur-[2px]" />
+          <Dialog.Content
+            data-modal-layer="true"
+            onCloseAutoFocus={(e) => {
+              const opener = dialogOpenerRef.current;
+              if (opener && opener.isConnected) {
+                e.preventDefault();
+                opener.focus();
+              }
+            }}
+            className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[79] w-[calc(100vw-2rem)] max-w-md focus:outline-none ${tc.card} p-6 space-y-4`}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <Dialog.Title className={`${tc.heading} text-xl`}>
+                {leaveTarget && leaveTarget.memberCount <= 1 ? 'Leave & delete group?' : 'Leave study group?'}
+              </Dialog.Title>
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  aria-label="Close leave group dialog"
+                  className={`${tc.btnSecondary} w-9 h-9 flex items-center justify-center shrink-0 cursor-pointer`}
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </Dialog.Close>
+            </div>
+            <Dialog.Description className={`text-sm leading-relaxed ${tc.muted}`}>
+              {leaveTarget && leaveTarget.memberCount <= 1 ? (
+                <>
+                  You are the last member of <strong>{leaveTarget.name}</strong>. Leaving will{' '}
+                  <strong>permanently delete this group</strong> and remove it from the public leaderboard.
+                </>
+              ) : (
+                <>
+                  Leave <strong>{leaveTarget?.name}</strong>? You can rejoin anytime using its invite code.
+                </>
+              )}
+            </Dialog.Description>
+            <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-black/10">
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  disabled={leavingBusy}
+                  className={`${tc.btnSecondary} hit-target px-4 py-2 text-xs sm:text-sm cursor-pointer`}
+                >
+                  Cancel
+                </button>
+              </Dialog.Close>
+              <button
+                type="button"
+                disabled={leavingBusy}
+                onClick={async () => {
+                  if (!leaveTarget) return;
+                  setLeavingBusy(true);
+                  const ok = await leaveStudyGroup(leaveTarget.id, leaveTarget.name);
+                  setLeavingBusy(false);
+                  if (ok) setLeaveTarget(null);
+                }}
+                className="hit-target px-4 py-2 rounded-full bg-[#dc2626] hover:bg-[#b91c1c] text-white text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-55"
+              >
+                {leavingBusy
+                  ? 'Leaving…'
+                  : leaveTarget && leaveTarget.memberCount <= 1
+                  ? 'Leave & delete group'
+                  : 'Leave group'}
+              </button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      {/* Confirm Delete Shared Note Dialog (Item #30 — D-16) */}
+      <Dialog.Root
+        open={Boolean(deleteShareTarget)}
+        onOpenChange={(open) => {
+          if (!open && !deletingShareBusy) setDeleteShareTarget(null);
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-[78] bg-black/40 backdrop-blur-[2px]" />
+          <Dialog.Content
+            data-modal-layer="true"
+            onCloseAutoFocus={(e) => {
+              const opener = dialogOpenerRef.current;
+              if (opener && opener.isConnected) {
+                e.preventDefault();
+                opener.focus();
+              }
+            }}
+            className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[79] w-[calc(100vw-2rem)] max-w-md focus:outline-none ${tc.card} p-6 space-y-4`}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <Dialog.Title className={`${tc.heading} text-xl`}>Delete shared note?</Dialog.Title>
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  aria-label="Close delete shared note dialog"
+                  className={`${tc.btnSecondary} w-9 h-9 flex items-center justify-center shrink-0 cursor-pointer`}
+                >
+                  <X size={16} aria-hidden="true" />
+                </button>
+              </Dialog.Close>
+            </div>
+            <Dialog.Description className={`text-sm leading-relaxed ${tc.muted}`}>
+              Remove <strong>{deleteShareTarget?.title}</strong> from Community shared notes? Classmates will no
+              longer see it.
+            </Dialog.Description>
+            <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-black/10">
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  disabled={deletingShareBusy}
+                  className={`${tc.btnSecondary} hit-target px-4 py-2 text-xs sm:text-sm cursor-pointer`}
+                >
+                  Cancel
+                </button>
+              </Dialog.Close>
+              <button
+                type="button"
+                disabled={deletingShareBusy}
+                onClick={async () => {
+                  if (!deleteShareTarget) return;
+                  setDeletingShareBusy(true);
+                  await deleteOwnShare(deleteShareTarget.id);
+                  setDeletingShareBusy(false);
+                  setDeleteShareTarget(null);
+                }}
+                className="hit-target px-4 py-2 rounded-full bg-[#dc2626] hover:bg-[#b91c1c] text-white text-xs sm:text-sm font-bold cursor-pointer disabled:opacity-55"
+              >
+                {deletingShareBusy ? 'Deleting…' : 'Delete shared note'}
+              </button>
+            </div>
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
     </div>
   );
 };
