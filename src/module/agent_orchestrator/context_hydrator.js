@@ -8,6 +8,8 @@
  * 3. Persist new messages and keep the sliding-window cache synchronized without coupling to specific DB/Redis drivers.
  */
 
+import { detectLanguage } from '../i18n/index.js';
+
 export const DEFAULT_SLIDING_WINDOW_SIZE = 20;
 export const DEFAULT_CACHE_TTL_SECONDS = 3600;
 export const DEFAULT_MIN_REQUIRED_TOKENS = 250;
@@ -117,6 +119,7 @@ export async function hydrateSessionContext({
   resourceNames = [],
   customInstructions = null,
   userLanguage = 'auto',
+  latestUserMessage = '',
   systemPrompt = null,
   windowSize = DEFAULT_SLIDING_WINDOW_SIZE,
 }) {
@@ -162,11 +165,12 @@ export async function hydrateSessionContext({
   // 3. Ensure a canonical system prompt sits at index 0
   // Note: `cite_sources` and `remember_concepts` are handled deterministically server-side after each turn
   // so the LLM never wastes extra round-trips copying quotes or extracting concepts.
+  const detectedMsgLang = userLanguage === 'auto' && latestUserMessage ? detectLanguage(latestUserMessage) : userLanguage;
   const langRule =
-    userLanguage === 'vi'
-      ? 'LANGUAGE: Always respond in natural Vietnamese (keeping standard technical terms where helpful).'
-      : userLanguage === 'en'
-        ? 'LANGUAGE: Respond in clear English.'
+    detectedMsgLang === 'vi'
+      ? 'LANGUAGE: Always respond strictly in natural Vietnamese (keeping standard technical terms where helpful), even if excerpts are in another language.'
+      : detectedMsgLang === 'en'
+        ? 'LANGUAGE: Respond strictly in clear English, even if the course title or course excerpts are in Vietnamese or another language.'
         : 'LANGUAGE: Strictly match the language of the student\'s LATEST message (English if they wrote English, Vietnamese if they wrote Vietnamese), even if course excerpts are in another language.';
 
   const baseSystemContent =

@@ -283,6 +283,7 @@ export async function runAgentChatTurn({
     resourceNames,
     customInstructions,
     userLanguage,
+    latestUserMessage: userMessage,
   });
 
   const userMsgRecord = await appendAndCacheMessage({

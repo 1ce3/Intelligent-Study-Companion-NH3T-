@@ -248,6 +248,11 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
      * getSessionMessages(sessionId, userId, limit) → MessageRecord[]
      * Trả về `limit` tin nhắn gần nhất, đã sắp xếp cũ → mới.
      */
+    async getSessionOwner(sessionId) {
+      const rows = await query(`SELECT user_id FROM chat_sessions WHERE session_id = $1`, [sessionId]);
+      return rows[0]?.user_id || null;
+    },
+
     async getSessionMessages(sessionId, userId, limit = 20) {
       const rows = await query(
         `SELECT m.message_id, m.session_id, m.role, m.content, m.tool_calls, m.tool_call_id, m.tokens_used, m.created_at, m.meta
