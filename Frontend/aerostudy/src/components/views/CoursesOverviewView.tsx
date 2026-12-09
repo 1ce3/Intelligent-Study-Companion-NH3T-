@@ -145,7 +145,6 @@ export const CoursesOverviewView: React.FC = () => {
               <div className="flex items-start justify-between gap-4">
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className={`${tc.badgeAccent} px-2.5 py-0.5 text-xs`}>{course.code}</span>
                     <span className={`${tc.badge} px-2.5 py-0.5 text-xs tabular-nums`}>
                       {course.flashcards.length} {course.flashcards.length === 1 ? 'card' : 'cards'} ·{' '}
                       {course.notes.length} {course.notes.length === 1 ? 'note' : 'notes'}

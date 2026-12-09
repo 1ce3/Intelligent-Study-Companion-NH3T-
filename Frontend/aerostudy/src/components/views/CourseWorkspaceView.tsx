@@ -295,7 +295,6 @@ export const CourseWorkspaceView: React.FC = () => {
           <h1 className={`${tc.heading} text-xl sm:text-2xl truncate`} title={activeCourse.title}>
             {activeCourse.title}
           </h1>
-          <span className={`${tc.badge} px-2.5 py-0.5 text-xs shrink-0`}>{activeCourse.code}</span>
           <span className={`${tc.badgeSuccess} px-2.5 py-0.5 text-xs tabular-nums shrink-0`}>
             {activeCourse.progress}% ready
           </span>

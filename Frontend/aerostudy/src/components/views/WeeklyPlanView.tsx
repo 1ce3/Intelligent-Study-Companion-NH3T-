@@ -211,6 +211,17 @@ export const WeeklyPlanView: React.FC = () => {
     new Set([...courses.map((c) => c.code), ...planBlocks.map((b) => b.courseCode)])
   );
 
+  const courseNameForCode = (code?: string) => {
+    if (!code) return 'General';
+    if (code.toUpperCase() === 'GEN') return 'General';
+    const hit = courses.find(
+      (c) =>
+        c.code.toLowerCase() === code.toLowerCase() ||
+        c.title.toLowerCase() === code.toLowerCase()
+    );
+    return hit ? hit.title : code;
+  };
+
   return (
     <div data-tour="calendar-workspace" className="space-y-6">
       {/* Header & Human-in-the-Loop Controls */}
@@ -312,11 +323,12 @@ export const WeeklyPlanView: React.FC = () => {
                       type="button"
                       aria-pressed={picked}
                       onClick={() => toggleNotebookSelection(c.id)}
-                      className={`px-2.5 py-1 text-xs font-bold cursor-pointer ${
+                      title={c.title}
+                      className={`px-2.5 py-1 text-xs font-bold cursor-pointer max-w-[180px] truncate ${
                         picked ? tc.btnPrimary : tc.btnSecondary
                       }`}
                     >
-                      {c.code}
+                      {c.title}
                     </button>
                   );
                 })}
@@ -367,19 +379,23 @@ export const WeeklyPlanView: React.FC = () => {
             >
               All courses
             </button>
-            {uniqueCourseCodes.map((code) => (
-              <button
-                key={code}
-                type="button"
-                onClick={() => setCourseFilter(code)}
-                aria-pressed={courseFilter === code}
-                className={`px-3 py-1 text-xs font-bold cursor-pointer ${
-                  courseFilter === code ? tc.btnPrimary : tc.btnSecondary
-                }`}
-              >
-                {code}
-              </button>
-            ))}
+            {uniqueCourseCodes.map((code) => {
+              const label = courseNameForCode(code);
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => setCourseFilter(code)}
+                  aria-pressed={courseFilter === code}
+                  title={label}
+                  className={`px-3 py-1 text-xs font-bold cursor-pointer max-w-[180px] truncate ${
+                    courseFilter === code ? tc.btnPrimary : tc.btnSecondary
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
           </div>
 
           {/* Week Grid / Day View Toggle Pill */}
@@ -553,7 +569,7 @@ export const WeeklyPlanView: React.FC = () => {
                                 className="text-left flex-1 min-w-0 cursor-pointer"
                               >
                                 <p className="text-xs font-bold opacity-75 tabular-nums">
-                                  {formatTime12h(block.time24)} · {block.duration} · {block.courseCode}
+                                  {formatTime12h(block.time24)} · {block.duration} · {courseNameForCode(block.courseCode)}
                                 </p>
                                 <p className={`font-bold text-sm mt-0.5 ${block.completed ? 'line-through opacity-70' : ''}`}>
                                   {block.title}
@@ -746,7 +762,9 @@ export const WeeklyPlanView: React.FC = () => {
                                   {block.title}
                                 </p>
                                 <div className="flex items-center justify-between gap-1 text-[10px] font-semibold opacity-80">
-                                  <span className="truncate">{block.courseCode}</span>
+                                  <span className="truncate" title={courseNameForCode(block.courseCode)}>
+                                    {courseNameForCode(block.courseCode)}
+                                  </span>
                                   <span className="shrink-0 tabular-nums">{block.duration}</span>
                                 </div>
                               </button>
@@ -989,7 +1007,7 @@ export const WeeklyPlanView: React.FC = () => {
                     <option value="GEN">General</option>
                     {uniqueCourseCodes.map((code) => (
                       <option key={code} value={code}>
-                        {code}
+                        {courseNameForCode(code)}
                       </option>
                     ))}
                   </select>
