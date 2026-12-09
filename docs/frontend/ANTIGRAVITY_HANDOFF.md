@@ -93,7 +93,7 @@ Round 1 (items 1–10: Aqua Buddy dock, sub-tab bar, weekly grid, chat markdown,
 | 20 | **Settings label** (#10) | `SettingsView.tsx` | Profile label `Your name` → `Display name` | Done (`a534b8b`) |
 | 21 | **Numbered lists in student bubbles** (found in Claude Code check) | `ChatMessageContent.tsx` / CSS | `1.` `2.` markers readable (white/high contrast) inside the blue student bubble | Done (`0e37e6d`) |
 | 22 | **Today checklist empty-state copy** (found in Claude Code check) | `TodayView.tsx` | With `0 of 0` items the hero must not say "You finished every checklist item for today!"; use a neutral line (e.g. "Nothing planned yet — pick a notebook or plan your week") | Done (`8df8246`) |
-| 23 | **PDF OCR button styling** (backend dev's optional OCR) | `ReadingDrawer.tsx` | Restyle the plain `Read this page with AI (scanned pages)` button and its result box to match the PDF toolbar. Keep `onClick={readPageWithOcr}`, `ocrBusy`, `ocr` usage exactly | Done |
+| 23 | **PDF OCR button styling** (backend dev's optional OCR) | `ReadingDrawer.tsx` | Restyle the plain `Read this page with AI (scanned pages)` button and its result box to match the PDF toolbar. Keep `onClick={readPageWithOcr}`, `ocrBusy`, `ocr` usage exactly | Done (`0a4971b`) |
 
 ## 8. Ready-made logic (use these, don't stub)
 
