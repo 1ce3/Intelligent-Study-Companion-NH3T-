@@ -283,6 +283,7 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
             {mobileMenuOpen && (
               <nav
                 aria-label="Mobile navigation"
+                data-mobile-nav-open="true"
                 className="lg:hidden mt-2 aero-glass p-3 space-y-1.5 shadow-xl"
               >
                 {NAV_ITEMS.map((item) => {

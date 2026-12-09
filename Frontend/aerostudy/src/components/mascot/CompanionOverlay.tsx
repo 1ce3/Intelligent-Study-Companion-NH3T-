@@ -94,6 +94,8 @@ const CompanionSheetDialog: React.FC<CompanionSheetProps> = ({
     startTutorial,
     resumeTutorial,
     startHelpSpotlight,
+    tutorialActive,
+    endTutorial,
     setNav,
     courses,
     dueFlashcardsCount,
@@ -233,7 +235,24 @@ const CompanionSheetDialog: React.FC<CompanionSheetProps> = ({
 
           {/* Single Scrolling Body */}
           <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-3.5">
-            {savedTutorial && (
+            {tutorialActive && (
+              <div className="rounded-2xl bg-[#fef3c7] border border-[#f59e0b]/60 p-3 space-y-2 text-xs text-[#78350f]">
+                <p className="font-bold">A guided tour is currently active.</p>
+                <p>Finish or leave the guide first to browse help freely.</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playClick('click');
+                    endTutorial(false);
+                  }}
+                  className={`${tc.btnPrimary} px-3 py-1.5 text-xs cursor-pointer`}
+                >
+                  Leave &amp; save guide
+                </button>
+              </div>
+            )}
+
+            {savedTutorial && !tutorialActive && (
               <button
                 type="button"
                 onClick={() => {
@@ -399,17 +418,28 @@ export const CompanionHeaderTrigger: React.FC = () => {
   );
 
   return (
-    <div className="md:hidden shrink-0">
+    <div className="md:hidden shrink-0 relative group">
       <button
         type="button"
-        disabled={tutorialActive}
-        aria-expanded={menuOpen && !tutorialActive}
-        aria-label={`Open ${meta.name} companion help and reminders`}
+        data-companion-trigger="true"
+        aria-expanded={menuOpen}
+        aria-label={
+          tutorialActive
+            ? `${meta.name} — Finish or leave the guide first`
+            : `Open ${meta.name} companion help and reminders`
+        }
+        title={
+          tutorialActive
+            ? 'Finish or leave the guide first'
+            : `${meta.name} guides & reminders`
+        }
         onClick={() => {
           playClick('pop');
           setMenuOpen(true);
         }}
-        className="aero-companion-header-btn relative w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95 disabled:opacity-45 disabled:pointer-events-none"
+        className={`aero-companion-header-btn relative w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-transform active:scale-95 ${
+          tutorialActive ? 'ring-2 ring-[#f59e0b]' : ''
+        }`}
       >
         {hasAttention && (
           <span
@@ -424,9 +454,17 @@ export const CompanionHeaderTrigger: React.FC = () => {
           reducedMotion={reducedMotion}
         />
       </button>
+      {tutorialActive && (
+        <span
+          role="tooltip"
+          className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity absolute right-0 top-11 z-[75] whitespace-nowrap rounded-xl bg-[#072236] text-white text-[11px] font-bold px-2.5 py-1 shadow-lg"
+        >
+          Finish or leave the guide first
+        </span>
+      )}
 
       <CompanionSheetDialog
-        open={menuOpen && !tutorialActive}
+        open={menuOpen}
         onOpenChange={setMenuOpen}
       />
     </div>
@@ -463,6 +501,8 @@ export const CompanionOverlay: React.FC = () => {
   const [avoidRects, setAvoidRects] = useState<SpotlightRect[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [hasOpenModal, setHasOpenModal] = useState(false);
+  const [navMenuOpen, setNavMenuOpen] = useState(false);
+  const [autoTucked, setAutoTucked] = useState(false);
   const [confirmLeaveTour, setConfirmLeaveTour] = useState(false);
   const [nudgeActive, setNudgeActive] = useState(false);
   const [popoverHeight, setPopoverHeight] = useState(250);
@@ -654,7 +694,9 @@ export const CompanionOverlay: React.FC = () => {
         target.closest('[data-tester-bar="true"]') ||
         target.closest('[data-radix-popper-content-wrapper]') ||
         target.closest('[data-modal-layer="true"]') ||
-        target.closest('[data-sonner-toaster]')
+        target.closest('[data-sonner-toaster]') ||
+        target.closest('header') ||
+        target.closest('[data-companion-trigger="true"]')
       ) {
         return;
       }
@@ -679,6 +721,74 @@ export const CompanionOverlay: React.FC = () => {
       if (nudgeTimerRef.current) window.clearTimeout(nudgeTimerRef.current);
     };
   }, []);
+
+  // Track open mobile nav drawer so tour cards never cover an open navigation menu (A-18)
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const checkNav = () => {
+      setNavMenuOpen(Boolean(document.querySelector('[data-mobile-nav-open="true"]')));
+    };
+    checkNav();
+    const mo = new MutationObserver(checkNav);
+    mo.observe(document.body, { childList: true, subtree: true });
+    return () => mo.disconnect();
+  }, []);
+
+  // Auto-tuck floating desktop pill whenever an interactive control sits behind the bottom-right corner (D-03, B-23)
+  useEffect(() => {
+    if (typeof window === 'undefined' || tutorialActive || tucked) {
+      setAutoTucked(false);
+      return;
+    }
+    const checkOverlap = () => {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      if (vw < 768) {
+        setAutoTucked(false);
+        return;
+      }
+      const pillW = vw >= 1024 ? 215 : 108;
+      const pillH = 60;
+      const pillRight = vw - (vw >= 1024 ? 20 : 16);
+      const pillLeft = pillRight - pillW;
+      const pillBottom = vh - (vw >= 1024 ? 20 : 16);
+      const pillTop = pillBottom - pillH;
+
+      const main = document.getElementById('main-content');
+      if (!main) {
+        setAutoTucked(false);
+        return;
+      }
+      const controls = main.querySelectorAll<HTMLElement>(
+        'button, a[href], input, textarea, select, [role="button"]'
+      );
+      let overlaps = false;
+      for (let i = 0; i < controls.length; i++) {
+        const el = controls[i];
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) continue;
+        if (r.bottom < pillTop || r.top > pillBottom || r.right < pillLeft || r.left > pillRight) {
+          continue;
+        }
+        overlaps = true;
+        break;
+      }
+      setAutoTucked(overlaps);
+    };
+
+    const rafCheck = () => window.requestAnimationFrame(checkOverlap);
+    rafCheck();
+    window.addEventListener('scroll', rafCheck, { passive: true });
+    window.addEventListener('resize', rafCheck);
+    const mo = new MutationObserver(rafCheck);
+    const main = document.getElementById('main-content');
+    if (main) mo.observe(main, { childList: true, subtree: true });
+    return () => {
+      window.removeEventListener('scroll', rafCheck);
+      window.removeEventListener('resize', rafCheck);
+      mo.disconnect();
+    };
+  }, [tutorialActive, tucked]);
 
   // Auto-yield floating desktop badge when any modal dialog or drawer is open
   useEffect(() => {
@@ -788,9 +898,16 @@ export const CompanionOverlay: React.FC = () => {
       };
     }
 
+    // Tight viewport fallback: place card in the vertical half opposite the highlighted target so it never covers it (A-20)
+    const targetCenterY = union.top + union.height / 2;
+    const placeBelowFallback = targetCenterY < vh / 2;
+    const fallbackTop = placeBelowFallback
+      ? Math.min(maxBottomTop, Math.max(topSafe, union.top + union.height + 12))
+      : topSafe;
+
     return {
-      style: { top: maxBottomTop, left: clampLeft(vw - cardW - 16), width: cardW },
-      pointDir: 'left',
+      style: { top: fallbackTop, left: clampLeft(vw - cardW - 16), width: cardW },
+      pointDir: placeBelowFallback ? 'up' : 'left',
     };
   };
 
@@ -801,7 +918,7 @@ export const CompanionOverlay: React.FC = () => {
       ? 'Need to jump back to that screen? Click Show me or continue:'
       : 'That button isn’t on this view yet — click Show me to go there:';
 
-  if (tutorialActive && currentTutorialStep) {
+  if (tutorialActive && currentTutorialStep && !navMenuOpen) {
     const { style: bubbleStyle, pointDir } = computeBubblePlacement();
     const isLast = tutorialStepIndex === tutorialSteps.length - 1;
     const missingTarget = rects.length === 0;
@@ -1014,15 +1131,18 @@ export const CompanionOverlay: React.FC = () => {
     ? `opacity-0 pointer-events-none ${reducedMotion ? '' : 'translate-y-2'}`
     : 'opacity-100 translate-y-0';
 
+  const effectiveTucked = tucked || autoTucked;
+
   return (
     <>
       <div
         aria-hidden={shouldYield || undefined}
+        data-companion-auto-tucked={autoTucked ? 'true' : undefined}
         className={`fixed z-40 hidden md:flex items-center aero-companion-transition ${
-          tucked ? 'right-0 bottom-3' : 'right-4 lg:right-5 bottom-4 lg:bottom-5'
+          effectiveTucked ? 'right-0 bottom-3' : 'right-4 lg:right-5 bottom-4 lg:bottom-5'
         } ${yieldClasses}`}
       >
-        {tucked ? (
+        {effectiveTucked ? (
           <button
             type="button"
             data-companion-trigger="true"

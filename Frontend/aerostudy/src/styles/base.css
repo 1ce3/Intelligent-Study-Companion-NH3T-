@@ -213,7 +213,12 @@ html.a11y-reduced-motion * {
 
 @media (min-width: 768px) {
   .aero-shell-safe-bottom {
-    padding-bottom: calc(7.5rem + env(safe-area-inset-bottom, 0px));
+    padding-bottom: calc(8.5rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Keep Sonner toasts clear of the bottom-right Aqua Buddy launcher */
+  [data-sonner-toaster][data-y-position="bottom"][data-x-position="right"] {
+    bottom: 5.75rem !important;
   }
 }
 
