@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { motion } from 'motion/react';
 import {
@@ -18,6 +18,8 @@ import {
   Calendar,
   RefreshCw,
   AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
 import { getThemeClasses } from '../../utils/themeTokens';
@@ -72,7 +74,15 @@ export const WeeklyPlanView: React.FC = () => {
   const [isLgUp, setIsLgUp] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
   );
+  const [isTouchOrSmall, setIsTouchOrSmall] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(pointer: coarse), (max-width: 767px)').matches
+      : false
+  );
   const [selectedNotebookIds, setSelectedNotebookIds] = useState<string[]>([]);
+  const dayStripRef = useRef<HTMLDivElement | null>(null);
+  const [canScrollDaysLeft, setCanScrollDaysLeft] = useState(false);
+  const [canScrollDaysRight, setCanScrollDaysRight] = useState(false);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -80,10 +90,34 @@ export const WeeklyPlanView: React.FC = () => {
     const onChange = (e: MediaQueryListEvent) => setIsLgUp(e.matches);
     setIsLgUp(mq.matches);
     mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
+    const touchMq = window.matchMedia('(pointer: coarse), (max-width: 767px)');
+    const onTouchChange = (e: MediaQueryListEvent) => setIsTouchOrSmall(e.matches);
+    setIsTouchOrSmall(touchMq.matches);
+    touchMq.addEventListener('change', onTouchChange);
+    return () => {
+      mq.removeEventListener('change', onChange);
+      touchMq.removeEventListener('change', onTouchChange);
+    };
   }, []);
 
   const effectiveView: 'week' | 'day' = viewMode === 'auto' ? (isLgUp ? 'week' : 'day') : viewMode;
+
+  useEffect(() => {
+    if (effectiveView !== 'day') return;
+    const el = dayStripRef.current;
+    if (!el) return;
+    const updateScroll = () => {
+      setCanScrollDaysLeft(el.scrollLeft > 4);
+      setCanScrollDaysRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+    };
+    updateScroll();
+    el.addEventListener('scroll', updateScroll, { passive: true });
+    window.addEventListener('resize', updateScroll);
+    return () => {
+      el.removeEventListener('scroll', updateScroll);
+      window.removeEventListener('resize', updateScroll);
+    };
+  }, [effectiveView]);
   const [plannerNote, setPlannerNote] = useState('');
   const [mobileDay, setMobileDay] = useState<PlanBlock['day']>(() => {
     const idx = (new Date().getDay() + 6) % 7;
@@ -231,12 +265,14 @@ export const WeeklyPlanView: React.FC = () => {
             <div className="flex flex-wrap items-center gap-2">
               <ThemeIcon theme={activeTheme} name="plan" size={22} />
               <span className={`${tc.badgeAccent} px-2.5 py-0.5 text-xs`}>
-                Drag &amp; drop or click to edit
+                {isTouchOrSmall ? 'Tap a session to edit' : 'Drag & drop or click to edit'}
               </span>
             </div>
             <h1 className={`${tc.heading} text-2xl sm:text-3xl`}>Weekly Plan</h1>
             <p className={`${tc.muted} text-sm sm:text-base`}>
-              Draft sessions around deadlines, add tests or deadlines, drag cards across days, or sync with Google Calendar.
+              {isTouchOrSmall
+                ? 'Draft sessions around deadlines, add tests or deadlines, move sessions across days, or sync with Google Calendar.'
+                : 'Draft sessions around deadlines, add tests or deadlines, drag cards across days, or sync with Google Calendar.'}
             </p>
           </div>
 
@@ -493,41 +529,70 @@ export const WeeklyPlanView: React.FC = () => {
         {/* DAY-TAB VIEW */}
         {effectiveView === 'day' && (
           <div className="space-y-4">
-          <div
-            className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1"
-            role="tablist"
-            aria-label="Choose day of week"
-          >
-            {DAYS.map((day) => {
-              const count = filteredBlocks.filter((b) => b.day === day).length;
-              const active = mobileDay === day;
-              const isToday = day === DAYS[(new Date().getDay() + 6) % 7];
-              return (
+          <div className="relative">
+            <div
+              ref={dayStripRef}
+              className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1 pr-2"
+              role="tablist"
+              aria-label="Choose day of week"
+            >
+              {DAYS.map((day) => {
+                const count = filteredBlocks.filter((b) => b.day === day).length;
+                const active = mobileDay === day;
+                const isToday = day === DAYS[(new Date().getDay() + 6) % 7];
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setMobileDay(day)}
+                    className={`px-3 py-2 text-xs font-bold shrink-0 md:flex-1 cursor-pointer flex flex-col items-center min-w-[54px] min-h-[44px] justify-center ${
+                      active ? tc.btnPrimary : tc.btnSecondary
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1">
+                      {day}
+                      {isToday && (
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-white' : 'bg-[#0070c9]'}`}
+                          aria-label="Today"
+                        />
+                      )}
+                    </span>
+                    <span className="text-[10px] opacity-80 tabular-nums">
+                      {count} {count === 1 ? 'item' : 'items'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {canScrollDaysLeft && (
+              <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-0.5 pr-4 bg-gradient-to-r from-[#dff4ff] via-[#dff4ff]/90 to-transparent">
                 <button
-                  key={day}
                   type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setMobileDay(day)}
-                  className={`px-3 py-2 text-xs font-bold shrink-0 md:flex-1 cursor-pointer flex flex-col items-center min-w-[54px] ${
-                    active ? tc.btnPrimary : tc.btnSecondary
-                  }`}
+                  aria-label="Scroll days left"
+                  onClick={() => dayStripRef.current?.scrollBy({ left: -140, behavior: 'smooth' })}
+                  className="pointer-events-auto w-7 h-7 rounded-full bg-white/95 border border-[#72c3ec] text-[#053b61] shadow-sm flex items-center justify-center cursor-pointer"
                 >
-                  <span className="inline-flex items-center gap-1">
-                    {day}
-                    {isToday && (
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full ${active ? 'bg-white' : 'bg-[#0070c9]'}`}
-                        aria-label="Today"
-                      />
-                    )}
-                  </span>
-                  <span className="text-[10px] opacity-80 tabular-nums">
-                    {count} {count === 1 ? 'item' : 'items'}
-                  </span>
+                  <ChevronLeft size={15} aria-hidden="true" />
                 </button>
-              );
-            })}
+              </div>
+            )}
+
+            {canScrollDaysRight && (
+              <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center pl-4 pr-0.5 bg-gradient-to-l from-[#dff4ff] via-[#dff4ff]/90 to-transparent">
+                <button
+                  type="button"
+                  aria-label="Scroll days right"
+                  onClick={() => dayStripRef.current?.scrollBy({ left: 140, behavior: 'smooth' })}
+                  className="pointer-events-auto w-7 h-7 rounded-full bg-white/95 border border-[#72c3ec] text-[#053b61] shadow-sm flex items-center justify-center cursor-pointer"
+                >
+                  <ChevronRight size={15} aria-hidden="true" />
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-start">

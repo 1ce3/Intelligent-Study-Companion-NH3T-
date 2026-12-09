@@ -528,7 +528,7 @@ export const TodayView: React.FC = () => {
             <button
               type="button"
               onClick={() => setNav('courses')}
-              className="text-xs sm:text-sm font-bold underline underline-offset-4 cursor-pointer"
+              className="hit-target min-h-[44px] px-2.5 py-2 inline-flex items-center text-xs sm:text-sm font-bold underline underline-offset-4 cursor-pointer"
             >
               View all ({courses.length})
             </button>

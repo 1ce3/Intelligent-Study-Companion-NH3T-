@@ -368,14 +368,40 @@
 
 .aero-chat-prose .katex-display {
   margin: 0.75rem 0;
-  padding: 0.65rem 0.9rem;
+  padding: 0.65rem 0.9rem 0.75rem;
   max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
   -webkit-overflow-scrolling: touch;
   border-radius: 14px;
-  background: rgba(232, 248, 255, 0.65);
   border: 1px solid rgba(120, 198, 238, 0.45);
+  /* Pure CSS scroll-shadow cue (A-15): edge shadow appears automatically whenever equation overflows */
+  background-color: #ecf8ff;
+  background-image:
+    linear-gradient(to right, #ecf8ff 30%, rgba(236, 248, 255, 0)),
+    linear-gradient(to left, #ecf8ff 30%, rgba(236, 248, 255, 0)),
+    radial-gradient(farthest-side at 0 50%, rgba(5, 80, 138, 0.28), rgba(5, 80, 138, 0)),
+    radial-gradient(farthest-side at 100% 50%, rgba(5, 80, 138, 0.28), rgba(5, 80, 138, 0));
+  background-position: left center, right center, left center, right center;
+  background-repeat: no-repeat;
+  background-size: 28px 100%, 28px 100%, 14px 100%, 14px 100%;
+  background-attachment: local, local, scroll, scroll;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(6, 113, 194, 0.45) rgba(120, 198, 238, 0.18);
+}
+
+.aero-chat-prose .katex-display::-webkit-scrollbar {
+  height: 6px;
+}
+
+.aero-chat-prose .katex-display::-webkit-scrollbar-track {
+  background: rgba(120, 198, 238, 0.16);
+  border-radius: 9999px;
+}
+
+.aero-chat-prose .katex-display::-webkit-scrollbar-thumb {
+  background: rgba(6, 113, 194, 0.48);
+  border-radius: 9999px;
 }
 
 .aero-chat-prose .katex-display > .katex {

@@ -571,7 +571,7 @@ export const SettingsView: React.FC = () => {
                 className={`${tc.cardSoft} px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2`}
               >
                 <span className="font-bold text-xs sm:text-sm w-12">{day}</span>
-                <div className="flex flex-wrap gap-1.5 flex-1">
+                <div className="flex flex-wrap gap-2 flex-1">
                   {PRESET_SLOTS.map((p) => {
                     const active = slots.includes(p.range);
                     return (
@@ -580,7 +580,7 @@ export const SettingsView: React.FC = () => {
                         type="button"
                         aria-pressed={active}
                         onClick={() => toggleAvailabilitySlot(dIdx, p.range)}
-                        className={`px-3 py-1 text-xs font-bold cursor-pointer ${
+                        className={`hit-target min-h-[44px] px-3.5 py-2 text-xs font-bold cursor-pointer ${
                           active ? tc.btnPrimary : tc.btnSecondary
                         }`}
                       >
@@ -598,8 +598,8 @@ export const SettingsView: React.FC = () => {
       {/* A2 Avatar Picker + Data Export */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <section data-tour="settings-avatar-card" className={`${tc.card} p-5 lg:col-span-7 space-y-4`}>
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               <div
                 className="w-14 h-14 rounded-2xl text-white flex flex-col items-center justify-center shadow-md border-2 border-white shrink-0"
                 style={{ backgroundColor: activeColorBg }}
@@ -617,31 +617,39 @@ export const SettingsView: React.FC = () => {
                   {AVATAR_TOPS.find((t) => t.id === avatar.top)?.glyph || ''}
                 </span>
               </div>
-              <div>
+              <div className="min-w-0">
                 <h2 className={`${tc.heading} text-xl flex items-center gap-1.5`}>
-                  <User size={17} aria-hidden="true" />
-                  Study Avatar
+                  <User size={17} className="shrink-0" aria-hidden="true" />
+                  <span>Study Avatar</span>
                 </h2>
                 <p className={`text-xs ${tc.muted}`}>Customize your face, accessory, top &amp; badge color.</p>
               </div>
             </div>
 
-            <div className="flex items-center gap-1.5" role="group" aria-label="Avatar background color">
-              {AVATAR_COLORS.map((col) => (
-                <button
-                  key={col.id}
-                  type="button"
-                  aria-label={`Set avatar color to ${col.id}`}
-                  aria-pressed={preferences.profile.avatar_color === col.id}
-                  onClick={() =>
-                    updatePreferences({ profile: { ...preferences.profile, avatar_color: col.id } })
-                  }
-                  className={`w-7 h-7 rounded-full cursor-pointer border-2 ${
-                    preferences.profile.avatar_color === col.id ? 'border-[#18181b] scale-110' : 'border-white'
-                  }`}
-                  style={{ backgroundColor: col.bg }}
-                />
-              ))}
+            <div className="flex items-center gap-1 shrink-0" role="group" aria-label="Avatar background color">
+              {AVATAR_COLORS.map((col) => {
+                const selected = preferences.profile.avatar_color === col.id;
+                return (
+                  <button
+                    key={col.id}
+                    type="button"
+                    aria-label={`Set avatar color to ${col.id}`}
+                    aria-pressed={selected}
+                    onClick={() =>
+                      updatePreferences({ profile: { ...preferences.profile, avatar_color: col.id } })
+                    }
+                    className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-full cursor-pointer"
+                  >
+                    <span
+                      className={`w-7 h-7 rounded-full border-2 block transition-transform ${
+                        selected ? 'border-[#18181b] scale-110 shadow-sm' : 'border-white'
+                      }`}
+                      style={{ backgroundColor: col.bg }}
+                      aria-hidden="true"
+                    />
+                  </button>
+                );
+              })}
             </div>
           </div>
 

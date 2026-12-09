@@ -92,7 +92,7 @@ export const GuestChatView: React.FC = () => {
             >
               <div
                 className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-sm whitespace-pre-wrap ${
-                  m.role === 'user' ? tc.btnPrimary : tc.cardSoft
+                  m.role === 'user' ? tc.btnPrimary : `${tc.cardSoft} aero-chat-prose`
                 }`}
               >
                 {m.role === 'assistant' ? renderInlineMarkdown(m.text) : m.text}
@@ -146,9 +146,9 @@ export const GuestChatView: React.FC = () => {
             <button
               type="button"
               onClick={exitGuestMode}
-              className="inline-flex items-center gap-1 font-bold underline cursor-pointer"
+              className="hit-target min-h-[44px] px-3 py-2 inline-flex items-center gap-1.5 font-bold underline underline-offset-4 cursor-pointer"
             >
-              <ArrowLeft size={13} aria-hidden="true" />
+              <ArrowLeft size={14} aria-hidden="true" />
               Back to Sign in
             </button>
           </div>
