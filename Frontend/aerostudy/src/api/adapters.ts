@@ -88,7 +88,8 @@ function decorationFor(name: string, goal: string) {
   const t = demo ?? buildCourseTemplate(name, goal);
   return {
     code: demo?.code ?? deriveCourseCode(name),
-    subtitle: t.subtitle,
+    // Keyword templates ("bio" → Cell Biology) only lend starter prompts; the subtitle is the student's own goal (A-21)
+    subtitle: demo ? t.subtitle : goal.trim(),
     accentHue: t.accentHue,
     starterPrompts: t.starterPrompts,
   };

@@ -885,7 +885,9 @@ export const Api = {
   // Notes & Concepts
   notes: (course: string) => request<BeNote[]>('GET', `/api/notes?course=${enc(course)}`),
   addNote: (note: { title: string; text: string; course: string; tags?: string[] }) =>
-    request<BeNote>('POST', '/api/notes', note),
+    // require_notebook: the server refuses a note for a notebook deleted in another tab (D-14)
+    request<BeNote>('POST', '/api/notes', { ...note, require_notebook: true }),
+  deleteNote: (id: string) => request<{ ok: boolean }>('DELETE', `/api/notes/${enc(id)}`),
   saveConcept: (term: string, explanation: string, notebook: string) =>
     request<{ note: BeNote }>('POST', '/api/concepts/save', { term, explanation, notebook }),
   explainConcept: (term: string, course: string) =>
@@ -1018,11 +1020,12 @@ export const Api = {
   createGroup: (name: string, is_public = true) =>
     request<BeGroup>('POST', '/api/groups', { name, is_public }),
   joinGroup: (code: string) =>
-    request<{ group_id: string; name: string; is_public: boolean; member_count: number }>(
+    request<{ group_id: string; name: string; is_public: boolean; member_count: number; already_member?: boolean }>(
       'POST',
       `/api/groups/${enc(code)}/join`,
       {}
     ),
+  leaveGroup: (groupId: string) => request<{ ok: boolean }>('POST', `/api/groups/${enc(groupId)}/leave`, {}),
   leaderboard: (limit = 10) =>
     request<BeLeaderboardEntry[]>('GET', `/api/community/leaderboard?limit=${limit}`),
   shares: (groupId?: string) =>

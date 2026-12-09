@@ -14,7 +14,7 @@ import { checkSubjectAnswerEquivalence } from '../study_and_gamification/quiz_an
 import { prepareFlashcardDeck } from '../study_and_gamification/flashcard_srs.js';
 import { detectLanguage, getLangPack } from '../i18n/index.js';
 import { computeTopicUrgency } from '../adaptive/mastery_engine.js';
-import { extractFactsFromSourceChunks } from './question_bank.js';
+import { extractFactsFromSourceChunks, predicateOf } from './question_bank.js';
 import { conceptNodeId } from '../knowledge_graph/node_edge_manager.js';
 
 function deterministicShuffle(arr, seedStr) {
@@ -49,7 +49,7 @@ export function allocateMixCounts(count = 8, ratio = DEFAULT_MIX_RATIO) {
   return { mcq, connect, short };
 }
 
-function buildItemsFromFacts(facts, form, count, ratio, { language = 'auto', extraDistractors = [] } = {}) {
+function buildItemsFromFacts(facts, form, count, ratio, { language = 'auto', extraDistractors = [], seed = '' } = {}) {
   const pool = facts.length
     ? facts
     : [{ title: 'Core Concept', theory: 'Key foundational principle of the course.', formula: null }];
@@ -106,11 +106,13 @@ function buildItemsFromFacts(facts, form, count, ratio, { language = 'auto', ext
   });
 
   const makeMcq = (f, idx) => {
-    const seen = new Set([f.theory.slice(0, 120).trim().toLowerCase()]);
+    // Option text = the concept-free meaning ("keeps the details that matter…"), clipped at a word boundary
+    const optionOf = (x) => clipText(x.answer || x.theory);
+    const seen = new Set([optionOf(f).toLowerCase()]);
     const distractors = [];
     for (const x of [...pool, ...extraDistractors]) {
       if (!x || x.title === f.title) continue;
-      const cand = String(x.theory || '').trim().slice(0, 120);
+      const cand = optionOf(x);
       if (cand.length < 8) continue;
       const k = cand.toLowerCase();
       if (seen.has(k)) continue;
@@ -123,10 +125,10 @@ function buildItemsFromFacts(facts, form, count, ratio, { language = 'auto', ext
       return makeShort(f);
     }
     const tagged = [
-      { text: f.theory.slice(0, 120), concept: f.title, isCorrect: true },
+      { text: optionOf(f), concept: f.title, isCorrect: true },
       ...distractors.map((d) => ({ text: d.text, concept: d.concept, isCorrect: false })),
     ];
-    const shuffled = deterministicShuffle(tagged, `mcq:${f.title}:${idx}`);
+    const shuffled = deterministicShuffle(tagged, `mcq:${f.title}:${idx}${seed}`);
     const answerIndex = shuffled.findIndex((o) => o.isCorrect);
     return {
       id: `q_mcq_${++itemSeq}`,
@@ -247,6 +249,45 @@ export function buildPreLessonCheckIn({ roadmap, nextLessonId = null, notes = []
   };
 }
 
+const stripMarkdown = (s) => String(s || '')
+  .replace(/```[\s\S]*?```/g, ' ')
+  .replace(/\(\*[^*]+\*,\s*p\.\s*\d+\)/g, '') // "(*file.pdf*, p. 2)" citation
+  .replace(/[*_`#>]+/g, '')
+  .replace(/\s+/g, ' ')
+  .replace(/\s+([.,;:!?])/g, '$1')
+  .trim();
+
+/** Cut at a word (prefer sentence) boundary instead of mid-word. */
+export function clipText(s, max = 140) {
+  const t = String(s || '').trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max);
+  const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('; '));
+  return end > max * 0.5 ? cut.slice(0, end + 1) : `${cut.slice(0, cut.lastIndexOf(' ')).replace(/[,;:]$/, '')}…`;
+}
+
+const GENERIC_NOTE_TITLE = /(?:study note|chat selection|chat note|untitled|new note)$/i;
+
+/**
+ * A saved note as a quiz fact. Notes saved from chat carry a generic title ("CTC 101 Study Note") and a raw
+ * Markdown answer: take the first **bold** term as the concept and its sentence as the meaning, or skip the note.
+ */
+export function noteToFact(n) {
+  const raw = String(n?.main_theory || n?.text || '');
+  let title = String(n?.title || '').trim();
+  if (!title || GENERIC_NOTE_TITLE.test(title)) {
+    const bold = raw.match(/\*\*([^*\n]{2,48})\*\*/);
+    if (!bold) return null;
+    title = bold[1].trim();
+  }
+  const sentences = stripMarkdown(raw).split(/(?<=[.!?])\s+/);
+  const lower = title.toLowerCase();
+  const sentence = sentences.find((s) => s.toLowerCase().includes(lower)) || sentences[0] || '';
+  if (sentence.length < 12) return null;
+  const answer = predicateOf(title, sentence.replace(/^(?:according to your (?:lecture|notes),?\s*)/i, ''));
+  return { title, theory: clipText(sentence, 220), answer: answer ? clipText(answer) : null };
+}
+
 /**
  * Generates a User-Initiated or Planned Review Set (single form OR defined-ratio mix).
  */
@@ -262,17 +303,13 @@ export function buildReviewSet({
   trigger = 'user_choice',
   language = 'auto',
   now = new Date(),
+  seed = '',
 }) {
   const facts = [];
   for (const n of notes) {
-    const title = n.title || n.text.slice(0, 48);
-    facts.push({
-      concept_id: conceptNodeId(course, title),
-      title,
-      theory: n.main_theory || n.text,
-      formula: n.formulas?.[0] || null,
-      lesson_id: n.lesson_id || null,
-    });
+    const f = noteToFact(n);
+    if (!f) continue;
+    facts.push({ ...f, concept_id: conceptNodeId(course, f.title), formula: n.formulas?.[0] || null, lesson_id: n.lesson_id || null });
   }
   for (const l of (roadmap?.lessons || []).filter((x) => x.status === 'done')) {
     if (!facts.some((f) => f.title === l.title)) {
@@ -293,6 +330,7 @@ export function buildReviewSet({
           concept_id: conceptNodeId(course, sf.title),
           title: sf.title,
           theory: sf.theory,
+          answer: sf.answer || null,
           formula: sf.formula || null,
           lesson_id: sf.lesson_id || null,
         });
@@ -314,7 +352,12 @@ export function buildReviewSet({
     .map((l) => ({ title: l.title, theory: l.description }));
 
   const safeCount = Math.max(1, Math.min(25, Number(count) || 8));
-  const items = buildItemsFromFacts(facts, form, safeCount, ratio, { language, extraDistractors });
+  // "Regenerate" must not return the identical set: with a seed, the weakest-first half stays, the rest varies
+  if (seed && facts.length > 1) {
+    const keep = facts.length > safeCount ? Math.floor(safeCount / 2) : 0;
+    facts.splice(keep, facts.length - keep, ...deterministicShuffle(facts.slice(keep), seed));
+  }
+  const items = buildItemsFromFacts(facts, form, safeCount, ratio, { language, extraDistractors, seed });
   const allocation = form === 'mix' ? allocateMixCounts(safeCount, ratio) : null;
 
   return {
@@ -346,10 +389,14 @@ export function gradeReviewSet({ items = [], answers = [] }) {
 
     if (it.type === 'mcq') {
       correct = Number(sub) === Number(it.answer_index);
-      detail = correct ? 'Correct option.' : `Expected option index ${it.answer_index}.`;
+      const right = Array.isArray(it.options) ? it.options[it.answer_index] : '';
+      const why = String(it.explanation || '').trim();
+      detail = correct
+        ? (why || `"${right}" is right.`)
+        : `The right answer is "${String(right || `option ${Number(it.answer_index) + 1}`).replace(/[.…]+$/, '')}". ${why}`.trim();
     } else if (it.type === 'truefalse') {
       correct = Boolean(sub) === Boolean(it.answer);
-      detail = correct ? 'Correct.' : `Expected ${Boolean(it.answer)}.`;
+      detail = correct ? 'Correct.' : `The statement is ${it.answer ? 'true' : 'false'}.`;
     } else if (it.type === 'connect') {
       const expected = Array.isArray(it.answer) ? it.answer : [];
       const given = Array.isArray(sub) ? sub : [];

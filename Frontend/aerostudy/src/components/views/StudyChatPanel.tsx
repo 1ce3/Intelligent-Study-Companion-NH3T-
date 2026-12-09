@@ -1075,7 +1075,8 @@ export const StudyChatPanel: React.FC = () => {
                       data-tour={msg.id === latestCompanionId ? 'message-save-note-btn' : undefined}
                       onClick={() => {
                         const title = msg.concepts?.[0] || `${activeCourse.title} Study Note`;
-                        addCustomNote(title, plainText.slice(0, 260), 'Saved from Study Chat');
+                        // Whole answer, Markdown kept: the Bookmarks card renders it (server caps notes at 10k chars)
+                        addCustomNote(title, plainText.slice(0, 10000), 'Saved from Study Chat');
                       }}
                       className={`${tc.btnSecondary} inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer`}
                     >

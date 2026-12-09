@@ -279,3 +279,36 @@ test('citesRetrievedPage: only pages that were really retrieved count as a groun
   assert.equal(citesRetrievedPage('see sample-lecture.pdf p. 9', chunks), false);
   assert.equal(citesRetrievedPage('no citation here', chunks), false);
 });
+
+test('verifyAssistantReply: a non-breaking hyphen in a cited file name is not a fabricated source (B-10)', async () => {
+  const { verifyAssistantReply } = await import('./security/hallucination_checker.js');
+  const r = verifyAssistantReply({
+    text: 'As shown in the lecture (sample‑lecture.pdf p. 2), an algorithm is a finite list of steps.',
+    retrievedChunks: [{ file: 'sample-lecture.pdf', page: 2, text: 'An algorithm is a finite, ordered list of steps.' }],
+    ragCalled: true,
+  });
+  assert.equal(r.flags.some((f) => f.code === 'FABRICATED_SOURCE'), false);
+});
+
+test('quiz from a lecture: real concepts, concept-free options, readable feedback, varies on regenerate (B-16/B-17)', async () => {
+  const { buildReviewSet, gradeReviewSet } = await import('./review/review_generator.js');
+  const sourceChunks = [
+    { page_number: 1, content_text: 'CSC10014 Sample Lecture: Computational Thinking (written for E2E tests)\n1. Decomposition\nDecomposition means splitting a big problem into smaller, independent parts.\nEach part can be solved on its own.\n2. Pattern Recognition\nPattern recognition looks for similarities between the small problems.' },
+    { page_number: 2, content_text: '3. Abstraction\nAbstraction keeps the details that matter and hides the ones that do not.\n4. Algorithm Design\nAn algorithm is a finite, ordered list of steps that solves the problem.' },
+  ];
+  const notes = [{ title: 'CTC 101 Study Note', text: 'According to your lecture, **subway map** is an abstraction that shows stations, not distances (*sample-lecture.pdf*, p. 2).' }];
+  const set = buildReviewSet({ course: 'X', notes, sourceChunks, form: 'mcq', count: 4 });
+  const concepts = set.items.map((it) => it.concept);
+  for (const bad of ['CTC 101 Study Note', 'CSC10014 Sample Lecture', 'Decomposition Decomposition']) assert.ok(!concepts.includes(bad), bad);
+  assert.ok(concepts.includes('Decomposition') && concepts.includes('Pattern Recognition'), concepts.join('|'));
+  for (const it of set.items) {
+    assert.equal(new Set(it.options).size, it.options.length);
+    assert.ok(!it.options[it.answer_index].toLowerCase().startsWith(it.concept.toLowerCase()), 'option repeats the concept');
+    assert.ok(!it.options.some((o) => o.includes('**')), 'raw markdown in options');
+  }
+  const graded = gradeReviewSet({ items: set.items, answers: set.items.map((it) => (it.answer_index + 1) % it.options.length) });
+  assert.ok(graded.graded.every((g) => g.feedback.startsWith('The right answer is "') && !/option index/.test(g.feedback)));
+  const sig = (s) => s.items.map((it) => it.concept + it.answer_index).join();
+  const variants = new Set(['a', 'b', 'c', 'd'].map((seed) => sig(buildReviewSet({ course: 'X', notes, sourceChunks, form: 'mcq', count: 4, seed }))));
+  assert.ok(variants.size > 1, 'regenerate always returns the identical set');
+});

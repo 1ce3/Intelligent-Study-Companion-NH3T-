@@ -148,6 +148,10 @@ interface LocalUiState {
   largeText?: boolean;
   soundEnabled?: boolean;
   companionTucked?: boolean;
+  /** Chat open per notebook, so a reload reopens it instead of the oldest chat */
+  activeSessionIdByCourse?: Record<string, string>;
+  /** Unapproved AI week plan, kept across reloads (per user: localStorage is shared by accounts) */
+  planDraft?: { userId: string; draft: BeDraft } | null;
   /** Sources the student switched off for Study Chat; kept across reloads. */
   pausedSourceIds?: string[];
 }
@@ -264,6 +268,8 @@ interface StudyContextValue {
   saveConceptToNotes: (conceptKey: string) => Promise<void>;
   walkThroughConcept: (conceptKey: string) => void;
   addCustomNote: (title: string, body: string, source?: string) => Promise<void>;
+  /** Deletes a saved note of the active notebook; the toast offers Undo. */
+  deleteNote: (noteId: string) => Promise<void>;
 
   // Review & Recall (A1 #3)
   quizAnswersByCourse: Record<string, Record<string, number>>;
@@ -357,6 +363,8 @@ interface StudyContextValue {
   saveSharedNote: (sharedId: string) => void;
   createStudyGroup: (name: string, isPublic?: boolean) => Promise<boolean>;
   joinStudyGroup: (code: string) => Promise<boolean>;
+  /** Leaves a study group (the last member leaving deletes it). */
+  leaveStudyGroup: (groupId: string, name?: string) => Promise<boolean>;
   shareOwnNote: (payload: { title: string; course?: string; groupId?: string | null; description: string }) => Promise<boolean>;
   deleteOwnShare: (shareId: string) => Promise<void>;
 
@@ -388,29 +396,37 @@ interface ParsedHash {
   theme?: ThemeId;
   nav?: NavDestination;
   tab?: CourseTab;
+  /** `#/course/<tab>/<courseId>`: the notebook this tab shows, so two tabs / a reload / a shared link keep it */
+  courseId?: string;
   notFound: boolean;
 }
 
 function parseHash(): ParsedHash {
-  const parts = window.location.hash.replace(/^#\/?/, '').trim().toLowerCase().split('/').filter(Boolean);
+  const rawParts = window.location.hash.replace(/^#\/?/, '').trim().split('/').filter(Boolean);
+  const parts = rawParts.map((p) => p.toLowerCase());
   if (!parts.length) return { theme: 'aero', notFound: false };
   // Support both clean routes (#/today, #/course/quiz) and legacy #/aero/... prefixes
   const hasPrefix = parts[0] in THEME_FROM_PREFIX;
   const rest = hasPrefix ? parts.slice(1) : parts;
   if (!rest.length) return { theme: 'aero', notFound: false };
-  const nav = rest[0] as NavDestination;
+  // The nav item reads "Community", so #/community is an alias of #/group (D-17)
+  const nav = (rest[0] === 'community' ? 'group' : rest[0]) as NavDestination;
   if (!VALID_NAVS.includes(nav)) return { theme: 'aero', notFound: true };
   if (nav === 'course' && rest[1]) {
     const rawTab = rest[1] === 'notes' ? 'bookmarks' : rest[1];
     const tab = rawTab as CourseTab;
-    return VALID_TABS.includes(tab) ? { theme: 'aero', nav, tab, notFound: false } : { theme: 'aero', notFound: true };
+    if (!VALID_TABS.includes(tab) || rest.length > 3) return { theme: 'aero', notFound: true };
+    const rawId = rest[2] ? rawParts[rawParts.length - 1] : undefined;
+    return { theme: 'aero', nav, tab, courseId: rawId ? decodeURIComponent(rawId) : undefined, notFound: false };
   }
   return rest.length > 1 ? { theme: 'aero', notFound: true } : { theme: 'aero', nav, notFound: false };
 }
 
 function writeHash(_theme: ThemeId, nav: NavDestination, tab: CourseTab) {
   const next = nav === 'course' ? `#/course/${tab}` : `#/${nav}`;
-  if (window.location.hash !== next) window.location.hash = next;
+  const cur = window.location.hash;
+  // `#/course/chat/<id>` already is `#/course/chat` (the id is added by the course-id sync effect)
+  if (cur !== next && !(nav === 'course' && cur.startsWith(`${next}/`))) window.location.hash = next;
 }
 
 function loadUi(): LocalUiState {
@@ -429,7 +445,16 @@ function loadUi(): LocalUiState {
   };
   try {
     const raw = localStorage.getItem(UI_STORAGE_KEY);
-    if (raw) return { ...base, ...JSON.parse(raw) };
+    if (raw) {
+      const ui: LocalUiState = { ...base, ...JSON.parse(raw) };
+      // Never auto-restart a tour on page load: the step list (guide vs. Aqua Buddy spotlight) is not stored, so a
+      // spotlight left open came back as guide step 1 "Create your first notebook". Offer it as Resume instead.
+      if (ui.tutorialActive) {
+        ui.savedTutorial = ui.savedTutorial ?? { variant: ui.guideVariant, stepIndex: ui.tutorialStepIndex, skippedCount: ui.skippedCount };
+        ui.tutorialActive = false;
+      }
+      return ui;
+    }
   } catch {
     // ignore corrupted storage
   }
@@ -538,7 +563,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [courseTab, setCourseTabState] = useState<CourseTab>(initialRoute.tab ?? 'board');
   const [courses, setCourses] = useState<CourseData[]>([]);
   const [allSources, setAllSources] = useState<CourseFile[]>([]);
-  const [activeCourseId, setActiveCourseId] = useState<string>(initialUi.activeCourseId);
+  const [activeCourseId, setActiveCourseId] = useState<string>(initialRoute.courseId || initialUi.activeCourseId);
   const [newNotebookOpen, setNewNotebookOpenState] = useState(false);
 
   const [preferences, setPreferences] = useState<StudentPreferences>(DEFAULT_PREFERENCES);
@@ -552,7 +577,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const chatAbortRef = useRef<AbortController | null>(null);
   const [feynmanPrefill, setFeynmanPrefill] = useState<string | null>(null);
   const [chatSessions, setChatSessions] = useState<ChatSessionMeta[]>([]);
-  const [activeSessionIdByCourse, setActiveSessionIdByCourse] = useState<Record<string, string>>({});
+  const [activeSessionIdByCourse, setActiveSessionIdByCourse] = useState<Record<string, string>>(
+    {}
+  );
   const [sessionChecklists, setSessionChecklists] = useState<Record<string, SessionChecklistView>>({});
   const [readingDrawerOpen, setReadingDrawerOpen] = useState(false);
   const [activeCitationId, setActiveCitationId] = useState<string | null>(null);
@@ -646,7 +673,10 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Derived views of server events
   const todayStr = ymd(new Date());
-  const planBlocks = [...toPlanBlocks(events, courses), ...draftBlocks];
+  // Chronological inside every day/slot cell (the grid renders in array order)
+  const planBlocks = [...toPlanBlocks(events, courses), ...draftBlocks].sort((a, b) =>
+    a.time24.localeCompare(b.time24)
+  );
   const missedEvents = events.filter(
     (e) => e.status === 'missed' || (e.kind === 'study' && e.status !== 'done' && e.date < todayStr)
   );
@@ -679,6 +709,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       soundEnabled,
       companionTucked,
       pausedSourceIds,
+      activeSessionIdByCourse,
+      planDraft: user ? (draft ? { userId: user.id, draft } : null) : initialUi.planDraft ?? null,
     };
     try {
       localStorage.setItem(UI_STORAGE_KEY, JSON.stringify(ui));
@@ -702,6 +734,9 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     soundEnabled,
     companionTucked,
     pausedSourceIds,
+    activeSessionIdByCourse,
+    draft,
+    user,
   ]);
 
   // ── loading from backend ──
@@ -882,10 +917,21 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (parsed.theme) setTheme(parsed.theme);
       if (parsed.nav) setNavState(parsed.nav);
       if (parsed.tab) setCourseTabState(parsed.tab);
+      if (parsed.courseId) setActiveCourseId(parsed.courseId);
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
+
+  // Keep the open notebook's id in the URL (in place, no extra history entry): reload, a second tab and a
+  // shared link show this notebook instead of whichever one was opened last in another tab.
+  useEffect(() => {
+    if (nav !== 'course' || !activeCourseId || notFoundRoute) return;
+    const want = `#/course/${courseTab}/${encodeURIComponent(activeCourseId)}`;
+    if (window.location.hash !== want) {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${want}`);
+    }
+  }, [nav, courseTab, activeCourseId, notFoundRoute]);
 
   useEffect(() => {
     if (notFoundRoute) {
@@ -1985,6 +2031,33 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [playClick]
   );
 
+  const deleteNote = useCallback(
+    async (noteId: string) => {
+      const course = activeCourse;
+      const note = course?.notes.find((n) => n.id === noteId);
+      if (!course || !note) return;
+      try {
+        await Api.deleteNote(noteId);
+      } catch (err) {
+        showError(err);
+        return;
+      }
+      playClick('click');
+      await reloadCourse(course.id).catch(() => undefined);
+      toast.info(`Deleted “${note.title}”`, {
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            Api.addNote({ title: note.title, text: note.body, course: course.title })
+              .then(() => reloadCourse(course.id))
+              .catch(showError);
+          },
+        },
+      });
+    },
+    [activeCourse, playClick, reloadCourse]
+  );
+
   const saveConceptToNotes = useCallback(
     async (key: string) => {
       const def = concepts[key];
@@ -2395,6 +2468,35 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [patchEvent, playClick, tasks]
   );
 
+  // Once, after the first load: reopen each notebook's last chat and the unapproved week plan from before the reload
+  const restoredAfterReloadRef = useRef(false);
+  useEffect(() => {
+    if (restoredAfterReloadRef.current || !user || loading || !courses.length) return;
+    restoredAfterReloadRef.current = true;
+    const known = new Set(chatSessions.map((s) => s.id));
+    const valid = Object.fromEntries(
+      Object.entries(initialUi.activeSessionIdByCourse ?? {}).filter(
+        ([cid, sid]) => courses.some((c) => c.id === cid) && known.has(sid)
+      )
+    );
+    setActiveSessionIdByCourse(valid);
+    for (const [cid, sid] of Object.entries(valid)) {
+      if (sid === sessionIdFor(cid)) continue; // the default chat is what loadAll already shows
+      Api.chatHistory(sid)
+        .then((h) => {
+          const mapped = toHistory(h.messages || [], conceptTerms());
+          setCourses((prev) => prev.map((c) => (c.id === cid ? { ...c, messages: mapped } : c)));
+        })
+        .catch(() => undefined);
+    }
+    const saved = initialUi.planDraft;
+    if (saved && saved.userId === user.id && !draft) {
+      setDraft(saved.draft);
+      setDraftBlocks(toDraftBlocks(saved.draft.items, courses));
+      setPlanDraftState('reviewing');
+    }
+  }, [chatSessions, conceptTerms, courses, draft, initialUi, loading, user]);
+
   const startPlanDraft = useCallback(
     (opts?: { notebook_ids?: string[]; reschedule_event_ids?: string[]; note?: string }) => {
       playClick('click');
@@ -2639,9 +2741,29 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     async (code: string) => {
       try {
         const res = await Api.joinGroup(code.trim());
+        if (res.already_member) {
+          toast.info(`You're already in “${res.name}”.`);
+          return true;
+        }
         playClick('success');
         await reloadCommunity();
-        toast.success(`Joined “${res.name}” (${res.member_count} members)`);
+        toast.success(`Joined “${res.name}” (${res.member_count} ${res.member_count === 1 ? 'member' : 'members'})`);
+        return true;
+      } catch (err) {
+        showError(err);
+        return false;
+      }
+    },
+    [playClick, reloadCommunity]
+  );
+
+  const leaveStudyGroup = useCallback(
+    async (groupId: string, name = 'the group') => {
+      try {
+        await Api.leaveGroup(groupId);
+        playClick('click');
+        await reloadCommunity();
+        toast.success(`Left “${name}”.`);
         return true;
       } catch (err) {
         showError(err);
@@ -2765,6 +2887,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         saveConceptToNotes,
         walkThroughConcept,
         addCustomNote,
+        deleteNote,
         quizAnswersByCourse,
         quizSubmittedByCourse,
         setQuizAnswer,
@@ -2836,6 +2959,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         saveSharedNote,
         createStudyGroup,
         joinStudyGroup,
+        leaveStudyGroup,
         shareOwnNote,
         deleteOwnShare,
         reducedMotion,

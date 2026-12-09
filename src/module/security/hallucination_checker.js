@@ -400,7 +400,9 @@ export function verifyAssistantReply({
     };
   }
 
-  const proseText = stripFencedCode(raw);
+  // Models often write "sample‑lecture.pdf" with a non-breaking hyphen (U+2011); read every dash as '-' so the
+  // file name is not cut to "lecture.pdf" and flagged as a fabricated source (B-10)
+  const proseText = stripFencedCode(raw).replace(/[‐-―−]/g, '-');
   const proseNoUrls = stripUrls(proseText);
   const flags = [];
 
