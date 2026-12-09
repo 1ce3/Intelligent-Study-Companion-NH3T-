@@ -110,9 +110,16 @@ const CompanionSheetDialog: React.FC<CompanionSheetProps> = ({
     'study-tools': false,
     'planning-progress': false,
   });
+  const openerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    if (!open) setConfirmSignOut(false);
+    if (open) {
+      if (document.activeElement instanceof HTMLElement && !document.activeElement.closest('[data-modal-layer="true"]')) {
+        openerRef.current = document.activeElement;
+      }
+    } else {
+      setConfirmSignOut(false);
+    }
   }, [open]);
 
   const tc = getThemeClasses(activeTheme);
@@ -159,6 +166,19 @@ const CompanionSheetDialog: React.FC<CompanionSheetProps> = ({
         <Dialog.Content
           data-modal-layer="true"
           data-companion-sheet="true"
+          onCloseAutoFocus={(e) => {
+            const opener = openerRef.current;
+            if (opener && opener.isConnected) {
+              e.preventDefault();
+              opener.focus();
+              return;
+            }
+            const fallback = document.querySelector<HTMLElement>('[data-companion-trigger="true"]');
+            if (fallback) {
+              e.preventDefault();
+              fallback.focus();
+            }
+          }}
           className="fixed right-0 top-0 bottom-0 z-[79] w-full max-w-sm flex flex-col bg-[#effaff]/96 backdrop-blur-xl border-l-2 border-[#75c5ed] shadow-2xl text-[#0a2538] focus:outline-none"
         >
           {/* Fixed Sheet Header with Visible × Close */}
@@ -1048,6 +1068,7 @@ export const CompanionOverlay: React.FC = () => {
         {tucked ? (
           <button
             type="button"
+            data-companion-trigger="true"
             tabIndex={shouldYield ? -1 : undefined}
             aria-expanded={menuOpen && !shouldYield}
             aria-label={`Open ${meta.name} companion help and reminders (tucked)`}
@@ -1080,6 +1101,7 @@ export const CompanionOverlay: React.FC = () => {
           <div className="aero-dock rounded-full p-1 flex items-center gap-0.5">
             <button
               type="button"
+              data-companion-trigger="true"
               tabIndex={shouldYield ? -1 : undefined}
               aria-expanded={menuOpen && !shouldYield}
               aria-label={`Open ${meta.name} companion help and reminders`}
@@ -1119,6 +1141,9 @@ export const CompanionOverlay: React.FC = () => {
                 playClick('click');
                 setMenuOpen(false);
                 setTucked(true);
+                window.requestAnimationFrame(() => {
+                  document.querySelector<HTMLElement>('[data-companion-trigger="true"]')?.focus();
+                });
               }}
               aria-label={`Tuck ${meta.name} to right edge`}
               title="Tuck to right edge"

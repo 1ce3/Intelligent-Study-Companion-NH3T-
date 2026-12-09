@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import {
   BookmarkPlus,
   Check,
@@ -43,6 +43,22 @@ export const StudyGroupView: React.FC = () => {
 
   const [courseFilter, setCourseFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const communityTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const COMMUNITY_TABS: Array<'notes' | 'groups'> = ['notes', 'groups'];
+
+  const handleCommunityTabKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') nextIdx = (idx + 1) % COMMUNITY_TABS.length;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp')
+      nextIdx = (idx - 1 + COMMUNITY_TABS.length) % COMMUNITY_TABS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = COMMUNITY_TABS.length - 1;
+    if (nextIdx !== null) {
+      e.preventDefault();
+      setTab(COMMUNITY_TABS[nextIdx]);
+      communityTabRefs.current[nextIdx]?.focus();
+    }
+  };
 
   const tc = getThemeClasses(activeTheme);
 
@@ -121,19 +137,29 @@ export const StudyGroupView: React.FC = () => {
         </div>
         <div className="flex items-center gap-1.5 shrink-0" role="tablist" aria-label="Community sections">
           <button
+            ref={(el) => {
+              communityTabRefs.current[0] = el;
+            }}
             type="button"
             role="tab"
             aria-selected={tab === 'notes'}
+            tabIndex={tab === 'notes' ? 0 : -1}
             onClick={() => setTab('notes')}
+            onKeyDown={(e) => handleCommunityTabKeyDown(e, 0)}
             className={`px-4 py-2 text-xs sm:text-sm font-bold cursor-pointer ${tab === 'notes' ? tc.btnPrimary : tc.btnSecondary}`}
           >
             Shared Notes
           </button>
           <button
+            ref={(el) => {
+              communityTabRefs.current[1] = el;
+            }}
             type="button"
             role="tab"
             aria-selected={tab === 'groups'}
+            tabIndex={tab === 'groups' ? 0 : -1}
             onClick={() => setTab('groups')}
+            onKeyDown={(e) => handleCommunityTabKeyDown(e, 1)}
             className={`px-4 py-2 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer ${tab === 'groups' ? tc.btnPrimary : tc.btnSecondary}`}
           >
             <Users size={14} aria-hidden="true" />

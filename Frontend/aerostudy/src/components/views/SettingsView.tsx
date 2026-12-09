@@ -134,16 +134,23 @@ export const SettingsView: React.FC = () => {
 
   const modeRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const flavorRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const languageRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const confidenceRefs = useRef<Record<string, Array<HTMLButtonElement | null>>>({});
 
   const tc = getThemeClasses(activeTheme);
 
   const handleModeKeyDown = (e: React.KeyboardEvent, idx: number) => {
-    if (!['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(e.key)) return;
-    e.preventDefault();
-    const nextIdx = (idx + 1) % REPLY_MODES.length;
-    updatePreferences({ study: { ...preferences.study, default_mode: REPLY_MODES[nextIdx].id } });
-    modeRefs.current[nextIdx]?.focus();
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') nextIdx = (idx + 1) % REPLY_MODES.length;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp')
+      nextIdx = (idx - 1 + REPLY_MODES.length) % REPLY_MODES.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = REPLY_MODES.length - 1;
+    if (nextIdx !== null) {
+      e.preventDefault();
+      updatePreferences({ study: { ...preferences.study, default_mode: REPLY_MODES[nextIdx].id } });
+      modeRefs.current[nextIdx]?.focus();
+    }
   };
 
   const handleFlavorKeyDown = (e: React.KeyboardEvent, idx: number) => {
@@ -151,6 +158,8 @@ export const SettingsView: React.FC = () => {
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') nextIdx = (idx + 1) % EXPLANATION_FLAVORS.length;
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp')
       nextIdx = (idx - 1 + EXPLANATION_FLAVORS.length) % EXPLANATION_FLAVORS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = EXPLANATION_FLAVORS.length - 1;
     if (nextIdx !== null) {
       e.preventDefault();
       updatePreferences({
@@ -160,10 +169,28 @@ export const SettingsView: React.FC = () => {
     }
   };
 
+  const handleLanguageKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') nextIdx = (idx + 1) % LANGUAGE_OPTIONS.length;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp')
+      nextIdx = (idx - 1 + LANGUAGE_OPTIONS.length) % LANGUAGE_OPTIONS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = LANGUAGE_OPTIONS.length - 1;
+    if (nextIdx !== null) {
+      e.preventDefault();
+      updatePreferences({
+        profile: { ...preferences.profile, language: LANGUAGE_OPTIONS[nextIdx].id },
+      });
+      languageRefs.current[nextIdx]?.focus();
+    }
+  };
+
   const handleConfidenceKeyDown = (e: React.KeyboardEvent, courseTitle: string, currentVal: number) => {
     let nextVal: number | null = null;
     if (e.key === 'ArrowRight' || e.key === 'ArrowUp') nextVal = Math.min(5, currentVal + 1);
     else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') nextVal = Math.max(1, currentVal - 1);
+    else if (e.key === 'Home') nextVal = 1;
+    else if (e.key === 'End') nextVal = 5;
     if (nextVal !== null && nextVal !== currentVal) {
       e.preventDefault();
       updatePreferences({ confidence: { ...preferences.confidence, [courseTitle]: nextVal } });
@@ -284,17 +311,23 @@ export const SettingsView: React.FC = () => {
             <span>Study &amp; AI response language</span>
           </p>
           <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Study language">
-            {LANGUAGE_OPTIONS.map((opt) => {
-              const active = (preferences.profile.language || 'auto') === opt.id;
+            {LANGUAGE_OPTIONS.map((opt, idx) => {
+              const currentLang = preferences.profile.language || 'auto';
+              const active = currentLang === opt.id;
               return (
                 <button
                   key={opt.id}
+                  ref={(el) => {
+                    languageRefs.current[idx] = el;
+                  }}
                   type="button"
                   role="radio"
                   aria-checked={active}
+                  tabIndex={active ? 0 : -1}
                   onClick={() =>
                     updatePreferences({ profile: { ...preferences.profile, language: opt.id } })
                   }
+                  onKeyDown={(e) => handleLanguageKeyDown(e, idx)}
                   className={`hit-target px-4 py-2 text-xs sm:text-sm font-bold cursor-pointer ${
                     active ? tc.btnPrimary : tc.btnSecondary
                   }`}

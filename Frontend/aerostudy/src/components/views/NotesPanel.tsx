@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Plus,
   Bookmark,
@@ -44,6 +44,7 @@ export const NotesPanel: React.FC = () => {
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const noteTitleRef = useRef<HTMLInputElement | null>(null);
 
   const toggleExpand = (id: string) => {
     playClick('click');
@@ -100,6 +101,8 @@ export const NotesPanel: React.FC = () => {
     addCustomNote(title, body);
     setTitle('');
     setBody('');
+    // Keep keyboard focus inside the form rather than letting it drop to <body> when submit disables (C-02/C-22)
+    window.requestAnimationFrame(() => noteTitleRef.current?.focus());
   };
 
   const kindIcon = (kind: FilterKind) => {
@@ -280,6 +283,7 @@ export const NotesPanel: React.FC = () => {
             Headline or key concept
           </label>
           <input
+            ref={noteTitleRef}
             id="note-title"
             type="text"
             value={title}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { Plus, Menu, X } from 'lucide-react';
 import { useStudy, type NavDestination } from '../context/StudyContext';
@@ -22,6 +22,7 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
   const {
     nav,
     setNav,
+    activeCourse,
     setNewNotebookOpen,
     advanceTutorialIfStep,
     reducedMotion,
@@ -32,6 +33,45 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
   } = useStudy();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const mobileMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const prevRouteKeyRef = useRef<string | null>(null);
+
+  // Item #26 (C-13): Escape closes the mobile/zoomed navigation menu and returns focus to its toggle
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMobileMenuOpen(false);
+        mobileMenuBtnRef.current?.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [mobileMenuOpen]);
+
+  // Item #26 (C-22): Move focus to the new page's h1 (tabIndex=-1) after a route change
+  const routeKey = `${nav}:${nav === 'course' ? activeCourse?.id || '' : ''}`;
+  useEffect(() => {
+    if (!user) {
+      prevRouteKeyRef.current = null;
+      return;
+    }
+    if (prevRouteKeyRef.current === null) {
+      prevRouteKeyRef.current = routeKey;
+      return;
+    }
+    if (prevRouteKeyRef.current === routeKey) return;
+    prevRouteKeyRef.current = routeKey;
+    const raf = window.requestAnimationFrame(() => {
+      const h1 = document.querySelector<HTMLElement>('#main-content h1');
+      if (h1) {
+        if (!h1.hasAttribute('tabindex')) h1.setAttribute('tabindex', '-1');
+        h1.focus({ preventScroll: true });
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [routeKey, user]);
 
   const displayName = preferences.profile.display_name || user?.display_name || 'Student';
   const initials = displayName
@@ -97,6 +137,7 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
               {/* Brand + Mobile Menu Button */}
               <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
                 <button
+                  ref={mobileMenuBtnRef}
                   type="button"
                   onClick={() => {
                     playClick('click');

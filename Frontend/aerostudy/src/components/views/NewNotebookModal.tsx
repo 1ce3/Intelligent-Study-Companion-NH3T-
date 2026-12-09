@@ -27,11 +27,17 @@ export const NewNotebookModal: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState('');
   const [duplicateId, setDuplicateId] = useState<string | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const createdNavRef = useRef(false);
 
   const tc = getThemeClasses(activeTheme);
 
   useEffect(() => {
     if (newNotebookOpen) {
+      if (document.activeElement instanceof HTMLElement && !document.activeElement.closest('[data-modal-layer="true"]')) {
+        openerRef.current = document.activeElement;
+      }
+      createdNavRef.current = false;
       setErrorMsg('');
       setDuplicateId(null);
     }
@@ -59,6 +65,7 @@ export const NewNotebookModal: React.FC = () => {
     }
     if (result.status !== 'created') return;   // the server refused it; the error toast says why and the form keeps the input
 
+    createdNavRef.current = true;
     setName('');
     setGoal('');
   };
@@ -82,6 +89,17 @@ export const NewNotebookModal: React.FC = () => {
         <Dialog.Content
           data-tour="new-notebook-form"
           data-modal-layer="true"
+          onCloseAutoFocus={(e) => {
+            if (createdNavRef.current) {
+              e.preventDefault();
+              return;
+            }
+            const opener = openerRef.current;
+            if (opener && opener.isConnected) {
+              e.preventDefault();
+              opener.focus();
+            }
+          }}
           onInteractOutside={(e) => {
             if (tutorialActive) e.preventDefault();
           }}

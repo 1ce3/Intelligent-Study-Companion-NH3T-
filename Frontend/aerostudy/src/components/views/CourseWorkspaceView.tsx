@@ -43,6 +43,7 @@ export const CourseWorkspaceView: React.FC = () => {
   const [editGoal, setEditGoal] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [savingMeta, setSavingMeta] = useState(false);
+  const editOpenerRef = useRef<HTMLElement | null>(null);
 
   const updateTabScrollCues = () => {
     const el = tabStripRef.current;
@@ -84,6 +85,9 @@ export const CourseWorkspaceView: React.FC = () => {
 
   const openEdit = () => {
     if (!activeCourse) return;
+    if (document.activeElement instanceof HTMLElement) {
+      editOpenerRef.current = document.activeElement;
+    }
     playClick('pop');
     setEditName(activeCourse.title);
     setEditGoal(activeCourse.goal || '');
@@ -161,6 +165,13 @@ export const CourseWorkspaceView: React.FC = () => {
         <Dialog.Overlay className="fixed inset-0 z-[78] bg-black/40 backdrop-blur-[2px]" />
         <Dialog.Content
           data-modal-layer="true"
+          onCloseAutoFocus={(e) => {
+            const opener = editOpenerRef.current;
+            if (opener && opener.isConnected) {
+              e.preventDefault();
+              opener.focus();
+            }
+          }}
           className={`fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-[79] w-[calc(100vw-2rem)] max-w-md focus:outline-none ${tc.card} p-6`}
         >
           <form onSubmit={handleSaveMeta} className="space-y-4">
@@ -312,8 +323,6 @@ export const CourseWorkspaceView: React.FC = () => {
             <div className="relative">
               <div
                 ref={tabStripRef}
-                role="tablist"
-                aria-label="Switch study tool"
                 data-tour="course-module-tabs"
                 className="aero-dock rounded-full lg:rounded-3xl p-1.5 flex flex-nowrap items-center lg:items-stretch lg:flex-col gap-1 overflow-x-auto no-scrollbar"
               >
@@ -335,43 +344,49 @@ export const CourseWorkspaceView: React.FC = () => {
                   className="hidden lg:block h-px bg-[#89cef0]/60 my-1"
                   aria-hidden="true"
                 />
-                {TOOL_TABS.map((tab, idx) => {
-                  const isActive = courseTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      ref={(el) => {
-                        tabRefs.current[idx] = el;
-                      }}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      tabIndex={isActive ? 0 : -1}
-                      data-tour={
-                        tab.id === 'map'
-                          ? 'graph-tab'
-                          : tab.id === 'quiz'
-                          ? 'quiz-cards-tabs'
-                          : tab.id === 'bookmarks'
-                          ? 'bookmarks-tab'
-                          : undefined
-                      }
-                      onClick={() => setCourseTab(tab.id)}
-                      onKeyDown={(e) => handleKeyDownForList(e, idx, TOOL_TABS)}
-                      className={`px-2.5 sm:px-3 lg:px-3.5 py-1.5 sm:py-2 lg:py-2.5 rounded-full text-xs lg:text-sm font-bold inline-flex items-center justify-between gap-1.5 lg:gap-2 whitespace-nowrap shrink-0 cursor-pointer transition ${
-                        isActive ? 'aero-btn-primary' : 'text-[#0b3c5d] hover:bg-white/70'
-                      }`}
-                    >
-                      <span className="inline-flex items-center gap-1.5 lg:gap-2">
-                        <ThemeIcon theme="aero" name={tab.icon} size={15} />
-                        <span>{tab.label}</span>
-                      </span>
-                      {tab.id === 'bookmarks' && (
-                        <span className="text-[11px] opacity-80 tabular-nums">{courseBookmarkCount}</span>
-                      )}
-                    </button>
-                  );
-                })}
+                <div
+                  role="tablist"
+                  aria-label="Switch study tool"
+                  className="flex flex-nowrap items-center lg:items-stretch lg:flex-col gap-1"
+                >
+                  {TOOL_TABS.map((tab, idx) => {
+                    const isActive = courseTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        ref={(el) => {
+                          tabRefs.current[idx] = el;
+                        }}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        tabIndex={isActive ? 0 : -1}
+                        data-tour={
+                          tab.id === 'map'
+                            ? 'graph-tab'
+                            : tab.id === 'quiz'
+                            ? 'quiz-cards-tabs'
+                            : tab.id === 'bookmarks'
+                            ? 'bookmarks-tab'
+                            : undefined
+                        }
+                        onClick={() => setCourseTab(tab.id)}
+                        onKeyDown={(e) => handleKeyDownForList(e, idx, TOOL_TABS)}
+                        className={`px-2.5 sm:px-3 lg:px-3.5 py-1.5 sm:py-2 lg:py-2.5 rounded-full text-xs lg:text-sm font-bold inline-flex items-center justify-between gap-1.5 lg:gap-2 whitespace-nowrap shrink-0 cursor-pointer transition ${
+                          isActive ? 'aero-btn-primary' : 'text-[#0b3c5d] hover:bg-white/70'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-1.5 lg:gap-2">
+                          <ThemeIcon theme="aero" name={tab.icon} size={15} />
+                          <span>{tab.label}</span>
+                        </span>
+                        {tab.id === 'bookmarks' && (
+                          <span className="text-[11px] opacity-80 tabular-nums">{courseBookmarkCount}</span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Overflow cues on narrow viewports so Graph & Bookmarks stay discoverable */}
