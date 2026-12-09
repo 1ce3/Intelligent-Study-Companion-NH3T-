@@ -250,7 +250,7 @@ export function createPostgresStorage({ connectionString, embeddingDim = 1536, p
      */
     async getSessionMessages(sessionId, userId, limit = 20) {
       const rows = await query(
-        `SELECT m.message_id, m.session_id, m.role, m.content, m.tool_calls, m.tool_call_id, m.tokens_used, m.created_at
+        `SELECT m.message_id, m.session_id, m.role, m.content, m.tool_calls, m.tool_call_id, m.tokens_used, m.created_at, m.meta
          FROM chat_messages m
          JOIN chat_sessions s ON s.session_id = m.session_id
          WHERE m.session_id = $1 AND s.user_id = $3::uuid   -- only the owner may read a session

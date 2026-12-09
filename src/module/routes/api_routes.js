@@ -2212,13 +2212,29 @@ export function createApiRouter({
       const rawMsgs = storage && typeof storage.getSessionMessages === 'function'
         ? await storage.getSessionMessages(chatId, uid, 100)
         : [];
+      // Terms the student marked "not a concept" stay hidden on old replies too.
+      const hiddenTerms = typeof featureStore.getSuppressedConceptTerms === 'function'
+        ? await featureStore.getSuppressedConceptTerms(uid).catch(() => new Set())
+        : new Set();
       const messages = (Array.isArray(rawMsgs) ? rawMsgs : [])
         .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && m.content)
-        .map((m) => ({
-          role: m.role,
-          text: m.content,
-          created_at: m.created_at || null,
-        }));
+        .map((m) => {
+          const meta = m.meta && typeof m.meta === 'object' ? m.meta : null;
+          return {
+            role: m.role,
+            text: m.content,
+            created_at: m.created_at || null,
+            // Saved with the reply so citations, concept chips and the grounding badge survive a reload.
+            ...(m.role === 'assistant' && meta ? {
+              meta: {
+                citations: meta.citations || [],
+                concepts: (meta.concepts || []).filter((c) => !hiddenTerms.has(String(c.term || '').toLowerCase())),
+                verification: meta.verification || null,
+                route: meta.route ? { route: meta.route, model: meta.model || '', provider: meta.provider, fallback_used: Boolean(meta.fallback_used) } : null,
+              },
+            } : {}),
+          };
+        });
       sendJson(res, 200, { id: meta.id, title: meta.title, folder: meta.folder, updated: meta.updated, messages });
       return true;
     }

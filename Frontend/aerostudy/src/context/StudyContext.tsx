@@ -148,6 +148,8 @@ interface LocalUiState {
   largeText?: boolean;
   soundEnabled?: boolean;
   companionTucked?: boolean;
+  /** Sources the student switched off for Study Chat; kept across reloads. */
+  pausedSourceIds?: string[];
 }
 
 interface StudyContextValue {
@@ -482,7 +484,10 @@ async function loadCourse(
   return toCourseData(c, {
     lessons: roadmap.lessons || [],
     scheduleStatus: roadmap.schedule_status ?? null,
-    files: mine.map((s, i) => toFile(s, contents[i])),
+    files: (() => {
+      const paused = new Set(loadUi().pausedSourceIds || []);
+      return mine.map((s, i) => ({ ...toFile(s, contents[i]), enabled: !paused.has(s.id) }));
+    })(),
     notes,
     flashcards,
     quiz: notes.length >= 2 || mine.length > 0 ? mcqItems : [],
@@ -553,6 +558,29 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [activeCitationId, setActiveCitationId] = useState<string | null>(null);
   const [concepts, setConcepts] = useState<Record<string, ConceptDefinition>>(CONCEPTS);
   const [citations, setCitations] = useState<Record<string, CitationRef>>({});
+  // Replies restored from history bring their citations and concept definitions along; register them so
+  // citation chips open the right page and concept chips render as popovers again.
+  useEffect(() => {
+    const restored = courses.flatMap((c) => c.messages.flatMap((m) => m.citationRefs || []));
+    if (restored.length) {
+      setCitations((prev) => {
+        const missing = restored.filter((r) => !prev[r.id]);
+        return missing.length ? { ...prev, ...Object.fromEntries(missing.map((r) => [r.id, r])) } : prev;
+      });
+    }
+    const defs = courses.flatMap((c) =>
+      c.messages.flatMap((m) => (m.conceptDefs || []).map((d) => ({ ...d, courseId: c.id })))
+    );
+    if (defs.length) {
+      setConcepts((prev) => {
+        const missing = defs.filter((d) => !prev[conceptKey(d.term)]);
+        if (!missing.length) return prev;
+        const next = { ...prev };
+        for (const d of missing) next[conceptKey(d.term)] = { term: d.term, summary: d.summary, example: '', courseId: d.courseId };
+        return next;
+      });
+    }
+  }, [courses]);
 
   // Bookmarks & Flashcards SM-2
   const [bookmarks, setBookmarks] = useState<BookmarkView[]>([]);
@@ -603,6 +631,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [largeText, setLargeText] = useState<boolean>(() => Boolean(initialUi.largeText));
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => Boolean(initialUi.soundEnabled));
   const [companionTucked, setCompanionTucked] = useState<boolean>(() => Boolean(initialUi.companionTucked));
+  const [pausedSourceIds, setPausedSourceIds] = useState<string[]>(() => initialUi.pausedSourceIds || []);
 
   const activeTheme = theme;
   const activeCourse = courses.find((c) => c.id === activeCourseId) ?? (courses.length > 0 ? courses[0] : null);
@@ -649,6 +678,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       largeText,
       soundEnabled,
       companionTucked,
+      pausedSourceIds,
     };
     try {
       localStorage.setItem(UI_STORAGE_KEY, JSON.stringify(ui));
@@ -671,6 +701,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     largeText,
     soundEnabled,
     companionTucked,
+    pausedSourceIds,
   ]);
 
   // ── loading from backend ──
@@ -1866,14 +1897,19 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const toggleCourseFile = useCallback(
     (fileId: string) => {
       if (!activeCourse) return;
+      const file = activeCourse.files.find((f) => f.id === fileId);
+      if (!file) return;
+      const nowEnabled = !file.enabled;
       playClick('click');
       setCourses((prev) =>
         prev.map((c) =>
           c.id === activeCourse.id
-            ? { ...c, files: c.files.map((f) => (f.id === fileId ? { ...f, enabled: !f.enabled } : f)) }
+            ? { ...c, files: c.files.map((f) => (f.id === fileId ? { ...f, enabled: nowEnabled } : f)) }
             : c
         )
       );
+      setPausedSourceIds((prev) => (nowEnabled ? prev.filter((id) => id !== fileId) : [...new Set([...prev, fileId])]));
+      toast(nowEnabled ? `Study Chat will use ${file.title} again` : `Paused: Study Chat won’t use ${file.title}`);
     },
     [activeCourse, playClick]
   );

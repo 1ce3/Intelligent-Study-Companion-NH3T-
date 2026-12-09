@@ -129,6 +129,23 @@ export function verifyPracticeQuizPayload(rawQuestions = []) {
   };
 }
 
+/** True when the reply cites "file.pdf, p. N" (or "page N") for a page that was actually retrieved. */
+export function citesRetrievedPage(proseNoUrls = '', retrievedChunks = []) {
+  const pagesByFile = new Map();
+  for (const c of retrievedChunks) {
+    const file = String(c.file || c.file_name || '').trim().toLowerCase();
+    const page = Number(c.page ?? c.page_number ?? NaN);
+    if (!file || !Number.isFinite(page)) continue;
+    if (!pagesByFile.has(file)) pagesByFile.set(file, new Set());
+    pagesByFile.get(file).add(page);
+  }
+  const re = /\b([A-Za-z0-9][A-Za-z0-9._-]{1,80}\.(?:pdf|txt|md|markdown|docx|pptx|csv|tex))\*?\s*(?:,|\(|:)?\s*(?:pages?|pp?\.?|trang)\s*(\d+)/gi;
+  for (const m of String(proseNoUrls).matchAll(re)) {
+    if (pagesByFile.get(m[1].toLowerCase())?.has(Number(m[2]))) return true;
+  }
+  return false;
+}
+
 /**
  * Layer 2: Checks cited filenames and page numbers against retrieved RAG chunks & known notebook files.
  */
@@ -408,7 +425,8 @@ export function verifyAssistantReply({
   let status = 'verified';
   if (hasWarning) {
     status = 'warning';
-  } else if (ragCalled && retrievedChunks.length > 0 && (crossLanguage || (groundingScore !== null && groundingScore < 0.6))) {
+  } else if (ragCalled && retrievedChunks.length > 0 && (crossLanguage || (groundingScore !== null && groundingScore < (citesRetrievedPage(proseNoUrls, retrievedChunks) ? 0.35 : 0.6)))) {
+    // A paraphrase that cites a page we actually retrieved is grounded even with lower word overlap.
     status = 'partial';
   }
 

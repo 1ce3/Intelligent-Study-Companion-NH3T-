@@ -381,7 +381,7 @@ export const NotebookBoardPanel: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className={`${tc.heading} text-xl flex items-center gap-2`}>
           <Sparkles size={19} aria-hidden="true" />
-          What do you want to work on in {activeCourse.code}?
+          What do you want to work on in {activeCourse.title}?
         </h2>
         {activeCourse.goal && (
           <span className={`${tc.badgeSuccess} px-3 py-1 text-xs`}>Goal: {activeCourse.goal}</span>

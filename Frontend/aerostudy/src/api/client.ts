@@ -609,6 +609,17 @@ export interface ChatGoalReachedPacket {
   banner_message: string;
   draft_summary: BeSessionPlan['draft_summary'];
 }
+/** A saved chat message; assistant replies carry what the UI needs to redraw them after reload. */
+export interface BeHistoryMessage {
+  role: 'user' | 'assistant';
+  text: string;
+  meta?: {
+    citations: ChatCitation[];
+    concepts: { term: string; short_explanation?: string }[];
+    verification: ChatHallucinationPacket | null;
+    route: ChatRouteInfo | null;
+  };
+}
 export interface ChatRouteInfo {
   route: string;
   model: string;
@@ -938,7 +949,7 @@ export const Api = {
   chat,
   chats: () => request<BeChatMeta[]>('GET', '/api/chats'),
   chatHistory: (sessionId: string) =>
-    request<{ id: string; title: string; folder: string | null; messages: { role: 'user' | 'assistant'; text: string }[] }>(
+    request<{ id: string; title: string; folder: string | null; messages: BeHistoryMessage[] }>(
       'GET',
       `/api/chats/${enc(sessionId)}`
     ),

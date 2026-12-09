@@ -68,7 +68,7 @@ export const FlashcardsPanel: React.FC = () => {
   if (allCards.length === 0) {
     return (
       <div data-tour="flashcards-workspace" className={`${tc.card} max-w-xl mx-auto p-8 text-center space-y-4`}>
-        <h2 className={`${tc.heading} text-2xl`}>No flashcards in {activeCourse.code} yet</h2>
+        <h2 className={`${tc.heading} text-2xl`}>No flashcards in {activeCourse.title} yet</h2>
         <p className={`text-sm sm:text-base ${tc.muted} leading-relaxed`}>
           Ask Study Chat to generate spaced-repetition flashcards from your class notes or uploaded handouts.
         </p>

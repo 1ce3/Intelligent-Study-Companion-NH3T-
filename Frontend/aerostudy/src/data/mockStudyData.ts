@@ -123,6 +123,10 @@ export interface ChatMessage {
   inlineRoadmap?: { topic: string; nodes: { title: string; week_number?: number; status?: string }[] } | null;
   inlineDotMap?: { topic: string; nodes: { id: string; title: string }[]; edges: { fromNode: string; toNode: string }[] } | null;
   routeInfo?: { route: string; model: string; fallback_used?: boolean } | null;
+  /** Citations restored from chat history; merged into the citations map so the chips stay clickable. */
+  citationRefs?: CitationRef[];
+  /** Concept definitions restored from chat history; registered so the chips render as popovers again. */
+  conceptDefs?: { term: string; summary: string }[];
 }
 
 export interface CourseFile {
@@ -423,7 +427,8 @@ export function deriveCourseCode(name: string): string {
   const words = clean.split(/\s+/).filter(Boolean);
   if (words.length >= 2) {
     const letters = words
-      .map((w) => w.replace(/[^a-zA-Z]/g, '')[0])
+      // Fold diacritics first so "Đạo hàm" gives D (not the next plain letter).
+      .map((w) => w.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'D').replace(/[^a-zA-Z]/g, '')[0])
       .filter(Boolean)
       .join('')
       .toUpperCase()

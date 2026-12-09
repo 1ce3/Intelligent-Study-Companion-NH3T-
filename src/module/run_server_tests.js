@@ -236,3 +236,46 @@ test('Chat runs as the signed-in user; guests are limited to General', async () 
     assert.equal((await chat(appUrl, 'sess_guest2', { message: 'hello' })).res.status, 200); // General is fine
   }, { storage });
 });
+
+test('Server: saved replies keep their route meta in /api/chats/:id, and concurrent questions stay in order (B-01, B-05)', async () => {
+  await withStack(async ({ appUrl }) => {
+    const cookie = await signUp(appUrl, `order_${Date.now()}@example.test`);
+    const h = { cookie };
+    const made = await fetch(`${appUrl}/api/courses`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...h }, body: JSON.stringify({ name: 'Physics 101' }) });
+    assert.equal(made.status, 201);
+    // Fired together: the second turn must wait, so history alternates question/answer.
+    await Promise.all([
+      chat(appUrl, 'sess_order', { message: 'first q', course_tag: 'Physics 101' }, h),
+      chat(appUrl, 'sess_order', { message: 'second q', course_tag: 'Physics 101' }, h),
+    ]);
+    const hist = await (await fetch(`${appUrl}/api/chats/sess_order`, { headers: h })).json();
+    assert.deepEqual(hist.messages.map((m) => m.role), ['user', 'assistant', 'user', 'assistant']);
+    assert.equal(hist.messages[1].text, `Echo: ${hist.messages[0].text}`);
+    assert.equal(hist.messages[3].text, `Echo: ${hist.messages[2].text}`);
+    for (const m of hist.messages.filter((x) => x.role === 'assistant')) {
+      assert.ok(m.meta.route?.route, 'route meta saved with the reply');
+      assert.ok(Array.isArray(m.meta.citations) && Array.isArray(m.meta.concepts));
+    }
+  });
+});
+
+test('replyDecorations keeps citations, concepts and the grounding check from a turn (B-01)', async () => {
+  const { replyDecorations } = await import('./server.js');
+  const d = replyDecorations([
+    { type: 'tool_end', data: { tool_name: 'cite_sources', status: 'success', result: { citations: [{ source: 'a.pdf', source_id: 's1', page: 2, quote: 'q' }] } } },
+    { type: 'ui_widget', data: { widget_type: 'concept_highlights', concepts: [{ term: 'inertia', short_explanation: 'x', score: 1 }] } },
+    { type: 'done', data: { verification: { status: 'verified' } } },
+  ]);
+  assert.deepEqual(d.citations, [{ source: 'a.pdf', source_id: 's1', page: 2, quote: 'q' }]);
+  assert.deepEqual(d.concepts, [{ term: 'inertia', short_explanation: 'x' }]);
+  assert.equal(d.verification.status, 'verified');
+});
+
+test('citesRetrievedPage: only pages that were really retrieved count as a grounded citation (B-10)', async () => {
+  const { citesRetrievedPage } = await import('./security/hallucination_checker.js');
+  const chunks = [{ file: 'sample-lecture.pdf', page: 2 }];
+  assert.equal(citesRetrievedPage('Abstraction hides detail (*sample-lecture.pdf*, p. 2).', chunks), true);
+  assert.equal(citesRetrievedPage('theo sample-lecture.pdf, trang 2', chunks), true);
+  assert.equal(citesRetrievedPage('see sample-lecture.pdf p. 9', chunks), false);
+  assert.equal(citesRetrievedPage('no citation here', chunks), false);
+});
