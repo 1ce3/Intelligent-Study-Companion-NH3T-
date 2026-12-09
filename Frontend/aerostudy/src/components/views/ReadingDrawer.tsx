@@ -15,6 +15,10 @@ import {
   ChevronRight,
   ZoomIn,
   ZoomOut,
+  ScanText,
+  Loader2,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
 import { getThemeClasses } from '../../utils/themeTokens';
@@ -40,6 +44,8 @@ const PdfPageViewer: React.FC<{
   const [pdfZoom, setPdfZoom] = useState(100);
   const [ocr, setOcr] = useState<{ page: number; text: string; cached: boolean } | null>(null);
   const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrCopied, setOcrCopied] = useState(false);
+  const tc = getThemeClasses('aero');
 
   // Scanned / formula pages have no text layer: render the page sharply off-screen and ask the vision route once.
   const readPageWithOcr = async () => {
@@ -244,20 +250,70 @@ const PdfPageViewer: React.FC<{
       </div>
 
       {/* Logic wired by Claude Code; restyle freely, keep onClick + ocr/ocrBusy usage. */}
-      <div className="flex items-center justify-end">
+      <div
+        data-tour="pdf-ocr-toolbar"
+        className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#bae6fd]/70"
+      >
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#28506b]">
+          <ScanText size={13} className="text-[#0976c4] shrink-0" aria-hidden="true" />
+          <span>Scanned or formula-heavy page?</span>
+        </span>
         <button
           type="button"
           onClick={readPageWithOcr}
           disabled={ocrBusy || loading}
-          className="px-2.5 py-1 rounded-full bg-[#e0f2fe] border border-[#7cc6ec] text-[#0c4a6e] font-bold text-[11px] disabled:opacity-55 cursor-pointer disabled:cursor-not-allowed"
+          className={`${tc.btnPrimary} px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed`}
         >
-          {ocrBusy ? 'Reading page…' : 'Read this page with AI (scanned pages)'}
+          {ocrBusy ? (
+            <Loader2 size={13} className="animate-spin shrink-0" aria-hidden="true" />
+          ) : (
+            <ScanText size={13} className="shrink-0" aria-hidden="true" />
+          )}
+          <span>{ocrBusy ? 'Reading page…' : 'Read this page with AI (scanned pages)'}</span>
         </button>
       </div>
       {ocr && ocr.page === pageNum && (
-        <div className="rounded-xl bg-[#f0f9ff] border border-[#bae6fd] p-2.5 text-xs whitespace-pre-wrap max-h-48 overflow-y-auto">
-          <p className="font-bold mb-1">Page {ocr.page} text{ocr.cached ? ' (saved earlier)' : ''}</p>
-          {ocr.text}
+        <div
+          data-tour="pdf-ocr-result"
+          className="rounded-2xl bg-gradient-to-b from-[#f0f9ff] to-[#e6f5ff] border border-[#7cc6ec] shadow-inner overflow-hidden"
+        >
+          <div className="px-3 py-2 bg-white/75 border-b border-[#bae6fd]/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-[#072236] inline-flex items-center gap-1.5">
+                <ScanText size={13} className="text-[#0976c4]" aria-hidden="true" />
+                Page {ocr.page} text
+              </span>
+              <span className={`${ocr.cached ? tc.badgeSuccess : tc.badgeAccent} px-2 py-0.5 text-[10px]`}>
+                {ocr.cached ? 'Saved earlier' : 'Extracted'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                  void navigator.clipboard.writeText(ocr.text);
+                  setOcrCopied(true);
+                  window.setTimeout(() => setOcrCopied(false), 1800);
+                }
+              }}
+              className={`${tc.btnSecondary} px-2.5 py-0.5 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer`}
+            >
+              {ocrCopied ? (
+                <>
+                  <Check size={11} aria-hidden="true" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy size={11} aria-hidden="true" />
+                  <span>Copy</span>
+                </>
+              )}
+            </button>
+          </div>
+          <div className="p-3 text-xs leading-relaxed text-[#072236] whitespace-pre-wrap max-h-48 overflow-y-auto">
+            {ocr.text}
+          </div>
         </div>
       )}
 
