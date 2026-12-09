@@ -224,7 +224,22 @@ interface StudyContextValue {
   activeChecklist: SessionChecklistView | null;
   updateChecklistStep: (stepId: string, body: { action?: 'confirm' | 'reject'; done?: boolean }) => Promise<void>;
   confirmSessionGoal: (confirmed: boolean, summaryTitle?: string) => Promise<void>;
-  sendMessage: (text: string, overrideMode?: 'direct' | 'coach') => Promise<void>;
+  sendMessage: (
+    text: string,
+    overrideMode?: 'direct' | 'coach',
+    opts?: { model?: string; resend?: boolean }
+  ) => Promise<void>;
+  /** Abort the reply that is currently streaming (no-op when idle). */
+  stopGenerating: () => void;
+  /** Re-ask the latest student message, replacing the last reply; pass a model id (e.g. 'reasoning') to switch route. */
+  retryLastReply: (model?: string) => Promise<void>;
+  /** Rate an auto-highlighted concept; 'not_a_concept' un-highlights it everywhere for this user. */
+  rateConcept: (term: string, rating: 'helpful' | 'not_a_concept') => Promise<void>;
+  /** Jump to Quiz → Feynman Recall with this topic pre-filled. */
+  startFeynmanCheck: (topic: string) => void;
+  /** Topic queued by startFeynmanCheck; QuizPanel consumes it once. */
+  feynmanPrefill: string | null;
+  clearFeynmanPrefill: () => void;
   rateMessage: (messageId: string, rating: 'up' | 'down') => void;
   toggleCourseFile: (fileId: string) => void;
   readingDrawerOpen: boolean;
@@ -529,6 +544,8 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const [chatMode, setChatMode] = useState<'direct' | 'coach'>('coach');
   const [isTyping, setIsTyping] = useState(false);
+  const chatAbortRef = useRef<AbortController | null>(null);
+  const [feynmanPrefill, setFeynmanPrefill] = useState<string | null>(null);
   const [chatSessions, setChatSessions] = useState<ChatSessionMeta[]>([]);
   const [activeSessionIdByCourse, setActiveSessionIdByCourse] = useState<Record<string, string>>({});
   const [sessionChecklists, setSessionChecklists] = useState<Record<string, SessionChecklistView>>({});
@@ -1578,7 +1595,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
 
   const sendMessage = useCallback(
-    async (text: string, overrideMode?: 'direct' | 'coach') => {
+    async (text: string, overrideMode?: 'direct' | 'coach', opts?: { model?: string; resend?: boolean }) => {
       const clean = text.trim();
       if (!clean || !activeCourse || isTyping) return;
       const effectiveMode = overrideMode ?? chatMode;
@@ -1586,23 +1603,32 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const sid = activeSessionIdByCourse[targetCourse.id] || sessionIdFor(targetCourse.id);
       playClick('click');
       const nowStr = () => new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-      appendMessage(targetCourse.id, {
-        id: `msg-u-${Date.now()}`,
-        sender: 'student',
-        timestamp: nowStr(),
-        segments: [{ type: 'text', content: clean }],
-      });
+      if (!opts?.resend) {
+        appendMessage(targetCourse.id, {
+          id: `msg-u-${Date.now()}`,
+          sender: 'student',
+          timestamp: nowStr(),
+          segments: [{ type: 'text', content: clean }],
+        });
+      }
 
+      const controller = new AbortController();
+      chatAbortRef.current = controller;
       setIsTyping(true);
       try {
         const enabledSourceIds = targetCourse.files.filter((f) => f.enabled).map((f) => f.id);
-        const res = await Api.chat(sid, {
-          message: clean,
-          course: targetCourse.title,
-          mode: effectiveMode === 'coach' ? 'tutor' : 'answer',
-          model: selectedModel,
-          ...(enabledSourceIds.length < targetCourse.files.length ? { source_ids: enabledSourceIds } : {}),
-        });
+        const res = await Api.chat(
+          sid,
+          {
+            message: clean,
+            course: targetCourse.title,
+            mode: effectiveMode === 'coach' ? 'tutor' : 'answer',
+            model: opts?.model ?? selectedModel,
+            ...(enabledSourceIds.length < targetCourse.files.length ? { source_ids: enabledSourceIds } : {}),
+          },
+          undefined,
+          controller.signal
+        );
 
         const newDefs: Record<string, ConceptDefinition> = {};
         for (const c of res.concepts) {
@@ -1721,8 +1747,10 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         playClick('pop');
         advanceTutorialIfStep('ask-suggested-prompt');
       } catch (err) {
-        showError(err);
+        if (controller.signal.aborted) toast('Reply stopped');
+        else showError(err);
       } finally {
+        if (chatAbortRef.current === controller) chatAbortRef.current = null;
         setIsTyping(false);
       }
     },
@@ -1739,6 +1767,73 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     ]
   );
   sendMessageRef.current = sendMessage;
+
+  const stopGenerating = useCallback(() => {
+    chatAbortRef.current?.abort();
+  }, []);
+
+  const retryLastReply = useCallback(
+    async (model?: string) => {
+      if (!activeCourse || isTyping) return;
+      const msgs = activeCourse.messages;
+      let lastStudent = -1;
+      for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].sender === 'student') { lastStudent = i; break; }
+      if (lastStudent < 0) return;
+      const text = msgs[lastStudent].segments.map((seg) => seg.content).join('');
+      // Drop the replies after that student message so the new answer takes their place.
+      setCourses((prev) =>
+        prev.map((c) => (c.id === activeCourse.id ? { ...c, messages: c.messages.slice(0, lastStudent + 1) } : c))
+      );
+      await sendMessage(text, msgs[lastStudent + 1]?.mode, { model, resend: true });
+    },
+    [activeCourse, isTyping, sendMessage]
+  );
+
+  const rateConcept = useCallback(async (term: string, rating: 'helpful' | 'not_a_concept') => {
+    try {
+      await Api.conceptFeedback(term, rating);
+    } catch (err) {
+      showError(err);
+      return;
+    }
+    if (rating !== 'not_a_concept') {
+      toast.success('Thanks — noted as helpful');
+      return;
+    }
+    const key = conceptKey(term);
+    // Turn existing chips for this term back into plain text; the server stops highlighting it from now on.
+    setCourses((prev) =>
+      prev.map((c) => ({
+        ...c,
+        messages: c.messages.map((m) =>
+          m.segments.some((seg) => seg.type === 'concept' && seg.conceptKey === key)
+            ? {
+                ...m,
+                segments: m.segments.map((seg) =>
+                  seg.type === 'concept' && seg.conceptKey === key ? { type: 'text', content: seg.content } : seg
+                ),
+                concepts: (m.concepts || []).filter((k) => k !== key),
+              }
+            : m
+        ),
+      }))
+    );
+    setConcepts((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    toast.success(`“${term}” won’t be highlighted anymore`);
+  }, []);
+
+  const startFeynmanCheck = useCallback(
+    (topic: string) => {
+      setFeynmanPrefill(topic.trim() || activeCourse?.title || '');
+      setCourseTab('quiz');
+    },
+    [activeCourse, setCourseTab]
+  );
+  const clearFeynmanPrefill = useCallback(() => setFeynmanPrefill(null), []);
 
   const rateMessage = useCallback(
     (messageId: string, rating: 'up' | 'down') => {
@@ -2613,6 +2708,12 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         updateChecklistStep,
         confirmSessionGoal,
         sendMessage,
+        stopGenerating,
+        retryLastReply,
+        rateConcept,
+        startFeynmanCheck,
+        feynmanPrefill,
+        clearFeynmanPrefill,
         rateMessage,
         toggleCourseFile,
         readingDrawerOpen,

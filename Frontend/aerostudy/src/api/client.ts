@@ -651,13 +651,15 @@ async function chat(
     lesson_id?: string | null;
     source_ids?: string[];
   },
-  onText?: (soFar: string) => void
+  onText?: (soFar: string) => void,
+  signal?: AbortSignal
 ): Promise<ChatResult> {
   let res: Response;
   try {
     res = await fetch(`/api/v1/sessions/${enc(sessionId)}/chat`, {
       method: 'POST',
       credentials: 'include',
+      signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         message: payload.message,
@@ -668,7 +670,8 @@ async function chat(
         ...(payload.source_ids?.length ? { source_ids: payload.source_ids } : {}),
       }),
     });
-  } catch {
+  } catch (err) {
+    if (signal?.aborted) throw err; // AbortError: caller stopped the reply on purpose
     throw new ApiError('Can’t reach the study server. Please try again in a moment.', 0);
   }
   if (!res.ok || !res.body) {
@@ -821,6 +824,20 @@ export const Api = {
   ) => request<BeFeynmanResult>('POST', `/api/courses/${enc(courseId)}/feynman/evaluate`, body),
   checkRecallAnswer: (student_answer: string, expected_answer: string) =>
     request<BeRecallCheckResult>('POST', '/api/recall/check-answer', { student_answer, expected_answer }),
+  /** Rate a highlighted term; 'not_a_concept' hides it for this user from now on. */
+  conceptFeedback: (term: string, rating: 'helpful' | 'not_a_concept') =>
+    request<{ ok: boolean; term: string; rating: string; hidden_for_user: boolean; globally_suppressed: boolean }>(
+      'POST',
+      '/api/concepts/feedback',
+      { term, rating }
+    ),
+  /** Vision OCR for one rendered PDF page; cached server-side after the first call (0 tokens on repeat). */
+  ocrSourcePage: (sourceId: string, page: number, image_data_url: string, force = false) =>
+    request<{ ok: boolean; source_id: string; page: number; text: string; cached: boolean }>(
+      'POST',
+      `/api/sources/${enc(sourceId)}/pages/${page}/ocr`,
+      { image_data_url, force }
+    ),
   discoverConcept: (term: string, course: string) =>
     request<{ session_id: string; course_tag: string; mode: 'tutor'; initial_prompt: string }>(
       'POST',

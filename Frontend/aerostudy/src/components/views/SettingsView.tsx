@@ -327,7 +327,7 @@ export const SettingsView: React.FC = () => {
           <div>
             <h2 className={`${tc.heading} text-xl`}>Confidence in each course</h2>
             <p className={`text-xs sm:text-sm ${tc.muted}`}>
-              Lower ratings tell your Weekly Plan to schedule gentler, earlier review blocks.
+              Synced with each notebook&apos;s Board Home — lower ratings tell your Weekly Plan to schedule gentler, earlier review blocks.
             </p>
           </div>
 
@@ -506,7 +506,7 @@ export const SettingsView: React.FC = () => {
 
           <div className="space-y-1.5">
             <label htmlFor="profile-name" className="text-xs font-bold block">
-              Your name
+              Display name
             </label>
             <input
               id="profile-name"

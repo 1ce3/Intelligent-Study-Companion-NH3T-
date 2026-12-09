@@ -15,6 +15,10 @@ import {
   ChevronRight,
   ZoomIn,
   ZoomOut,
+  ScanText,
+  Loader2,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { useStudy } from '../../context/StudyContext';
 import { getThemeClasses } from '../../utils/themeTokens';
@@ -38,6 +42,37 @@ const PdfPageViewer: React.FC<{
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const pdfDocRef = useRef<any>(null);
   const [pdfZoom, setPdfZoom] = useState(100);
+  const [ocr, setOcr] = useState<{ page: number; text: string; cached: boolean } | null>(null);
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrCopied, setOcrCopied] = useState(false);
+  const tc = getThemeClasses('aero');
+
+  // Scanned / formula pages have no text layer: render the page sharply off-screen and ask the vision route once.
+  const readPageWithOcr = async () => {
+    const doc = pdfDocRef.current;
+    if (!doc || ocrBusy) return;
+    setOcrBusy(true);
+    setErrMsg(null);
+    try {
+      const page = await doc.getPage(pageNum);
+      const base = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(3, 1600 / base.width) });
+      const off = document.createElement('canvas');
+      off.width = viewport.width;
+      off.height = viewport.height;
+      const ctx = off.getContext('2d');
+      if (!ctx) throw new Error('Canvas not available');
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      let dataUrl = off.toDataURL('image/png');
+      if (dataUrl.length * 0.75 > 4.5 * 1024 * 1024) dataUrl = off.toDataURL('image/jpeg', 0.85); // server cap 4.5 MB
+      const res = await Api.ocrSourcePage(sourceId, pageNum, dataUrl);
+      setOcr({ page: res.page, text: res.text, cached: res.cached });
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : 'Could not read this page');
+    } finally {
+      setOcrBusy(false);
+    }
+  };
   const [pageJumpDraft, setPageJumpDraft] = useState('');
   const jumpTarget = Number.parseInt(pageJumpDraft, 10);
   const jumpValid = Number.isInteger(jumpTarget) && jumpTarget >= 1 && (numPages === 0 || jumpTarget <= numPages);
@@ -213,6 +248,74 @@ const PdfPageViewer: React.FC<{
           </button>
         </form>
       </div>
+
+      {/* Logic wired by Claude Code; restyle freely, keep onClick + ocr/ocrBusy usage. */}
+      <div
+        data-tour="pdf-ocr-toolbar"
+        className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#bae6fd]/70"
+      >
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#28506b]">
+          <ScanText size={13} className="text-[#0976c4] shrink-0" aria-hidden="true" />
+          <span>Scanned or formula-heavy page?</span>
+        </span>
+        <button
+          type="button"
+          onClick={readPageWithOcr}
+          disabled={ocrBusy || loading}
+          className={`${tc.btnPrimary} px-3 py-1.5 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed`}
+        >
+          {ocrBusy ? (
+            <Loader2 size={13} className="animate-spin shrink-0" aria-hidden="true" />
+          ) : (
+            <ScanText size={13} className="shrink-0" aria-hidden="true" />
+          )}
+          <span>{ocrBusy ? 'Reading page…' : 'Read this page with AI (scanned pages)'}</span>
+        </button>
+      </div>
+      {ocr && ocr.page === pageNum && (
+        <div
+          data-tour="pdf-ocr-result"
+          className="rounded-2xl bg-gradient-to-b from-[#f0f9ff] to-[#e6f5ff] border border-[#7cc6ec] shadow-inner overflow-hidden"
+        >
+          <div className="px-3 py-2 bg-white/75 border-b border-[#bae6fd]/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-[#072236] inline-flex items-center gap-1.5">
+                <ScanText size={13} className="text-[#0976c4]" aria-hidden="true" />
+                Page {ocr.page} text
+              </span>
+              <span className={`${ocr.cached ? tc.badgeSuccess : tc.badgeAccent} px-2 py-0.5 text-[10px]`}>
+                {ocr.cached ? 'Saved earlier' : 'Extracted'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                  void navigator.clipboard.writeText(ocr.text);
+                  setOcrCopied(true);
+                  window.setTimeout(() => setOcrCopied(false), 1800);
+                }
+              }}
+              className={`${tc.btnSecondary} px-2.5 py-0.5 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer`}
+            >
+              {ocrCopied ? (
+                <>
+                  <Check size={11} aria-hidden="true" />
+                  <span>Copied</span>
+                </>
+              ) : (
+                <>
+                  <Copy size={11} aria-hidden="true" />
+                  <span>Copy</span>
+                </>
+              )}
+            </button>
+          </div>
+          <div className="p-3 text-xs leading-relaxed text-[#072236] whitespace-pre-wrap max-h-48 overflow-y-auto">
+            {ocr.text}
+          </div>
+        </div>
+      )}
 
       {loading && <p className="text-xs opacity-70 py-8 text-center">Rendering PDF page…</p>}
       {errMsg && <p className="text-xs text-[#b91c1c] bg-[#fee2e2] p-2.5 rounded-lg">{errMsg}</p>}
