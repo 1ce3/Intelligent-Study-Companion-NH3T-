@@ -758,6 +758,7 @@ export function createConceptHighlighter({
       courseTag = 'GENERAL',
       mode = 'tutor',
       text = '',
+      resourceNames = [],
     }) {
       const origText = String(text || '');
       if (!origText.trim()) {
@@ -947,9 +948,14 @@ export function createConceptHighlighter({
           : new Set();
 
       const newMatcher = new AhoCorasickMatcher();
+      // Uploaded file names ("sample-lecture.pdf") are not concepts.
+      const fileNameTerms = new Set(resourceNames.flatMap((n) => {
+        const stem = String(n || '').replace(/\.[a-z0-9]+$/i, '').toLowerCase().trim();
+        return stem ? [stem, stem.replace(/[_\-.]+/g, ' ').replace(/\s+/g, ' ').trim()] : [];
+      }));
       for (const cand of tfidfCandidates) {
         const lower = cand.term.toLowerCase();
-        if (suppressedTerms.has(lower)) continue;
+        if (suppressedTerms.has(lower) || fileNameTerms.has(lower) || fileNameTerms.has(lower.replace(/[_\-.]+/g, ' '))) continue;
         const variants = expandMorphologicalVariants(cand.term);
         const alreadyKnown = variants.some((v) => knownVariantSet.has(v));
         const alreadyHighlighted = sessState && sessState.highlightedTerms.has(lower);

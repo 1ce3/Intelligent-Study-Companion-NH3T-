@@ -1074,8 +1074,9 @@ export const StudyChatPanel: React.FC = () => {
                       type="button"
                       data-tour={msg.id === latestCompanionId ? 'message-save-note-btn' : undefined}
                       onClick={() => {
-                        const title = msg.concepts?.[0] || `${activeCourse.code} Study Note`;
-                        addCustomNote(title, plainText.slice(0, 260), 'Saved from Study Chat');
+                        const title = msg.concepts?.[0] || `${activeCourse.title} Study Note`;
+                        // Whole answer, Markdown kept: the Bookmarks card renders it (server caps notes at 10k chars)
+                        addCustomNote(title, plainText.slice(0, 10000), 'Saved from Study Chat');
                       }}
                       className={`${tc.btnSecondary} inline-flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer`}
                     >
@@ -1092,7 +1093,7 @@ export const StudyChatPanel: React.FC = () => {
                           'answer',
                           msg.id,
                           {
-                            title: msg.concepts?.[0] || `${activeCourse.code} Companion Answer`,
+                            title: msg.concepts?.[0] || `${activeCourse.title} Companion Answer`,
                             preview: plainText.slice(0, 320),
                           },
                           activeCourse.title

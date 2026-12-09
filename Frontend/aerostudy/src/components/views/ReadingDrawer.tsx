@@ -453,7 +453,7 @@ export const ReadingDrawer: React.FC = () => {
           {/* Active files list + Empty State (A0) */}
           <div className="mt-5 space-y-2.5">
             <h3 className="text-sm font-bold">
-              Files in {activeCourse.code} ({activeCourse.files.length})
+              Files in {activeCourse.title} ({activeCourse.files.length})
             </h3>
 
             {activeCourse.files.length === 0 ? (
@@ -477,17 +477,22 @@ export const ReadingDrawer: React.FC = () => {
                 return (
                   <div key={file.id} className={`${tc.cardSoft} p-3.5 space-y-2.5`}>
                     <div className="flex items-start justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => toggleCourseFile(file.id)}
-                        aria-pressed={file.enabled}
-                        className="flex items-center gap-2.5 min-w-0 text-left flex-1 cursor-pointer"
-                      >
-                        {file.enabled ? (
-                          <CheckSquare size={19} className="text-[#15803d] shrink-0" aria-hidden="true" />
-                        ) : (
-                          <Square size={19} className="opacity-50 shrink-0" aria-hidden="true" />
-                        )}
+                      {/* Only the checkbox toggles chat use; clicking the name used to pause the file by surprise. */}
+                      <div className="flex items-center gap-2.5 min-w-0 text-left flex-1">
+                        <button
+                          type="button"
+                          onClick={() => toggleCourseFile(file.id)}
+                          aria-pressed={file.enabled}
+                          aria-label={`Use ${file.title} in Study Chat`}
+                          title={file.enabled ? 'Click to pause this file for Study Chat' : 'Click to use this file in Study Chat'}
+                          className="shrink-0 cursor-pointer rounded"
+                        >
+                          {file.enabled ? (
+                            <CheckSquare size={19} className="text-[#15803d]" aria-hidden="true" />
+                          ) : (
+                            <Square size={19} className="opacity-50" aria-hidden="true" />
+                          )}
+                        </button>
                         <div className="min-w-0">
                           <p className="font-bold text-sm truncate" title={file.title}>
                             {file.title}
@@ -496,7 +501,7 @@ export const ReadingDrawer: React.FC = () => {
                             {file.pages} {file.pages === 1 ? 'page' : 'pages'} · {file.updated}
                           </p>
                         </div>
-                      </button>
+                      </div>
 
                       <span className={`${file.enabled ? tc.badgeSuccess : tc.badge} px-2 py-0.5 text-[11px] shrink-0`}>
                         {file.enabled ? 'Using' : 'Paused'}
@@ -600,7 +605,7 @@ export const ReadingDrawer: React.FC = () => {
                       onClick={() => moveSource(file.id, activeCourse.title)}
                       className={`${tc.btnSecondary} px-2.5 py-1 text-xs cursor-pointer`}
                     >
-                      Add to {activeCourse.code}
+                      Add to {activeCourse.title}
                     </button>
                     <button
                       type="button"

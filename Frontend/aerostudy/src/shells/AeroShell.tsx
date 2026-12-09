@@ -53,7 +53,17 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
 
   return (
     <div className="theme-aero relative min-h-screen overflow-x-clip aero-shell-safe-bottom">
-      <a href="#main-content" className="skip-link">
+      {/* The app routes on the URL hash, so move focus in JS instead of navigating to #main-content (404). */}
+      <a
+        href="#main-content"
+        className="skip-link"
+        onClick={(e) => {
+          e.preventDefault();
+          const main = document.getElementById('main-content');
+          main?.focus();
+          main?.scrollIntoView();
+        }}
+      >
         Skip to main content
       </a>
 
@@ -76,7 +86,7 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
       </div>
 
       {!user ? (
-        <main id="main-content" className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 pt-6">
+        <main id="main-content" tabIndex={-1} className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 pt-6 outline-none">
           {children}
         </main>
       ) : (
@@ -201,7 +211,8 @@ export const AeroShell: React.FC<{ children: React.ReactNode }> = ({ children })
           {/* Full-Width Open Sunlit Workspace Canvas */}
           <main
             id="main-content"
-            className="flex-1 min-w-0 w-full max-w-[1880px] mx-auto px-3 sm:px-5 lg:px-6 pt-4 sm:pt-5"
+            tabIndex={-1}
+            className="outline-none flex-1 min-w-0 w-full max-w-[1880px] mx-auto px-3 sm:px-5 lg:px-6 pt-4 sm:pt-5"
           >
             <motion.div
               key={nav}

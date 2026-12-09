@@ -707,14 +707,30 @@ export function createFeatureStore({ persistFilePath = null } = {}) {
           (g) => g.invite_code === String(groupIdOrCode).toUpperCase()
         );
       if (!target) return null;
-      if (!target.member_ids.includes(userId)) target.member_ids.push(userId);
+      const alreadyMember = target.member_ids.includes(userId);
+      if (!alreadyMember) target.member_ids.push(userId);
       await flush();
       return {
         group_id: target.group_id,
         name: target.name,
         is_public: target.is_public,
         member_count: target.member_ids.length,
+        already_member: alreadyMember,
       };
+    },
+    /** Leave a group; the last member leaving deletes it (and its leaderboard row). → false if not a member. */
+    async leaveStudyGroup(userId, groupId) {
+      const g = state.studyGroups[groupId];
+      if (!g || !g.member_ids.includes(userId)) return false;
+      g.member_ids = g.member_ids.filter((id) => id !== userId);
+      if (g.member_ids.length === 0) {
+        delete state.studyGroups[groupId];
+        delete state.groupStreaks[groupId];
+      } else if (g.owner_id === userId) {
+        g.owner_id = g.member_ids[0];
+      }
+      await flush();
+      return true;
     },
     async isGroupMember(userId, groupId) {
       const g = state.studyGroups[groupId];

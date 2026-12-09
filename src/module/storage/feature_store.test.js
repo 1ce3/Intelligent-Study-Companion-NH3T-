@@ -49,3 +49,17 @@ test('a failed database write rejects the call and is retried on the next write'
   await fs.createEvent(U, { title: 'B', date: '2026-12-02' });
   assert.deepEqual((await (await boot(storage)).listEvents(U)).map((e) => e.title), ['A', 'B']);
 });
+
+test('study groups: join twice reports already_member; leaving hands over ownership; the last member deletes the group (D-18/D-19)', async () => {
+  const storage = createMemoryStorage();
+  const fs = await boot(storage);
+  const V = 'user-v';
+  const g = await fs.createStudyGroup(U, { name: 'Squad' });
+  assert.equal((await fs.joinStudyGroup(V, g.invite_code)).already_member, false);
+  assert.equal((await fs.joinStudyGroup(V, g.invite_code)).already_member, true);
+  assert.equal(await fs.leaveStudyGroup(U, g.group_id), true);
+  assert.equal(await fs.leaveStudyGroup(U, g.group_id), false, 'not a member any more');
+  assert.equal((await fs.getGroupStreakLeaderboard()).length, 1, 'still has a member');
+  assert.equal(await fs.leaveStudyGroup(V, g.group_id), true);
+  assert.deepEqual(await (await boot(storage)).getGroupStreakLeaderboard(), [], 'empty group is gone after restart too');
+});

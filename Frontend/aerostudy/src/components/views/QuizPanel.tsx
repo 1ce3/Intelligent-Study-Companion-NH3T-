@@ -451,7 +451,7 @@ export const QuizPanel: React.FC = () => {
         {/* Recall History Panel */}
         {showHistory && (
           <div className={`${tc.cardSoft} p-3.5 space-y-2`}>
-            <p className="text-xs font-bold">Recent recall sessions ({activeCourse.code})</p>
+            <p className="text-xs font-bold">Recent recall sessions ({activeCourse.title})</p>
             {history.length === 0 ? (
               <p className={`text-xs ${tc.muted}`}>
                 No completed quizzes yet. Grade a review set below to track your mastery over time.

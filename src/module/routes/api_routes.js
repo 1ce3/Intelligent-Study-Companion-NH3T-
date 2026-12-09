@@ -18,6 +18,7 @@ import {
   assessRoadmapScheduleDrift,
   repaceRoadmapForCatchUp,
 } from '../roadmap/roadmap_generator.js';
+import { randomUUID } from 'node:crypto';
 import { findMaterial } from '../external_hub/material_finder.js';
 import { slugifyConceptId, detectLanguage, extractLocalDefinition } from '../i18n/index.js';
 import {
@@ -33,7 +34,9 @@ import {
   gradeReviewSet,
   gradeReviewSetWithAI,
   gradeWrittenAnswersWithAI,
+  noteToFact,
 } from '../review/review_generator.js';
+import { extractFactsFromSourceChunks } from '../review/question_bank.js';
 import {
   startAdaptiveQuizSession,
   requestAdaptiveQuizHint,
@@ -418,9 +421,24 @@ export function createApiRouter({
       const rawKey = decodeURIComponent(courseGraphMatch[1]);
       const courseObj = await featureStore.getCourse(uid, rawKey);
       const courseTag = courseObj?.name || rawKey;
-      const data = knowledgeGraphEngine
-        ? await knowledgeGraphEngine.exportDotMap({ userId: uid, courseTag })
-        : await featureStore.getKnowledgeSubgraph(uid, courseTag);
+      if (!knowledgeGraphEngine) {
+        sendJson(res, 200, await featureStore.getKnowledgeSubgraph(uid, courseTag));
+        return true;
+      }
+      let data = await knowledgeGraphEngine.exportDotMap({ userId: uid, courseTag });
+      // The lecture's own concepts (slide heading + defining sentence, 0 tokens) are graph topics, not only what
+      // chat/quiz happened to touch (B-21). Uploads are stored by the other router, so they are added here, once.
+      const have = new Set((data.nodes || []).map((n) => n.id));
+      const missing = extractFactsFromSourceChunks(await loadCourseSourceChunks(uid, courseTag), 12)
+        .filter((f) => !have.has(conceptNodeId(courseTag, f.title)));
+      for (const f of missing) {
+        await knowledgeGraphEngine.ingestNodeWithAutoLinks({
+          userId: uid,
+          courseTag,
+          node: { id: conceptNodeId(courseTag, f.title), node_type: 'topic', title: f.title, content: f.theory, tags: ['lecture'] },
+        }).catch((e) => console.warn('[graph] lecture concept:', e.message));
+      }
+      if (missing.length) data = await knowledgeGraphEngine.exportDotMap({ userId: uid, courseTag });
       sendJson(res, 200, data);
       return true;
     }
@@ -790,6 +808,13 @@ export function createApiRouter({
       const body = await readJsonBody(req);
       const text = sanitizePlainText(body.text || body.main_theory || '', { maxLength: 10000 });
       if (!text) { fail(res, 400, 'EMPTY_NOTE', 'Note text is required'); return true; }
+      // A stale tab must not save into a notebook deleted elsewhere (the note would be orphaned, never shown).
+      // Opt-in: AeroStudy sends require_notebook; the legacy UI and concept tools file notes under free-form course tags.
+      const noteCourse = sanitizePlainText(body.course ?? '', { maxLength: 100 });
+      if (body.require_notebook === true && noteCourse && !(await featureStore.getCourse(uid, noteCourse))) {
+        fail(res, 404, 'NOTEBOOK_NOT_FOUND', 'This notebook was deleted. Reload to see your notebooks.');
+        return true;
+      }
 
       const refLinks = Array.isArray(body.ref_links)
         ? body.ref_links.map(String).filter((u) => isAllowedExternalUrl(u))
@@ -816,7 +841,8 @@ export function createApiRouter({
           node: {
             id: `note_${note.id}`,
             node_type: 'note',
-            title: note.title || text.slice(0, 60),
+            // A chat note titled "CTC 101 Study Note" is shown in the graph by the concept it explains
+            title: noteToFact(note)?.title || note.title || text.slice(0, 60),
             content: `${note.main_theory || text} ${(note.formulas || []).join(' ')}`,
             tags: note.tags,
           },
@@ -1382,6 +1408,7 @@ export function createApiRouter({
         ratio: body.ratio || undefined,
         trigger: body.trigger === 'planned_test' ? 'planned_test' : 'user_choice',
         language: prefs?.profile?.language || 'auto',
+        seed: randomUUID(),
       });
       sendJson(res, 201, reviewSet);
       return true;
@@ -2131,6 +2158,14 @@ export function createApiRouter({
       sendJson(res, 200, joined);
       return true;
     }
+    const groupLeaveMatch = path.match(/^\/api\/groups\/([^/]+)\/leave$/);
+    if (groupLeaveMatch && method === 'POST') {
+      const uid = requireAuth(req, res); if (!uid) return true;
+      const left = await featureStore.leaveStudyGroup(uid, decodeURIComponent(groupLeaveMatch[1]));
+      if (!left) { fail(res, 404, 'GROUP_NOT_FOUND', 'You are not in this study group'); return true; }
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
     if (path === '/api/community/leaderboard' && method === 'GET') {
       const limit = Math.min(50, Math.max(1, Number(urlObj.searchParams.get('limit') || 20)));
       sendJson(res, 200, await featureStore.getGroupStreakLeaderboard(limit));
@@ -2212,13 +2247,29 @@ export function createApiRouter({
       const rawMsgs = storage && typeof storage.getSessionMessages === 'function'
         ? await storage.getSessionMessages(chatId, uid, 100)
         : [];
+      // Terms the student marked "not a concept" stay hidden on old replies too.
+      const hiddenTerms = typeof featureStore.getSuppressedConceptTerms === 'function'
+        ? await featureStore.getSuppressedConceptTerms(uid).catch(() => new Set())
+        : new Set();
       const messages = (Array.isArray(rawMsgs) ? rawMsgs : [])
         .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && m.content)
-        .map((m) => ({
-          role: m.role,
-          text: m.content,
-          created_at: m.created_at || null,
-        }));
+        .map((m) => {
+          const meta = m.meta && typeof m.meta === 'object' ? m.meta : null;
+          return {
+            role: m.role,
+            text: m.content,
+            created_at: m.created_at || null,
+            // Saved with the reply so citations, concept chips and the grounding badge survive a reload.
+            ...(m.role === 'assistant' && meta ? {
+              meta: {
+                citations: meta.citations || [],
+                concepts: (meta.concepts || []).filter((c) => !hiddenTerms.has(String(c.term || '').toLowerCase())),
+                verification: meta.verification || null,
+                route: meta.route ? { route: meta.route, model: meta.model || '', provider: meta.provider, fallback_used: Boolean(meta.fallback_used) } : null,
+              },
+            } : {}),
+          };
+        });
       sendJson(res, 200, { id: meta.id, title: meta.title, folder: meta.folder, updated: meta.updated, messages });
       return true;
     }

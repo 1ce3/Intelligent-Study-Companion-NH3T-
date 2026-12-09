@@ -10,6 +10,7 @@ import {
   type AdaptiveProfileView,
   type BookmarkView,
   type ChatHallucinationCheck,
+  type CitationRef,
   type ChatInlineFlashcards,
   type ChatInlineQuiz,
   type ChatLessonCompleted,
@@ -42,6 +43,7 @@ import {
 } from '../data/mockStudyData';
 import type {
   BeAdaptiveProfile,
+  BeHistoryMessage,
   BeBookmark,
   BeChatMeta,
   BeCourse,
@@ -86,7 +88,8 @@ function decorationFor(name: string, goal: string) {
   const t = demo ?? buildCourseTemplate(name, goal);
   return {
     code: demo?.code ?? deriveCourseCode(name),
-    subtitle: t.subtitle,
+    // Keyword templates ("bio" → Cell Biology) only lend starter prompts; the subtitle is the student's own goal (A-21)
+    subtitle: demo ? t.subtitle : goal.trim(),
     accentHue: t.accentHue,
     starterPrompts: t.starterPrompts,
   };
@@ -541,14 +544,61 @@ export function toSegments(text: string, terms: string[]): ChatSegment[] {
   return out;
 }
 
-export function toHistory(messages: { role: 'user' | 'assistant'; text: string }[], terms: string[]): ChatMessage[] {
-  return messages.map((m, i) => ({
-    id: `hist-${i}`,
-    sender: m.role === 'user' ? 'student' : 'companion',
-    timestamp: '',
-    segments: m.role === 'user' ? [{ type: 'text', content: m.text }] : toSegments(m.text, terms),
-    helpful: null,
-  }));
+let historyCiteSeq = 0;
+
+export function toHistory(messages: BeHistoryMessage[], terms: string[]): ChatMessage[] {
+  return messages.flatMap((m, i): ChatMessage[] => {
+    if (m.role === 'user') {
+      const student: ChatMessage = { id: `hist-${i}`, sender: 'student', timestamp: '', segments: [{ type: 'text', content: m.text }], helpful: null };
+      // A question with no saved answer (page left mid-reply, or reply still finishing): say so instead of a blank.
+      if (messages[i + 1]?.role === 'assistant') return [student];
+      return [
+        student,
+        {
+          id: `hist-${i}-missing`,
+          sender: 'companion',
+          timestamp: '',
+          segments: [{ type: 'text', content: 'No answer was saved for this question yet. It may still be finishing — reload in a moment, or ask again.' }],
+          helpful: null,
+        },
+      ];
+    }
+    const meta = m.meta;
+    const citationRefs: CitationRef[] = (meta?.citations || [])
+      .filter((c) => c.page != null)
+      .map((c) => ({
+        id: `hcite-${++historyCiteSeq}`,
+        fileId: c.source_id || '',
+        fileName: c.source,
+        page: c.page as number,
+        label: `${c.source.replace(/\.[a-z]+$/i, '').split(' — ')[0]} · p. ${c.page}`,
+        quote: c.quote || '',
+      }));
+    const segments: ChatSegment[] = [
+      ...toSegments(m.text, [...(meta?.concepts || []).map((c) => c.term), ...terms]),
+      ...citationRefs.flatMap((r): ChatSegment[] => [
+        { type: 'text', content: ' ' },
+        { type: 'citation', content: r.label, citationId: r.id },
+      ]),
+    ];
+    return [
+      {
+        id: `hist-${i}`,
+        sender: 'companion',
+        timestamp: '',
+        segments,
+        concepts: [...new Set(segments.filter((s) => s.type === 'concept').map((s) => s.conceptKey!))],
+        helpful: null,
+        hallucinationCheck: toHallucinationCheck(meta?.verification ?? null),
+        routeInfo: meta?.route ?? null,
+        citationRefs,
+        conceptDefs: (meta?.concepts || []).map((c) => ({
+          term: c.term,
+          summary: String(c.short_explanation || '').replace(/^[\s,;:.—–-]+/, '').trim(),
+        })),
+      },
+    ];
+  });
 }
 
 export interface CourseParts {

@@ -236,3 +236,79 @@ test('Chat runs as the signed-in user; guests are limited to General', async () 
     assert.equal((await chat(appUrl, 'sess_guest2', { message: 'hello' })).res.status, 200); // General is fine
   }, { storage });
 });
+
+test('Server: saved replies keep their route meta in /api/chats/:id, and concurrent questions stay in order (B-01, B-05)', async () => {
+  await withStack(async ({ appUrl }) => {
+    const cookie = await signUp(appUrl, `order_${Date.now()}@example.test`);
+    const h = { cookie };
+    const made = await fetch(`${appUrl}/api/courses`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...h }, body: JSON.stringify({ name: 'Physics 101' }) });
+    assert.equal(made.status, 201);
+    // Fired together: the second turn must wait, so history alternates question/answer.
+    await Promise.all([
+      chat(appUrl, 'sess_order', { message: 'first q', course_tag: 'Physics 101' }, h),
+      chat(appUrl, 'sess_order', { message: 'second q', course_tag: 'Physics 101' }, h),
+    ]);
+    const hist = await (await fetch(`${appUrl}/api/chats/sess_order`, { headers: h })).json();
+    assert.deepEqual(hist.messages.map((m) => m.role), ['user', 'assistant', 'user', 'assistant']);
+    assert.equal(hist.messages[1].text, `Echo: ${hist.messages[0].text}`);
+    assert.equal(hist.messages[3].text, `Echo: ${hist.messages[2].text}`);
+    for (const m of hist.messages.filter((x) => x.role === 'assistant')) {
+      assert.ok(m.meta.route?.route, 'route meta saved with the reply');
+      assert.ok(Array.isArray(m.meta.citations) && Array.isArray(m.meta.concepts));
+    }
+  });
+});
+
+test('replyDecorations keeps citations, concepts and the grounding check from a turn (B-01)', async () => {
+  const { replyDecorations } = await import('./server.js');
+  const d = replyDecorations([
+    { type: 'tool_end', data: { tool_name: 'cite_sources', status: 'success', result: { citations: [{ source: 'a.pdf', source_id: 's1', page: 2, quote: 'q' }] } } },
+    { type: 'ui_widget', data: { widget_type: 'concept_highlights', concepts: [{ term: 'inertia', short_explanation: 'x', score: 1 }] } },
+    { type: 'done', data: { verification: { status: 'verified' } } },
+  ]);
+  assert.deepEqual(d.citations, [{ source: 'a.pdf', source_id: 's1', page: 2, quote: 'q' }]);
+  assert.deepEqual(d.concepts, [{ term: 'inertia', short_explanation: 'x' }]);
+  assert.equal(d.verification.status, 'verified');
+});
+
+test('citesRetrievedPage: only pages that were really retrieved count as a grounded citation (B-10)', async () => {
+  const { citesRetrievedPage } = await import('./security/hallucination_checker.js');
+  const chunks = [{ file: 'sample-lecture.pdf', page: 2 }];
+  assert.equal(citesRetrievedPage('Abstraction hides detail (*sample-lecture.pdf*, p. 2).', chunks), true);
+  assert.equal(citesRetrievedPage('theo sample-lecture.pdf, trang 2', chunks), true);
+  assert.equal(citesRetrievedPage('see sample-lecture.pdf p. 9', chunks), false);
+  assert.equal(citesRetrievedPage('no citation here', chunks), false);
+});
+
+test('verifyAssistantReply: a non-breaking hyphen in a cited file name is not a fabricated source (B-10)', async () => {
+  const { verifyAssistantReply } = await import('./security/hallucination_checker.js');
+  const r = verifyAssistantReply({
+    text: 'As shown in the lecture (sample‑lecture.pdf p. 2), an algorithm is a finite list of steps.',
+    retrievedChunks: [{ file: 'sample-lecture.pdf', page: 2, text: 'An algorithm is a finite, ordered list of steps.' }],
+    ragCalled: true,
+  });
+  assert.equal(r.flags.some((f) => f.code === 'FABRICATED_SOURCE'), false);
+});
+
+test('quiz from a lecture: real concepts, concept-free options, readable feedback, varies on regenerate (B-16/B-17)', async () => {
+  const { buildReviewSet, gradeReviewSet } = await import('./review/review_generator.js');
+  const sourceChunks = [
+    { page_number: 1, content_text: 'CSC10014 Sample Lecture: Computational Thinking (written for E2E tests)\n1. Decomposition\nDecomposition means splitting a big problem into smaller, independent parts.\nEach part can be solved on its own.\n2. Pattern Recognition\nPattern recognition looks for similarities between the small problems.' },
+    { page_number: 2, content_text: '3. Abstraction\nAbstraction keeps the details that matter and hides the ones that do not.\n4. Algorithm Design\nAn algorithm is a finite, ordered list of steps that solves the problem.' },
+  ];
+  const notes = [{ title: 'CTC 101 Study Note', text: 'According to your lecture, **subway map** is an abstraction that shows stations, not distances (*sample-lecture.pdf*, p. 2).' }];
+  const set = buildReviewSet({ course: 'X', notes, sourceChunks, form: 'mcq', count: 4 });
+  const concepts = set.items.map((it) => it.concept);
+  for (const bad of ['CTC 101 Study Note', 'CSC10014 Sample Lecture', 'Decomposition Decomposition']) assert.ok(!concepts.includes(bad), bad);
+  assert.ok(concepts.includes('Decomposition') && concepts.includes('Pattern Recognition'), concepts.join('|'));
+  for (const it of set.items) {
+    assert.equal(new Set(it.options).size, it.options.length);
+    assert.ok(!it.options[it.answer_index].toLowerCase().startsWith(it.concept.toLowerCase()), 'option repeats the concept');
+    assert.ok(!it.options.some((o) => o.includes('**')), 'raw markdown in options');
+  }
+  const graded = gradeReviewSet({ items: set.items, answers: set.items.map((it) => (it.answer_index + 1) % it.options.length) });
+  assert.ok(graded.graded.every((g) => g.feedback.startsWith('The right answer is "') && !/option index/.test(g.feedback)));
+  const sig = (s) => s.items.map((it) => it.concept + it.answer_index).join();
+  const variants = new Set(['a', 'b', 'c', 'd'].map((seed) => sig(buildReviewSet({ course: 'X', notes, sourceChunks, form: 'mcq', count: 4, seed }))));
+  assert.ok(variants.size > 1, 'regenerate always returns the identical set');
+});

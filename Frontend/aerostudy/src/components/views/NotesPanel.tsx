@@ -132,7 +132,7 @@ export const NotesPanel: React.FC = () => {
           <div className={`${tc.card} p-7 text-center space-y-3`}>
             <p className="font-bold text-base">
               {filter === 'all'
-                ? `No bookmarks in ${activeCourse.code} yet.`
+                ? `No bookmarks in ${activeCourse.title} yet.`
                 : `No ${FILTERS.find((x) => x.id === filter)?.label.toLowerCase()} bookmarked yet.`}
             </p>
             <p className={`text-xs sm:text-sm ${tc.muted}`}>
