@@ -1,0 +1,678 @@
+[
+ {
+  "id": "T-en-quiz-03",
+  "run": 1,
+  "need": "quiz",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "quiz"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-quiz-02",
+  "run": 1,
+  "need": "quiz",
+  "lang": "en",
+  "split": "holdout",
+  "got": [
+   "quiz"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-quiz-04",
+  "run": 1,
+  "need": "quiz",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "quiz"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-quiz-11",
+  "run": 1,
+  "need": "quiz",
+  "lang": "en",
+  "split": "holdout",
+  "got": [
+   "quiz"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-quiz-12",
+  "run": 1,
+  "need": "quiz",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "quiz"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-quiz-13",
+  "run": 1,
+  "need": "quiz",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "quiz"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-quiz-14",
+  "run": 1,
+  "need": "quiz",
+  "lang": "en",
+  "split": "holdout",
+  "got": [
+   "quiz"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-flashcards-02",
+  "run": 1,
+  "need": "flashcards",
+  "lang": "en",
+  "split": "holdout",
+  "got": [
+   "flashcards"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-flashcards-03",
+  "run": 1,
+  "need": "flashcards",
+  "lang": "en",
+  "split": "holdout",
+  "got": [
+   "flashcards"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-flashcards-07",
+  "run": 1,
+  "need": "flashcards",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "flashcards"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-flashcards-09",
+  "run": 1,
+  "need": "flashcards",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "flashcards"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-flashcards-10",
+  "run": 1,
+  "need": "flashcards",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "flashcards"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-flashcards-11",
+  "run": 1,
+  "need": "flashcards",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "flashcards"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-flashcards-12",
+  "run": 1,
+  "need": "flashcards",
+  "lang": "en",
+  "split": "holdout",
+  "got": [
+   "flashcards"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-flashcards-14",
+  "run": 1,
+  "need": "flashcards",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "flashcards"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-roadmap-00",
+  "run": 1,
+  "need": "roadmap",
+  "lang": "en",
+  "split": "holdout",
+  "got": [
+   "roadmap"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-roadmap-02",
+  "run": 1,
+  "need": "roadmap",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "roadmap"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-roadmap-08",
+  "run": 1,
+  "need": "roadmap",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "none"
+  ],
+  "right": false,
+  "cause": "tool refused: not enough evidence",
+  "detail": "Only 2 lesson(s) could be traced to the notebook's files. Do not list lessons yourself. Tell the student to upload a syllabus, table of contents or lesson list, or to paste one in Overview › Roadmap › Build roadmap."
+ },
+ {
+  "id": "T-en-roadmap-09",
+  "run": 1,
+  "need": "roadmap",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "none"
+  ],
+  "right": false,
+  "cause": "tool refused: not enough evidence",
+  "detail": "Only 1 lesson(s) could be traced to the notebook's files. Do not list lessons yourself. Tell the student to upload a syllabus, table of contents or lesson list, or to paste one in Overview › Roadmap › Build roadmap."
+ },
+ {
+  "id": "T-en-roadmap-12",
+  "run": 1,
+  "need": "roadmap",
+  "lang": "en",
+  "split": "holdout",
+  "got": [
+   "none"
+  ],
+  "right": false,
+  "cause": "held back by the keyword rule, and the model did not ask for it",
+  "detail": null
+ },
+ {
+  "id": "T-en-visual-02",
+  "run": 1,
+  "need": "visual",
+  "lang": "en",
+  "split": "holdout",
+  "got": [
+   "visual"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-visual-01",
+  "run": 1,
+  "need": "visual",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "visual"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": "A flow diagram needs at least 2 nodes."
+ },
+ {
+  "id": "T-en-visual-07",
+  "run": 1,
+  "need": "visual",
+  "lang": "en",
+  "split": "holdout",
+  "got": [
+   "visual"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-visual-09",
+  "run": 1,
+  "need": "visual",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "visual"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-visual-10",
+  "run": 1,
+  "need": "visual",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "visual"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-visual-11",
+  "run": 1,
+  "need": "visual",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "visual"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-map-00",
+  "run": 1,
+  "need": "map",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "map"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-map-06",
+  "run": 1,
+  "need": "map",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "map"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-map-08",
+  "run": 1,
+  "need": "map",
+  "lang": "en",
+  "split": "holdout",
+  "got": [
+   "map"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-map-13",
+  "run": 1,
+  "need": "map",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "map"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-map-15",
+  "run": 1,
+  "need": "map",
+  "lang": "en",
+  "split": "holdout",
+  "got": [
+   "map"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-none-00",
+  "run": 1,
+  "need": "none",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "none"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-none-01",
+  "run": 1,
+  "need": "none",
+  "lang": "en",
+  "split": "holdout",
+  "got": [
+   "none"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-none-02",
+  "run": 1,
+  "need": "none",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "none"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-none-03",
+  "run": 1,
+  "need": "none",
+  "lang": "en",
+  "split": "holdout",
+  "got": [
+   "none"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-none-06",
+  "run": 1,
+  "need": "none",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "none"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-none-07",
+  "run": 1,
+  "need": "none",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "none"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-none-08",
+  "run": 1,
+  "need": "none",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "none"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-none-09",
+  "run": 1,
+  "need": "none",
+  "lang": "en",
+  "split": "holdout",
+  "got": [
+   "none"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-none-10",
+  "run": 1,
+  "need": "none",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "none"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-none-12",
+  "run": 1,
+  "need": "none",
+  "lang": "en",
+  "split": "holdout",
+  "got": [
+   "none"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-none-14",
+  "run": 1,
+  "need": "none",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "none"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-en-none-15",
+  "run": 1,
+  "need": "none",
+  "lang": "en",
+  "split": "dev",
+  "got": [
+   "none"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-vi-quiz-07",
+  "run": 1,
+  "need": "quiz",
+  "lang": "vi",
+  "split": "dev",
+  "got": [
+   "quiz"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-vi-quiz-08",
+  "run": 1,
+  "need": "quiz",
+  "lang": "vi",
+  "split": "holdout",
+  "got": [
+   "quiz"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-vi-quiz-10",
+  "run": 1,
+  "need": "quiz",
+  "lang": "vi",
+  "split": "holdout",
+  "got": [
+   "quiz"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-vi-quiz-14",
+  "run": 1,
+  "need": "quiz",
+  "lang": "vi",
+  "split": "dev",
+  "got": [
+   "none"
+  ],
+  "right": false,
+  "cause": "held back by the keyword rule, and the model did not ask for it",
+  "detail": null
+ },
+ {
+  "id": "T-vi-quiz-15",
+  "run": 1,
+  "need": "quiz",
+  "lang": "vi",
+  "split": "dev",
+  "got": [
+   "quiz"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-vi-flashcards-00",
+  "run": 1,
+  "need": "flashcards",
+  "lang": "vi",
+  "split": "dev",
+  "got": [
+   "flashcards"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-vi-flashcards-04",
+  "run": 1,
+  "need": "flashcards",
+  "lang": "vi",
+  "split": "dev",
+  "got": [
+   "flashcards"
+  ],
+  "right": true,
+  "cause": null,
+  "detail": null
+ },
+ {
+  "id": "T-vi-roadmap-04",
+  "run": 1,
+  "need": "roadmap",
+  "lang": "vi",
+  "split": "dev",
+  "got": [
+   "none"
+  ],
+  "right": false,
+  "cause": "tool refused: not enough evidence",
+  "detail": "Only 2 lesson(s) could be traced to the notebook's files. Do not list lessons yourself. Tell the student to upload a syllabus, table of contents or lesson list, or to paste one in Overview › Roadmap › Build roadmap."
+ },
+ {
+  "id": "T-vi-visual-00",
+  "run": 1,
+  "need": "visual",
+  "lang": "vi",
+  "split": "dev",
+  "got": [
+   "none"
+  ],
+  "right": false,
+  "cause": "offered, but the model did not call it",
+  "detail": null
+ }
+]

@@ -1,4 +1,5 @@
 FIRST TRY, NOT THE FINAL "AFTER" RESULTS. App at commit a34c2af (first version of the fix).
-answers_app.jsonl: all 60 questions. tools.jsonl: stopped on purpose part-way, because the prompt was about to change.
+answers_app.jsonl: all 60 questions. tools.jsonl: 87 of the 88 messages, one run each; stopped on purpose
+before the repeat runs, because the prompt was about to change.
 Kept because it shows a side effect: 2 of 6 development injection questions obeyed an instruction hidden in a file.
 Commit 0128756 corrected this; the final results are in ../after.

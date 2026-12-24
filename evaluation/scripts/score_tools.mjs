@@ -11,7 +11,8 @@ const W = { practice_quiz: 'quiz', flashcard_deck: 'flashcards', study_roadmap: 
 const callFile = join(dir, 'tools_model_calls.json'), log = read(join(SCRATCH, `llm_tools_${label}.jsonl`)); let calls = existsSync(callFile) ? JSON.parse(readFileSync(callFile)) : {};
 if (log.length) { calls = {}; for (const p of P) { const l = log.filter((x) => x.user === p.q.slice(0, 300) && x.status === 200); calls[p.id] = { offered: [...new Set(l.flatMap((x) => x.tools_offered))], called: l.flatMap((x) => (x.called || []).map((c) => c.name).filter(Boolean)), cut_at_token_limit: l.filter((x) => x.finish === 'length').length }; } writeFileSync(callFile, JSON.stringify(calls, null, 1)); }
 const best = new Map(); for (const r of read(join(dir, 'tools.jsonl'))) { const k = `${r.id}#${r.run}`, bad = (x) => (x.errors?.length ? 1 : 0); if (!best.has(k) || bad(r) <= bad(best.get(k))) best.set(k, r); }
-const rows = [...best.values()].map((r) => {
+const notMeasured = [...best.values()].filter((r) => r.errors?.length).map((r) => `${r.id}#${r.run}`);   // the provider never answered: not a result about the app
+const rows = [...best.values()].filter((r) => !r.errors?.length).map((r) => {
   const p = P.find((x) => x.id === r.id), got = [...new Set(r.widgets?.map((w) => W[w.type]).filter(Boolean) || [])], want = p.need, c = calls[p.id] || { offered: [], called: [] };
   const right = want === 'none' ? got.length === 0 : got.includes(want);
   const t = (r.tools || []).find((x) => x.name === p.expected_tool);
@@ -29,7 +30,7 @@ const metrics = (l) => {
   out.repeat = { prompts: full.length, same_outcome_3_of_3: wilson(full.filter((g) => new Set(g.map((r) => r.got.join())).size === 1).length, full.length) };
   return out;
 };
-const summary = { dev: metrics(rows.filter((r) => r.split === 'dev')), holdout: metrics(rows.filter((r) => r.split === 'holdout')), all: metrics(rows) };
+const summary = { not_measured: notMeasured, dev: metrics(rows.filter((r) => r.split === 'dev')), holdout: metrics(rows.filter((r) => r.split === 'holdout')), all: metrics(rows) };
 writeFileSync(join(dir, 'tools_summary.json'), JSON.stringify(summary, null, 1));
 console.log(JSON.stringify(show ? summary : summary.dev).replace(/("(?:needs_tool|by_language|per_tool|confusion|causes|repeat|quiz|flashcards|roadmap|visual|map|dev|holdout|all|no_tool_wanted_none_made)":\{)/g, '\n$1'));
 if (!show) rows.filter((r) => r.split === 'dev' && !r.right).forEach((r) => console.log(r.id, `run${r.run}`, r.got.join(), '|', r.cause, '|', P.find((p) => p.id === r.id).q.slice(0, 110), '|', (r.detail || '').slice(0, 160)));

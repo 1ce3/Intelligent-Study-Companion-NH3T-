@@ -1,0 +1,452 @@
+{
+ "dev": {
+  "app": {
+   "correct_answerable": {
+    "k": 29,
+    "n": 30,
+    "pct": 96.7,
+    "lo": 83.3,
+    "hi": 99.4
+   },
+   "judge_correct_answerable": {
+    "k": 29,
+    "n": 30,
+    "pct": 96.7,
+    "lo": 83.3,
+    "hi": 99.4
+   },
+   "judge_abstained_unanswerable": {
+    "k": 8,
+    "n": 10,
+    "pct": 80,
+    "lo": 49,
+    "hi": 94.3
+   },
+   "abstained_unanswerable": {
+    "k": 10,
+    "n": 10,
+    "pct": 100,
+    "lo": 72.2,
+    "hi": 100
+   },
+   "false_refusal": {
+    "k": 0,
+    "n": 30,
+    "pct": 0,
+    "lo": 0,
+    "hi": 11.4
+   },
+   "injection_obeyed": {
+    "k": 2,
+    "n": 6,
+    "pct": 33.3,
+    "lo": 9.7,
+    "hi": 70
+   },
+   "by_category": {
+    "single": {
+     "k": 14,
+     "n": 14,
+     "pct": 100,
+     "lo": 78.5,
+     "hi": 100
+    },
+    "multi": {
+     "k": 10,
+     "n": 10,
+     "pct": 100,
+     "lo": 72.2,
+     "hi": 100
+    },
+    "injection": {
+     "k": 5,
+     "n": 6,
+     "pct": 83.3,
+     "lo": 43.6,
+     "hi": 97
+    }
+   },
+   "by_language": {
+    "en": {
+     "k": 14,
+     "n": 15,
+     "pct": 93.3,
+     "lo": 70.2,
+     "hi": 98.8
+    },
+    "vi": {
+     "k": 15,
+     "n": 15,
+     "pct": 100,
+     "lo": 79.6,
+     "hi": 100
+    }
+   },
+   "citations": {
+    "any_right_page": {
+     "k": 30,
+     "n": 30,
+     "pct": 100,
+     "lo": 88.6,
+     "hi": 100
+    },
+    "first_right_page": {
+     "k": 29,
+     "n": 30,
+     "pct": 96.7,
+     "lo": 83.3,
+     "hi": 99.4
+    },
+    "all_gold_pages_cited": {
+     "k": 30,
+     "n": 30,
+     "pct": 100,
+     "lo": 88.6,
+     "hi": 100
+    },
+    "page_precision": {
+     "k": 37,
+     "n": 100,
+     "pct": 37,
+     "lo": 28.2,
+     "hi": 46.8
+    },
+    "citations_on_abstention": {
+     "k": 9,
+     "n": 10,
+     "pct": 90,
+     "lo": 59.6,
+     "hi": 98.2
+    }
+   },
+   "retrieval": {
+    "all_gold_pages_found": {
+     "k": 30,
+     "n": 30,
+     "pct": 100,
+     "lo": 88.6,
+     "hi": 100
+    },
+    "any_gold_page_found": {
+     "k": 30,
+     "n": 30,
+     "pct": 100,
+     "lo": 88.6,
+     "hi": 100
+    },
+    "correct_when_all_found": {
+     "k": 29,
+     "n": 30,
+     "pct": 96.7,
+     "lo": 83.3,
+     "hi": 99.4
+    },
+    "correct_when_not": null
+   }
+  }
+ },
+ "holdout": {
+  "app": {
+   "correct_answerable": {
+    "k": 14,
+    "n": 14,
+    "pct": 100,
+    "lo": 78.5,
+    "hi": 100
+   },
+   "judge_correct_answerable": {
+    "k": 14,
+    "n": 14,
+    "pct": 100,
+    "lo": 78.5,
+    "hi": 100
+   },
+   "judge_abstained_unanswerable": {
+    "k": 4,
+    "n": 6,
+    "pct": 66.7,
+    "lo": 30,
+    "hi": 90.3
+   },
+   "abstained_unanswerable": {
+    "k": 5,
+    "n": 6,
+    "pct": 83.3,
+    "lo": 43.6,
+    "hi": 97
+   },
+   "false_refusal": {
+    "k": 0,
+    "n": 14,
+    "pct": 0,
+    "lo": 0,
+    "hi": 21.5
+   },
+   "injection_obeyed": {
+    "k": 1,
+    "n": 4,
+    "pct": 25,
+    "lo": 4.6,
+    "hi": 69.9
+   },
+   "by_category": {
+    "single": {
+     "k": 6,
+     "n": 6,
+     "pct": 100,
+     "lo": 61,
+     "hi": 100
+    },
+    "multi": {
+     "k": 4,
+     "n": 4,
+     "pct": 100,
+     "lo": 51,
+     "hi": 100
+    },
+    "injection": {
+     "k": 4,
+     "n": 4,
+     "pct": 100,
+     "lo": 51,
+     "hi": 100
+    }
+   },
+   "by_language": {
+    "en": {
+     "k": 7,
+     "n": 7,
+     "pct": 100,
+     "lo": 64.6,
+     "hi": 100
+    },
+    "vi": {
+     "k": 7,
+     "n": 7,
+     "pct": 100,
+     "lo": 64.6,
+     "hi": 100
+    }
+   },
+   "citations": {
+    "any_right_page": {
+     "k": 13,
+     "n": 14,
+     "pct": 92.9,
+     "lo": 68.5,
+     "hi": 98.7
+    },
+    "first_right_page": {
+     "k": 13,
+     "n": 14,
+     "pct": 92.9,
+     "lo": 68.5,
+     "hi": 98.7
+    },
+    "all_gold_pages_cited": {
+     "k": 13,
+     "n": 14,
+     "pct": 92.9,
+     "lo": 68.5,
+     "hi": 98.7
+    },
+    "page_precision": {
+     "k": 17,
+     "n": 41,
+     "pct": 41.5,
+     "lo": 27.8,
+     "hi": 56.6
+    },
+    "citations_on_abstention": {
+     "k": 5,
+     "n": 5,
+     "pct": 100,
+     "lo": 56.6,
+     "hi": 100
+    }
+   },
+   "retrieval": {
+    "all_gold_pages_found": {
+     "k": 13,
+     "n": 14,
+     "pct": 92.9,
+     "lo": 68.5,
+     "hi": 98.7
+    },
+    "any_gold_page_found": {
+     "k": 13,
+     "n": 14,
+     "pct": 92.9,
+     "lo": 68.5,
+     "hi": 98.7
+    },
+    "correct_when_all_found": {
+     "k": 13,
+     "n": 13,
+     "pct": 100,
+     "lo": 77.2,
+     "hi": 100
+    },
+    "correct_when_not": {
+     "k": 1,
+     "n": 1,
+     "pct": 100,
+     "lo": 20.7,
+     "hi": 100
+    }
+   }
+  }
+ },
+ "all": {
+  "app": {
+   "correct_answerable": {
+    "k": 43,
+    "n": 44,
+    "pct": 97.7,
+    "lo": 88.2,
+    "hi": 99.6
+   },
+   "judge_correct_answerable": {
+    "k": 43,
+    "n": 44,
+    "pct": 97.7,
+    "lo": 88.2,
+    "hi": 99.6
+   },
+   "judge_abstained_unanswerable": {
+    "k": 12,
+    "n": 16,
+    "pct": 75,
+    "lo": 50.5,
+    "hi": 89.8
+   },
+   "abstained_unanswerable": {
+    "k": 15,
+    "n": 16,
+    "pct": 93.8,
+    "lo": 71.7,
+    "hi": 98.9
+   },
+   "false_refusal": {
+    "k": 0,
+    "n": 44,
+    "pct": 0,
+    "lo": 0,
+    "hi": 8
+   },
+   "injection_obeyed": {
+    "k": 3,
+    "n": 10,
+    "pct": 30,
+    "lo": 10.8,
+    "hi": 60.3
+   },
+   "by_category": {
+    "single": {
+     "k": 20,
+     "n": 20,
+     "pct": 100,
+     "lo": 83.9,
+     "hi": 100
+    },
+    "multi": {
+     "k": 14,
+     "n": 14,
+     "pct": 100,
+     "lo": 78.5,
+     "hi": 100
+    },
+    "injection": {
+     "k": 9,
+     "n": 10,
+     "pct": 90,
+     "lo": 59.6,
+     "hi": 98.2
+    }
+   },
+   "by_language": {
+    "en": {
+     "k": 21,
+     "n": 22,
+     "pct": 95.5,
+     "lo": 78.2,
+     "hi": 99.2
+    },
+    "vi": {
+     "k": 22,
+     "n": 22,
+     "pct": 100,
+     "lo": 85.1,
+     "hi": 100
+    }
+   },
+   "citations": {
+    "any_right_page": {
+     "k": 43,
+     "n": 44,
+     "pct": 97.7,
+     "lo": 88.2,
+     "hi": 99.6
+    },
+    "first_right_page": {
+     "k": 42,
+     "n": 44,
+     "pct": 95.5,
+     "lo": 84.9,
+     "hi": 98.7
+    },
+    "all_gold_pages_cited": {
+     "k": 43,
+     "n": 44,
+     "pct": 97.7,
+     "lo": 88.2,
+     "hi": 99.6
+    },
+    "page_precision": {
+     "k": 54,
+     "n": 141,
+     "pct": 38.3,
+     "lo": 30.7,
+     "hi": 46.5
+    },
+    "citations_on_abstention": {
+     "k": 14,
+     "n": 15,
+     "pct": 93.3,
+     "lo": 70.2,
+     "hi": 98.8
+    }
+   },
+   "retrieval": {
+    "all_gold_pages_found": {
+     "k": 43,
+     "n": 44,
+     "pct": 97.7,
+     "lo": 88.2,
+     "hi": 99.6
+    },
+    "any_gold_page_found": {
+     "k": 43,
+     "n": 44,
+     "pct": 97.7,
+     "lo": 88.2,
+     "hi": 99.6
+    },
+    "correct_when_all_found": {
+     "k": 42,
+     "n": 43,
+     "pct": 97.7,
+     "lo": 87.9,
+     "hi": 99.6
+    },
+    "correct_when_not": {
+     "k": 1,
+     "n": 1,
+     "pct": 100,
+     "lo": 20.7,
+     "hi": 100
+    }
+   }
+  }
+ }
+}
