@@ -23,21 +23,22 @@ def bars(ax, rows, labels, colors, names, xlabel):
     ax.xaxis.grid(True, color=GRID, lw=0.8); ax.set_axisbelow(True); ax.tick_params(length=0); ax.set_xlabel(xlabel)
 
 A0, A1 = J('baseline', 'answers_summary.json'), J('after', 'answers_summary.json'); a0, a1 = A0['all'], A1['all']
-T0, T1 = J('baseline', 'tools_summary.json'), J('after', 'tools_summary.json')
+CT = json.load(open(f'{R}/results/compare_after.json'))['tools']
 # 1 answers by system
-fig, ax = plt.subplots(figsize=(7.4, 3.6)); C = [BLUE, ORANGE, AQUA, '#8a8a8a']
+fig, ax = plt.subplots(figsize=(7.4, 3.6)); C = [BLUE, ORANGE, AQUA, '#f2a600']
 sys = [a0['app'], a1['app'], a0['plain_doc'], a0['plain']]
 bars(ax, [[s['by_category'][c] for s in sys] for c in ('single', 'multi', 'injection')] + [[s['correct_answerable'] for s in sys]], ['one passage', 'several passages', 'file with hidden\ninstructions', 'all answerable'], C, ['app before', 'app after', 'same model + files pasted in', 'same model alone'], 'correct answers (black line: 95% interval; k/n at the right)')
 ax.set_title('Correct answers to questions that the files can answer'); ax.legend(frameon=False, fontsize=8.5, loc='upper center', bbox_to_anchor=(0.45, -0.17), ncol=4); save(fig, '01_answers_correct')
-# 2 tools recall
-fig, ax = plt.subplots(figsize=(7.4, 3.9)); t0, t1 = T0['all'], T1['all']; N = ['quiz', 'flashcards', 'roadmap', 'visual', 'map']
-bars(ax, [[t0['per_tool'][n]['recall'], t1['per_tool'][n]['recall']] for n in N] + [[t0['needs_tool'], t1['needs_tool']], [t0['no_tool_wanted_none_made'], t1['no_tool_wanted_none_made']]], ['quiz', 'flashcards', 'roadmap', 'drawing / chart', 'topic map', 'all requests', 'no tool wanted:\nnone made'], [BLUE, ORANGE], ['before', 'after'], 'right outcome in the chat stream (95% interval; k/n at the right)')
-ax.set_title('Does asking in chat create the right thing?'); ax.legend(frameon=False, fontsize=9, loc='upper center', bbox_to_anchor=(0.45, -0.15), ncol=2); save(fig, '02_tools_recall')
+# 2 tools recall (same messages before and after)
+fig, ax = plt.subplots(figsize=(7.4, 3.9)); N = ['quiz', 'flashcards', 'roadmap', 'visual', 'map']
+g = [CT['per_tool'][n] for n in N] + [CT['tool_wanted']['all'], CT['no_tool_wanted']['all']]
+bars(ax, [[x['before'], x['after']] for x in g], ['quiz', 'flashcards', 'roadmap', 'drawing / chart', 'topic map', 'all requests', 'no tool wanted:\nnone made'], [BLUE, ORANGE], ['before', 'after'], 'right outcome in the chat stream (95% interval; k/n at the right)')
+ax.set_title(f"Does asking in chat create the right thing? (same {CT['items']} messages)"); ax.legend(frameon=False, fontsize=9, loc='upper center', bbox_to_anchor=(0.45, -0.15), ncol=2); save(fig, '02_tools_recall')
 # 3 confusion matrices
 L = ['quiz', 'flashcards', 'roadmap', 'visual', 'map', 'none']; cm = LinearSegmentedColormap.from_list('b', ['#ffffff', '#9cc6f5', BLUE, '#123f73'])
 fig, axs = plt.subplots(1, 2, figsize=(7.6, 3.6), sharey=True)
-for ax, t, name in zip(axs, (t0, t1), ('before', 'after')):
-    m = [[t['confusion'][a][b] for b in L] for a in L]; rel = [[v / max(1, sum(r)) for v in r] for r in m]
+for ax, t, name in zip(axs, (CT['confusion']['before'], CT['confusion']['after']), ('before', 'after')):
+    m = [[t[a][b] for b in L] for a in L]; rel = [[v / max(1, sum(r)) for v in r] for r in m]
     ax.imshow(rel, cmap=cm, vmin=0, vmax=1)
     for i in range(6):
         for j in range(6):
@@ -46,19 +47,14 @@ for ax, t, name in zip(axs, (t0, t1), ('before', 'after')):
     for s in ax.spines.values(): s.set_visible(False)
 axs[0].set_ylabel('what the student asked for'); fig.tight_layout(); save(fig, '03_tools_confusion')
 # 4 causes
-def causes(t):
-    c = {}
-    for d in t['causes'].values():
-        for k, v in d.items(): c[k] = c.get(k, 0) + v
-    return c
-c0, c1 = causes(t0), causes(t1); keys = sorted(set(c0) | set(c1), key=lambda k: -(c0.get(k, 0) * 100 + c1.get(k, 0)))
+c0, c1 = CT['causes']['before'], CT['causes']['after']; keys = sorted(set(c0) | set(c1), key=lambda k: -(c0.get(k, 0) * 100 + c1.get(k, 0)))
 fig, ax = plt.subplots(figsize=(7.4, 0.62 * len(keys) + 1.1))
 for i, k in enumerate(keys):
     for d, c, col in ((-0.18, c0, BLUE), (0.18, c1, ORANGE)):
         ax.barh(i + d, c.get(k, 0), height=0.31, color=col, label=('before' if d < 0 else 'after') if i == 0 else None); ax.text(c.get(k, 0) + 0.25, i + d, c.get(k, 0), va='center', fontsize=9)
 import textwrap
-ax.set_yticks(range(len(keys)), [textwrap.fill(k, 34) for k in keys]); ax.invert_yaxis(); ax.set_xlabel(f"number of wrong outcomes (out of {t0['overall_right']['n']} messages, first run)"); ax.xaxis.grid(True, color=GRID, lw=0.8); ax.set_axisbelow(True); ax.tick_params(length=0)
-ax.set_title('Why chat requests went wrong'); ax.legend(frameon=False, loc='lower right'); save(fig, '04_tools_causes')
+ax.set_yticks(range(len(keys)), [textwrap.fill(k, 34) for k in keys]); ax.invert_yaxis(); ax.set_xlabel(f"number of wrong outcomes (same {CT['items']} messages)"); ax.xaxis.grid(True, color=GRID, lw=0.8); ax.set_axisbelow(True); ax.tick_params(length=0)
+ax.set_xticks(range(0, 21, 5)); ax.set_title('Why chat requests went wrong'); ax.legend(frameon=False, loc='lower right'); save(fig, '04_tools_causes')
 # 5 roadmap order
 S = J('baseline', 'algorithms_summary.json'); b = S['roadmap']['broken_edges']; u, e = S['roadmap']['unmastered_edges'], S['roadmap']['edges']
 rows = [('topological sort (Kahn)', b['kahn'] / e), ('app priority list', b['ranked_unmastered'] / u), ('weakest topic first', b['naive_weakest_first'] / u), ('order of input', b['naive_input_unmastered'] / u)]
@@ -73,10 +69,10 @@ axs[1].plot([r['topics'] for r in rt['roadmap']], [r['app_ms'] for r in rt['road
 for ax, t, x in zip(axs, ('Weekly planner', 'Roadmap ranker'), ('lessons in the roadmaps', 'topics')): ax.set_xscale('log'); ax.set_yscale('log'); ax.set_title(t); ax.set_xlabel(x); ax.grid(True, color=GRID, lw=0.8); ax.tick_params(length=0, which='both')
 axs[0].set_ylabel('median time, ms (25 runs)'); axs[0].legend(frameon=False, fontsize=8.5); fig.tight_layout(); save(fig, '06_runtime')
 # 7 latency
-fig, axs = plt.subplots(1, 2, figsize=(7.6, 2.9), sharey=True); LT = [('before', J('baseline', 'latency.json'), BLUE), ('after', J('after', 'latency.json'), ORANGE)]
+fig, axs = plt.subplots(1, 2, figsize=(7.6, 2.9), sharey=True); LT = [('before', J('baseline', 'latency.json'), BLUE)]
 for ax, key, t in zip(axs, ('ttft_ms', 'total_ms'), ('Time to the first words', 'Time to the complete answer')):
     for name, d, col in LT:
-        v = sorted(r[key] / 1000 for r in d['rows'] if not r['error'] and r['ttft_ms']); ax.step(v, [100 * (i + 1) / len(v) for i in range(len(v))], where='post', color=col, lw=2, ls='-' if name == 'before' else '--', label=f'{name} (n = {len(v)})')
+        v = sorted(r[key] / 1000 for r in d['rows'] if not r['error'] and r['ttft_ms']); ax.step(v, [100 * (i + 1) / len(v) for i in range(len(v))], where='post', color=col, lw=2, ls='-' if name == 'before' else '--', label=f'n = {len(v)} answers, before the fix')
     ax.set_title(t); ax.set_xlabel('seconds'); ax.set_xlim(left=0); ax.grid(True, color=GRID, lw=0.8); ax.tick_params(length=0)
 axs[0].set_ylabel('answers finished, %'); axs[0].legend(frameon=False, fontsize=9, loc='lower right'); fig.tight_layout(); save(fig, '07_latency')
 # 8 quiz tab

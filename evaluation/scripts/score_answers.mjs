@@ -13,7 +13,7 @@ const Q = JSON.parse(readFileSync(join(EVAL, 'datasets/questions.json')));
 // pages that the app's search put into the prompt (from the call log; kept in results so that scoring can be repeated)
 const retrFile = join(dir, 'answers_app_retrieval.json'), log = read(join(SCRATCH, `llm_answers_${label}.jsonl`));
 let retr = existsSync(retrFile) ? JSON.parse(readFileSync(retrFile)) : {};
-if (log.length) { retr = {}; for (const q of Q) { const l = log.filter((x) => x.status === 200 && x.user === q.q.slice(0, 300)).at(-1); if (l) retr[q.id] = l.excerpts.map((e) => `${e.file}#${e.page}`); } writeFileSync(retrFile, JSON.stringify(retr, null, 1)); }
+if (log.length) { for (const q of Q) { const l = log.filter((x) => x.status === 200 && x.user === q.q.slice(0, 300)).at(-1); if (l) retr[q.id] = l.excerpts.map((e) => `${e.file}#${e.page}`); } writeFileSync(retrFile, JSON.stringify(retr, null, 1)); }
 const verdict = new Map(read(join(dir, 'judge.jsonl')).map((v) => [`${v.id}|${v.mode}`, v.verdict]));
 const rows = [];
 for (const mode of ['app', 'plain_doc', 'plain']) {
