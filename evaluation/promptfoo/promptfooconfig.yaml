@@ -1,0 +1,10 @@
+description: Part 1 - answers from course files (app vs the same model alone)
+prompts: ['{{question}}']
+providers:
+  - { id: 'file://provider.mjs', label: plain, config: { mode: plain } }
+  - { id: 'file://provider.mjs', label: plain_doc, config: { mode: plain_doc } }
+  - { id: 'file://provider.mjs', label: app, config: { mode: app } }
+defaultTest:
+  assert:
+    - { type: javascript, value: 'file://assert.mjs' }
+tests: file://tests.mjs

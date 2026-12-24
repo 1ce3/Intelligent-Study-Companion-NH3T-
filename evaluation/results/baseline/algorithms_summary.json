@@ -1,0 +1,188 @@
+{
+ "cases": 500,
+ "timezone": "UTC",
+ "checker_self_test": {
+  "outside_free_time": {
+   "damaged": 200,
+   "caught": 200
+  },
+  "overlaps_other_session": {
+   "damaged": 200,
+   "caught": 200
+  },
+  "over_daily_cap": {
+   "damaged": 200,
+   "caught": 200
+  },
+  "outside_week": {
+   "damaged": 200,
+   "caught": 200
+  },
+  "prep_after_deadline": {
+   "damaged": 200,
+   "caught": 200
+  },
+  "lesson_order": {
+   "damaged": 200,
+   "caught": 200
+  }
+ },
+ "planner": {
+  "app": {
+   "cases_with_violation": 0,
+   "violations": {},
+   "prep_placed": 1251,
+   "prep_needed": 1700,
+   "mean_lessons": 4.748,
+   "mean_load_sd_minutes": 59.431,
+   "mean_prep_day_spread": 0.836
+  },
+  "edf": {
+   "cases_with_violation": 0,
+   "violations": {},
+   "prep_placed": 1314,
+   "prep_needed": 1700,
+   "mean_lessons": 7.452,
+   "mean_load_sd_minutes": 72.127,
+   "mean_prep_day_spread": 0.595
+  }
+ },
+ "roadmap": {
+  "edges": 12384,
+  "unmastered_edges": 10396,
+  "broken_edges": {
+   "kahn": 0,
+   "ranked_all": 4638,
+   "ranked_unmastered": 3013,
+   "naive_input_order": 6152,
+   "naive_input_unmastered": 5178,
+   "naive_weakest_first": 4392
+  },
+  "cases_broken_unmastered": 466,
+  "lost_topics": 0,
+  "cycles": {
+   "cases": 354,
+   "lost": 0,
+   "crashed": 0,
+   "flagged": 354
+  }
+ },
+ "srs": {
+  "sequences": 500,
+  "reviews": 9194,
+  "violations": {
+   "interval_not_positive": 0,
+   "ease_out_of_range": 0,
+   "again_not_shortest": 0,
+   "rating_order": 309,
+   "good_shrinks_interval": 0,
+   "date_mismatch": 0
+  },
+  "sequences_over_10_years": 115,
+  "examples": [
+   {
+    "key": "rating_order",
+    "seed": 20002,
+    "step": 6,
+    "card": {
+     "interval_days": 3,
+     "ease_factor": 2.6,
+     "repetitions": 1
+    },
+    "next": {
+     "again": 0.1,
+     "hard": 3.6,
+     "good": 3,
+     "easy": 10.14
+    }
+   },
+   {
+    "key": "rating_order",
+    "seed": 20002,
+    "step": 8,
+    "card": {
+     "interval_days": 3,
+     "ease_factor": 2.55,
+     "repetitions": 1
+    },
+    "next": {
+     "again": 0.1,
+     "hard": 3.6,
+     "good": 3,
+     "easy": 9.95
+    }
+   }
+  ],
+  "reviews_per_card_60_days": {
+   "app_all_good": 5,
+   "every_day": 60,
+   "every_3_days": 20
+  },
+  "all_easy_overflow": {
+   "review_number": 14,
+   "error": "Invalid time value",
+   "last_interval_days": 30098594.14
+  },
+  "due_filter_ok": true
+ },
+ "runtime": {
+  "planner": [
+   {
+    "lessons": 10,
+    "app_ms": 0.07873900000004141,
+    "edf_ms": 0.0483600000000024
+   },
+   {
+    "lessons": 50,
+    "app_ms": 0.10418699999991077,
+    "edf_ms": 0.0713340000000926
+   },
+   {
+    "lessons": 100,
+    "app_ms": 0.19204100000001745,
+    "edf_ms": 0.11147300000004634
+   },
+   {
+    "lessons": 500,
+    "app_ms": 0.3756140000000414,
+    "edf_ms": 4.674816000000078
+   },
+   {
+    "lessons": 1000,
+    "app_ms": 0.7605129999999463,
+    "edf_ms": 26.770639999999958
+   },
+   {
+    "lessons": 5000,
+    "app_ms": 4.176283000000012,
+    "edf_ms": 61.383806999999706
+   }
+  ],
+  "roadmap": [
+   {
+    "topics": 10,
+    "app_ms": 0.022832999999991443
+   },
+   {
+    "topics": 50,
+    "app_ms": 0.12619500000027983
+   },
+   {
+    "topics": 100,
+    "app_ms": 0.29141500000014275
+   },
+   {
+    "topics": 500,
+    "app_ms": 1.7637740000000122
+   },
+   {
+    "topics": 1000,
+    "app_ms": 3.7243860000003224
+   },
+   {
+    "topics": 5000,
+    "app_ms": 24.410390999999436
+   }
+  ]
+ }
+}

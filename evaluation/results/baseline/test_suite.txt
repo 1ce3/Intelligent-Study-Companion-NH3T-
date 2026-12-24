@@ -1,0 +1,15 @@
+--- npm test (src/module), main @ 0fb070f
+# tests 88
+# pass 87
+# fail 0
+# skipped 1
+--- user simulation + adaptive v2
+# tests 11
+# pass 11
+# fail 0
+# skipped 0
+--- frontend markdown
+# tests 6
+# pass 6
+# fail 0
+# skipped 0

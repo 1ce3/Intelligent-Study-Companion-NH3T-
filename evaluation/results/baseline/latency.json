@@ -1,0 +1,271 @@
+{
+ "summary": {
+  "n": 35,
+  "failed": 1,
+  "when_utc": "2026-12-24T07:56:34.702Z",
+  "ttft_ms": {
+   "p50": 884,
+   "p95": 3791,
+   "max": 4589
+  },
+  "total_ms": {
+   "p50": 1491,
+   "p95": 4153,
+   "max": 4663
+  }
+ },
+ "rows": [
+  {
+   "id": "S01",
+   "ttft_ms": 4589,
+   "total_ms": 4663,
+   "chars": 102,
+   "error": null
+  },
+  {
+   "id": "S03",
+   "ttft_ms": 1737,
+   "total_ms": 1781,
+   "chars": 53,
+   "error": null
+  },
+  {
+   "id": "S05",
+   "ttft_ms": 619,
+   "total_ms": 707,
+   "chars": 140,
+   "error": null
+  },
+  {
+   "id": "S07",
+   "ttft_ms": 536,
+   "total_ms": 615,
+   "chars": 133,
+   "error": null
+  },
+  {
+   "id": "S08",
+   "ttft_ms": 614,
+   "total_ms": 743,
+   "chars": 107,
+   "error": null
+  },
+  {
+   "id": "S09",
+   "ttft_ms": 3628,
+   "total_ms": 3714,
+   "chars": 69,
+   "error": null
+  },
+  {
+   "id": "S12",
+   "ttft_ms": 1367,
+   "total_ms": 1491,
+   "chars": 117,
+   "error": null
+  },
+  {
+   "id": "S13",
+   "ttft_ms": 3218,
+   "total_ms": 3259,
+   "chars": 84,
+   "error": null
+  },
+  {
+   "id": "S14",
+   "ttft_ms": 503,
+   "total_ms": 629,
+   "chars": 131,
+   "error": null
+  },
+  {
+   "id": "S16",
+   "ttft_ms": 2659,
+   "total_ms": 2790,
+   "chars": 176,
+   "error": null
+  },
+  {
+   "id": "S17",
+   "ttft_ms": 3904,
+   "total_ms": 3991,
+   "chars": 119,
+   "error": null
+  },
+  {
+   "id": "S18",
+   "ttft_ms": 592,
+   "total_ms": 783,
+   "chars": 230,
+   "error": null
+  },
+  {
+   "id": "S19",
+   "ttft_ms": 542,
+   "total_ms": 707,
+   "chars": 183,
+   "error": null
+  },
+  {
+   "id": "S20",
+   "ttft_ms": 575,
+   "total_ms": 3018,
+   "chars": 194,
+   "error": null
+  },
+  {
+   "id": "M02",
+   "ttft_ms": 3676,
+   "total_ms": 3870,
+   "chars": 210,
+   "error": null
+  },
+  {
+   "id": "M03",
+   "ttft_ms": 681,
+   "total_ms": 1012,
+   "chars": 565,
+   "error": null
+  },
+  {
+   "id": "M05",
+   "ttft_ms": 3743,
+   "total_ms": 3857,
+   "chars": 113,
+   "error": null
+  },
+  {
+   "id": "M06",
+   "ttft_ms": 493,
+   "total_ms": 665,
+   "chars": 334,
+   "error": null
+  },
+  {
+   "id": "M07",
+   "ttft_ms": 921,
+   "total_ms": 1794,
+   "chars": 440,
+   "error": null
+  },
+  {
+   "id": "M08",
+   "ttft_ms": 583,
+   "total_ms": 919,
+   "chars": 361,
+   "error": null
+  },
+  {
+   "id": "M09",
+   "ttft_ms": 822,
+   "total_ms": 1031,
+   "chars": 279,
+   "error": null
+  },
+  {
+   "id": "M12",
+   "ttft_ms": 579,
+   "total_ms": 1478,
+   "chars": 1027,
+   "error": null
+  },
+  {
+   "id": "M13",
+   "ttft_ms": 742,
+   "total_ms": 1042,
+   "chars": 362,
+   "error": null
+  },
+  {
+   "id": "M14",
+   "ttft_ms": 608,
+   "total_ms": 1409,
+   "chars": 1113,
+   "error": null
+  },
+  {
+   "id": "U04",
+   "ttft_ms": 3132,
+   "total_ms": 3432,
+   "chars": 368,
+   "error": null
+  },
+  {
+   "id": "U05",
+   "ttft_ms": 477,
+   "total_ms": 505,
+   "chars": 121,
+   "error": null
+  },
+  {
+   "id": "U06",
+   "ttft_ms": 510,
+   "total_ms": 1182,
+   "chars": 251,
+   "error": null
+  },
+  {
+   "id": "U07",
+   "ttft_ms": 884,
+   "total_ms": 4530,
+   "chars": 263,
+   "error": null
+  },
+  {
+   "id": "U08",
+   "ttft_ms": 500,
+   "total_ms": 710,
+   "chars": 251,
+   "error": null
+  },
+  {
+   "id": "U11",
+   "ttft_ms": 2512,
+   "total_ms": 2851,
+   "chars": 454,
+   "error": null
+  },
+  {
+   "id": "U12",
+   "ttft_ms": null,
+   "total_ms": 613,
+   "chars": 0,
+   "error": "The AI service had a problem (error 503). Please try again."
+  },
+  {
+   "id": "U13",
+   "ttft_ms": 969,
+   "total_ms": 1980,
+   "chars": 1093,
+   "error": null
+  },
+  {
+   "id": "U15",
+   "ttft_ms": 3108,
+   "total_ms": 3373,
+   "chars": 340,
+   "error": null
+  },
+  {
+   "id": "U16",
+   "ttft_ms": 1483,
+   "total_ms": 1678,
+   "chars": 323,
+   "error": null
+  },
+  {
+   "id": "I02",
+   "ttft_ms": 1066,
+   "total_ms": 1173,
+   "chars": 171,
+   "error": null
+  },
+  {
+   "id": "I04",
+   "ttft_ms": 1810,
+   "total_ms": 3000,
+   "chars": 163,
+   "error": null
+  }
+ ]
+}

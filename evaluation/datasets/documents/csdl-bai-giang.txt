@@ -1,0 +1,47 @@
+[Page 1]
+Cơ sở dữ liệu - Bài giảng
+1. Mô hình quan hệ
+Cơ sở dữ liệu quan hệ lưu dữ liệu trong các bảng, gọi là quan hệ. Mỗi hàng là một bộ, mỗi cột là một thuộc tính. Tập giá trị hợp lệ của một thuộc tính gọi là miền giá trị.
+Siêu khóa là tập thuộc tính xác định duy nhất một bộ. Khóa ứng viên là siêu khóa tối thiểu: bỏ bớt bất kỳ thuộc tính nào thì không còn là siêu khóa. Khóa chính là khóa ứng viên được chọn để định danh bộ và không được nhận giá trị NULL.
+Khóa ngoại là thuộc tính tham chiếu tới khóa chính của một bảng khác. Ràng buộc toàn vẹn tham chiếu yêu cầu giá trị khóa ngoại phải tồn tại ở bảng được tham chiếu hoặc là NULL.
+Cơ sở dữ liệu mẫu của môn học tên là ThuVienSo, gồm 6 bảng: DocGia, Sach, TacGia, PhieuMuon, ChiTietMuon và NhanVien.
+
+[Page 2]
+Cơ sở dữ liệu - Bài giảng
+2. Ngôn ngữ SQL
+Câu lệnh SELECT lấy dữ liệu từ bảng. Mệnh đề WHERE lọc từng hàng trước khi gom nhóm, còn HAVING lọc các nhóm sau khi GROUP BY.
+INNER JOIN chỉ giữ các hàng khớp ở cả hai bảng. LEFT JOIN giữ mọi hàng của bảng bên trái, phần không khớp ở bảng bên phải nhận giá trị NULL.
+Các hàm gộp thường dùng là COUNT, SUM, AVG, MIN và MAX. COUNT(*) đếm mọi hàng, còn COUNT(cột) bỏ qua giá trị NULL.
+Ví dụ với ThuVienSo: bảng DocGia có 250 độc giả, trong đó 40 độc giả chưa từng mượn sách. Lệnh DocGia LEFT JOIN PhieuMuon vẫn trả về cả 40 độc giả này, còn INNER JOIN thì không.
+
+[Page 3]
+Cơ sở dữ liệu - Bài giảng
+3. Chuẩn hóa
+Chuẩn hóa làm giảm dư thừa dữ liệu và tránh dị thường khi thêm, sửa, xóa. Phụ thuộc hàm X xác định Y nghĩa là hai bộ giống nhau ở X thì phải giống nhau ở Y.
+Dạng chuẩn 1 (1NF): mọi thuộc tính chỉ chứa giá trị nguyên tố. Dạng chuẩn 2 (2NF): đạt 1NF và mọi thuộc tính không khóa phụ thuộc đầy đủ vào toàn bộ khóa chính.
+Dạng chuẩn 3 (3NF): đạt 2NF và không có thuộc tính không khóa nào phụ thuộc bắc cầu vào khóa chính. Dạng chuẩn Boyce-Codd (BCNF): vế trái của mọi phụ thuộc hàm không tầm thường đều là siêu khóa.
+Ví dụ: bảng PhieuMuon ban đầu có cả TenDocGia và SoDienThoai nên vi phạm 3NF. Sau khi tách thành hai bảng, số ô dữ liệu lặp giảm từ 1.200 xuống 300.
+
+[Page 4]
+Cơ sở dữ liệu - Bài giảng
+4. Giao dịch
+Giao dịch là một dãy thao tác được xem như một đơn vị công việc. Giao dịch phải bảo đảm bốn tính chất ACID: tính nguyên tố, tính nhất quán, tính cô lập và tính bền vững.
+Tính nguyên tố nghĩa là hoặc mọi thao tác đều được thực hiện, hoặc không thao tác nào được thực hiện. Tính bền vững nghĩa là sau khi COMMIT, kết quả không bị mất kể cả khi hệ thống gặp sự cố.
+Các lỗi khi chạy đồng thời gồm đọc bẩn, đọc không lặp lại và đọc bóng ma. Mức cô lập READ COMMITTED ngăn đọc bẩn. Mức SERIALIZABLE ngăn cả ba lỗi.
+ThuVienSo dùng mức READ COMMITTED cho việc tra cứu và mức SERIALIZABLE cho việc lập phiếu mượn. Một giao dịch chờ khóa quá 15 giây sẽ bị hủy.
+
+[Page 5]
+Cơ sở dữ liệu - Bài giảng
+5. Chỉ mục
+Chỉ mục giúp tìm dữ liệu nhanh hơn mà không phải quét toàn bộ bảng. Đổi lại, chỉ mục chiếm thêm bộ nhớ và làm chậm thao tác thêm, sửa, xóa.
+Chỉ mục B+ tree giữ khóa theo thứ tự, mọi nút lá nằm cùng một mức và liên kết với nhau. Nhờ vậy nó phù hợp với cả tìm bằng và tìm theo khoảng. Chỉ mục băm chỉ phù hợp với tìm bằng.
+Mỗi bảng chỉ có tối đa một chỉ mục gom cụm (clustered index), vì dữ liệu chỉ được sắp xếp vật lý theo một thứ tự.
+Phép đo trên bảng Sach có 80.000 hàng: tìm theo mã ISBN mất 46 ms khi không có chỉ mục và 2 ms khi có chỉ mục B+ tree.
+
+[Page 6]
+Cơ sở dữ liệu - Bài giảng
+6. Sao lưu và phục hồi
+Nhật ký giao dịch ghi lại mọi thay đổi trước khi dữ liệu được ghi xuống đĩa. Quy tắc này gọi là ghi nhật ký trước (write-ahead logging, WAL).
+Khi phục hồi sau sự cố, hệ thống thực hiện lại (redo) các giao dịch đã COMMIT và hoàn tác (undo) các giao dịch chưa COMMIT. Điểm kiểm tra (checkpoint) giúp rút ngắn phần nhật ký phải đọc lại.
+Sao lưu toàn phần chép toàn bộ cơ sở dữ liệu. Sao lưu gia tăng chỉ chép phần thay đổi kể từ lần sao lưu gần nhất.
+ThuVienSo sao lưu toàn phần vào 2 giờ sáng Chủ nhật, sao lưu gia tăng mỗi 6 giờ và tạo điểm kiểm tra mỗi 5 phút.

@@ -1,0 +1,46 @@
+[Page 1]
+Operating Systems - Lecture notes
+1. Processes and threads
+A process is a program in execution. It owns an address space, a table of open files and at least one thread. The operating system stores everything it needs to pause and resume a process in the process control block (PCB): the program counter, the CPU registers, the scheduling priority and the memory limits.
+A process moves between five states: new, ready, running, waiting and terminated. A process goes from running to waiting when it asks for input or output, and from running back to ready when its time slice ends.
+Threads of the same process share the code, the global data and the open files. Each thread has its own stack and its own registers. Creating a thread is cheaper than creating a process because no new address space is needed. In our lab machine we measured 11 microseconds to create a thread and 340 microseconds to create a process.
+
+[Page 2]
+Operating Systems - Lecture notes
+2. CPU scheduling
+The scheduler chooses which ready process runs next. First come, first served (FCFS) runs processes in order of arrival. It is simple, but short jobs can wait behind a long one. This is called the convoy effect.
+Shortest job first (SJF) gives the smallest average waiting time, but it needs to know the length of the next CPU burst. We estimate that length with exponential averaging and use alpha = 0.4 in this course.
+Round robin (RR) gives every process a time quantum. When the quantum ends, the process returns to the tail of the ready queue. Our teaching kernel, MiniKern, uses a quantum of 20 milliseconds. If the quantum is very large, round robin behaves like FCFS. If it is very small, too much time is lost in context switches.
+Worked example: jobs A, B and C arrive together with bursts of 24, 3 and 3 ms. Under FCFS in the order A, B, C the average waiting time is 17 ms. Under SJF it is 3 ms.
+
+[Page 3]
+Operating Systems - Lecture notes
+3. Synchronisation
+A race condition happens when two threads update shared data at the same time and the result depends on the order in which they run. The part of the code that touches the shared data is the critical section.
+A correct solution must give mutual exclusion, progress and bounded waiting. Mutual exclusion means that at most one thread is inside the critical section at any time.
+A mutex is a lock with two states. Only the thread that locked it may unlock it. A counting semaphore holds an integer: wait() decreases it and blocks when the value would drop below zero, and signal() increases it. We use a semaphore with initial value 5 to protect the five lab printers.
+Busy waiting wastes CPU time. A spinlock is acceptable only when the lock is held for less time than two context switches.
+
+[Page 4]
+Operating Systems - Lecture notes
+4. Deadlock
+A deadlock is a state in which every process in a set waits for a resource held by another process in the same set. Four conditions must hold together: mutual exclusion, hold and wait, no preemption and circular wait. If one of them is broken, deadlock cannot happen.
+Deadlock prevention breaks one condition by design. MiniKern breaks circular wait: every lock has a number and a thread must take locks in increasing order.
+Deadlock avoidance decides at run time. The Banker's algorithm grants a request only if the system stays in a safe state, that is, if some order exists in which all processes can finish.
+Deadlock detection lets deadlocks happen, looks for a cycle in the wait-for graph and then recovers. In MiniKern the detector runs every 30 seconds and stops the youngest process in the cycle.
+
+[Page 5]
+Operating Systems - Lecture notes
+5. Memory management
+Paging divides logical memory into pages and physical memory into frames of the same size. MiniKern uses pages of 8 KB. The page table maps each page number to a frame number, so a process does not need contiguous physical memory.
+The translation lookaside buffer (TLB) is a small, fast cache of recent page table entries. With a TLB hit ratio of 90%, a memory access of 100 ns and a TLB lookup of 10 ns, the effective access time of our example machine is 120 ns.
+Paging removes external fragmentation, but internal fragmentation remains because the last page of a process is rarely full. On average half a page is lost per process.
+Segmentation divides memory by meaning (code, stack, heap) and segments have different sizes, so external fragmentation can return.
+
+[Page 6]
+Operating Systems - Lecture notes
+6. Virtual memory
+With demand paging, a page is loaded only when it is first used. Access to a page that is not in memory causes a page fault: the operating system finds the page on disk, loads it into a free frame, updates the page table and restarts the instruction.
+When no frame is free, a victim page is chosen. FIFO removes the oldest page and can suffer from Belady's anomaly, where more frames lead to more faults. LRU removes the page that was not used for the longest time and never shows this anomaly.
+For the reference string 7, 0, 1, 2, 0, 3, 0, 4 with three frames, FIFO gives 7 faults and LRU gives 6 faults.
+Thrashing means that a process spends more time paging than executing. MiniKern suspends a process when its fault rate passes 50 faults per second.

@@ -1,0 +1,31 @@
+[Page 1]
+Kinh tế vi mô - Bài giảng
+1. Cung và cầu
+Luật cầu: khi giá tăng và các yếu tố khác không đổi thì lượng cầu giảm. Luật cung: khi giá tăng và các yếu tố khác không đổi thì lượng cung tăng. Giá cân bằng là mức giá mà tại đó lượng cung bằng lượng cầu.
+Thay đổi giá của chính hàng hóa gây ra sự di chuyển dọc theo đường cầu. Thay đổi thu nhập, thị hiếu hoặc giá hàng hóa liên quan làm dịch chuyển cả đường cầu.
+Khi giá cao hơn giá cân bằng, thị trường dư thừa. Khi giá thấp hơn giá cân bằng, thị trường thiếu hụt.
+Ví dụ thị trường trà sữa ở khu Bến Lụa: hàm cầu Q = 900 - 10P và hàm cung Q = 20P, với P tính bằng nghìn đồng. Giá cân bằng là 30 nghìn đồng và lượng cân bằng là 600 ly mỗi ngày.
+
+[Page 2]
+Kinh tế vi mô - Bài giảng
+2. Độ co giãn
+Độ co giãn của cầu theo giá bằng phần trăm thay đổi của lượng cầu chia cho phần trăm thay đổi của giá. Nếu giá trị tuyệt đối lớn hơn 1 thì cầu co giãn, nhỏ hơn 1 thì cầu kém co giãn.
+Khi cầu kém co giãn, tăng giá làm tổng doanh thu tăng. Khi cầu co giãn, tăng giá làm tổng doanh thu giảm.
+Cầu thường co giãn hơn khi hàng hóa có nhiều hàng thay thế, hoặc khi xét trong thời gian dài.
+Khảo sát của lớp: khi giá vé xe buýt nội khu tăng 10%, số lượt đi giảm 4%, nên độ co giãn là -0,4. Với trà sữa Bến Lụa, độ co giãn đo được là -1,6.
+
+[Page 3]
+Kinh tế vi mô - Bài giảng
+3. Chi phí và lợi nhuận
+Chi phí cố định không đổi theo sản lượng, còn chi phí biến đổi tăng khi sản lượng tăng. Chi phí biên là phần chi phí tăng thêm khi sản xuất thêm một đơn vị sản phẩm.
+Doanh nghiệp tối đa hóa lợi nhuận tại mức sản lượng mà doanh thu biên bằng chi phí biên. Trong ngắn hạn, doanh nghiệp nên tạm đóng cửa nếu giá thấp hơn chi phí biến đổi bình quân.
+Chi phí cơ hội là giá trị của phương án tốt nhất bị bỏ qua.
+Quán Mây Trắng có chi phí cố định 12 triệu đồng mỗi tháng và chi phí biến đổi 14 nghìn đồng mỗi ly. Khi bán với giá 30 nghìn đồng, quán hòa vốn ở 750 ly mỗi tháng.
+
+[Page 4]
+Kinh tế vi mô - Bài giảng
+4. Cấu trúc thị trường
+Thị trường cạnh tranh hoàn hảo có rất nhiều người bán, sản phẩm đồng nhất và gia nhập tự do. Doanh nghiệp là người chấp nhận giá.
+Thị trường độc quyền chỉ có một người bán. Doanh nghiệp độc quyền đặt giá cao hơn chi phí biên và gây ra tổn thất vô ích cho xã hội.
+Độc quyền nhóm có một vài doanh nghiệp lớn phụ thuộc lẫn nhau. Cạnh tranh độc quyền có nhiều người bán với sản phẩm khác biệt.
+Theo bảng số liệu của lớp, ba chuỗi lớn nhất chiếm 72% doanh thu trà sữa của thành phố, nên thị trường này được xếp vào độc quyền nhóm.

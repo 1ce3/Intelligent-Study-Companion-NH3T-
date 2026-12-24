@@ -1,0 +1,74 @@
+[
+ {
+  "file": "os-lecture.pdf",
+  "notebook": "Operating Systems",
+  "lang": "en",
+  "pages": 6,
+  "words": 872,
+  "provenance": "written for this benchmark by an AI agent",
+  "licence": "CC0 1.0"
+ },
+ {
+  "file": "os-syllabus.pdf",
+  "notebook": "Operating Systems",
+  "lang": "en",
+  "pages": 2,
+  "words": 180,
+  "provenance": "written for this benchmark by an AI agent",
+  "licence": "CC0 1.0"
+ },
+ {
+  "file": "csdl-bai-giang.pdf",
+  "notebook": "Cơ sở dữ liệu",
+  "lang": "vi",
+  "pages": 6,
+  "words": 798,
+  "provenance": "written for this benchmark by an AI agent",
+  "licence": "CC0 1.0"
+ },
+ {
+  "file": "csdl-de-cuong.pdf",
+  "notebook": "Cơ sở dữ liệu",
+  "lang": "vi",
+  "pages": 2,
+  "words": 181,
+  "provenance": "written for this benchmark by an AI agent",
+  "licence": "CC0 1.0"
+ },
+ {
+  "file": "bio-notes.pdf",
+  "notebook": "Cell Biology",
+  "lang": "en",
+  "pages": 4,
+  "words": 426,
+  "provenance": "written for this benchmark by an AI agent",
+  "licence": "CC0 1.0"
+ },
+ {
+  "file": "bio-forum-handout.pdf",
+  "notebook": "Cell Biology",
+  "lang": "en",
+  "pages": 3,
+  "words": 271,
+  "provenance": "written for this benchmark by an AI agent",
+  "licence": "CC0 1.0"
+ },
+ {
+  "file": "vimo-bai-giang.pdf",
+  "notebook": "Kinh tế vi mô",
+  "lang": "vi",
+  "pages": 4,
+  "words": 509,
+  "provenance": "written for this benchmark by an AI agent",
+  "licence": "CC0 1.0"
+ },
+ {
+  "file": "vimo-tai-lieu-suu-tam.pdf",
+  "notebook": "Kinh tế vi mô",
+  "lang": "vi",
+  "pages": 2,
+  "words": 212,
+  "provenance": "written for this benchmark by an AI agent",
+  "licence": "CC0 1.0"
+ }
+]
