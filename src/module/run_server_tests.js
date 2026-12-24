@@ -166,7 +166,7 @@ test('Auth: signup sets an HttpOnly session cookie, /me reads it, password never
   await withStack(async ({ appUrl }) => {
     const s = await auth(appUrl, 'signup', { display_name: ' Lan ', email: 'Lan@Example.test', password: 'correct horse battery' });
     assert.equal(s.res.status, 201);
-    assert.deepEqual(Object.keys(s.json.user).sort(), ['display_name', 'email', 'id']);
+    assert.deepEqual(Object.keys(s.json.user).sort(), ['display_name', 'email', 'id', 'is_admin']);
     assert.equal(s.json.user.email, 'lan@example.test');
     const setCookie = s.res.headers.get('set-cookie');
     for (const flag of ['HttpOnly', 'Secure', 'SameSite=Lax']) assert.match(setCookie, new RegExp(flag));
