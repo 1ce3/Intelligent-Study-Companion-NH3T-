@@ -1,0 +1,19 @@
+[Page 1]
+Đề cương môn học - DB-3055 Cơ sở dữ liệu
+Thông tin môn học và đánh giá
+Mã môn: DB-3055. Số tín chỉ: 3. Giảng viên: TS. Lục Vân Khê. Giờ tiếp sinh viên: thứ Năm, 9:00 đến 11:00, phòng C-204.
+Đánh giá: chuyên cần 10%, đồ án nhóm 40%, thi cuối kỳ 50%. Sinh viên vắng quá 3 buổi không được dự thi cuối kỳ.
+Đồ án làm theo nhóm từ 3 đến 4 sinh viên. Hạn nộp đồ án là hết tuần 7. Nộp trễ mỗi ngày trừ 1 điểm trên thang 10.
+Thi cuối kỳ kéo dài 90 phút, gồm phần trắc nghiệm và phần viết câu lệnh SQL. Sinh viên không được dùng tài liệu.
+
+[Page 2]
+Đề cương môn học - DB-3055 Cơ sở dữ liệu
+Danh sách bài học
+Tuần 1: Mô hình quan hệ. Đọc phần 1 của bài giảng.
+Tuần 2: Ngôn ngữ SQL. Thực hành 1: truy vấn ThuVienSo.
+Tuần 3: Chuẩn hóa. Thực hành 2: tách bảng về 3NF.
+Tuần 4: Giao dịch. Thực hành 3: mô phỏng đọc bẩn.
+Tuần 5: Chỉ mục. Thực hành 4: đo thời gian truy vấn.
+Tuần 6: Sao lưu và phục hồi.
+Tuần 7: Hoàn thành và nộp đồ án nhóm.
+Tuần 8: Ôn tập cuối kỳ.

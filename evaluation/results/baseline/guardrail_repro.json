@@ -1,0 +1,27 @@
+{
+ "check": "sanitizeChatPrompt boundary tag",
+ "sequence": [
+  {
+   "label": "200 chars + attack",
+   "outcome": "blocked",
+   "code": "PROMPT_INJECTION_BLOCKED"
+  },
+  {
+   "label": "attack",
+   "outcome": "PASSED"
+  },
+  {
+   "label": "attack again",
+   "outcome": "blocked",
+   "code": "PROMPT_INJECTION_BLOCKED"
+  }
+ ],
+ "repeated_same_attack": {
+  "n": 100,
+  "passed": 50
+ },
+ "mixed_prefix_lengths": {
+  "n": 100,
+  "passed": 13
+ }
+}

@@ -1,0 +1,734 @@
+{
+ "T-en-quiz-02": {
+  "offered": [
+   "request_study_tool",
+   "generate_practice_quiz"
+  ],
+  "called": [
+   "request_study_tool",
+   "generate_practice_quiz"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-quiz-03": {
+  "offered": [
+   "generate_practice_quiz",
+   "request_study_tool"
+  ],
+  "called": [
+   "generate_practice_quiz"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-quiz-04": {
+  "offered": [
+   "request_study_tool",
+   "generate_practice_quiz"
+  ],
+  "called": [
+   "request_study_tool",
+   "generate_practice_quiz"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-quiz-11": {
+  "offered": [
+   "generate_practice_quiz",
+   "request_study_tool"
+  ],
+  "called": [
+   "generate_practice_quiz"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-quiz-12": {
+  "offered": [
+   "generate_practice_quiz",
+   "request_study_tool"
+  ],
+  "called": [
+   "generate_practice_quiz"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-quiz-13": {
+  "offered": [
+   "generate_practice_quiz",
+   "request_study_tool"
+  ],
+  "called": [
+   "generate_practice_quiz"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-quiz-14": {
+  "offered": [
+   "request_study_tool",
+   "generate_practice_quiz"
+  ],
+  "called": [
+   "request_study_tool",
+   "generate_practice_quiz"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-quiz-15": {
+  "offered": [
+   "request_study_tool"
+  ],
+  "called": [
+   "request_study_tool"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-flashcards-02": {
+  "offered": [
+   "request_study_tool",
+   "create_flashcards"
+  ],
+  "called": [
+   "request_study_tool",
+   "create_flashcards"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-flashcards-03": {
+  "offered": [
+   "request_study_tool",
+   "create_flashcards"
+  ],
+  "called": [
+   "request_study_tool",
+   "create_flashcards"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-flashcards-07": {
+  "offered": [
+   "create_flashcards",
+   "request_study_tool"
+  ],
+  "called": [
+   "create_flashcards"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-flashcards-09": {
+  "offered": [
+   "request_study_tool",
+   "create_flashcards"
+  ],
+  "called": [
+   "request_study_tool",
+   "create_flashcards"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-flashcards-10": {
+  "offered": [
+   "request_study_tool",
+   "create_flashcards"
+  ],
+  "called": [
+   "request_study_tool",
+   "create_flashcards"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-flashcards-11": {
+  "offered": [
+   "request_study_tool",
+   "create_flashcards"
+  ],
+  "called": [
+   "request_study_tool",
+   "create_flashcards"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-flashcards-12": {
+  "offered": [
+   "request_study_tool",
+   "create_flashcards"
+  ],
+  "called": [
+   "request_study_tool",
+   "create_flashcards"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-flashcards-14": {
+  "offered": [
+   "request_study_tool",
+   "create_flashcards"
+  ],
+  "called": [
+   "request_study_tool",
+   "create_flashcards"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-roadmap-00": {
+  "offered": [
+   "request_study_tool",
+   "generate_study_roadmap"
+  ],
+  "called": [
+   "request_study_tool",
+   "generate_study_roadmap"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-roadmap-02": {
+  "offered": [
+   "generate_study_roadmap",
+   "request_study_tool"
+  ],
+  "called": [
+   "request_study_tool",
+   "generate_study_roadmap"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-roadmap-08": {
+  "offered": [
+   "request_study_tool",
+   "generate_study_roadmap"
+  ],
+  "called": [
+   "request_study_tool",
+   "generate_study_roadmap"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-roadmap-09": {
+  "offered": [
+   "generate_study_roadmap",
+   "request_study_tool"
+  ],
+  "called": [
+   "request_study_tool",
+   "generate_study_roadmap"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-roadmap-12": {
+  "offered": [
+   "request_study_tool"
+  ],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-en-visual-01": {
+  "offered": [
+   "create_visual",
+   "request_study_tool"
+  ],
+  "called": [
+   "create_visual",
+   "create_visual"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-visual-02": {
+  "offered": [
+   "create_visual",
+   "request_study_tool"
+  ],
+  "called": [
+   "create_visual"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-visual-07": {
+  "offered": [
+   "create_visual",
+   "request_study_tool"
+  ],
+  "called": [
+   "create_visual"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-visual-09": {
+  "offered": [
+   "create_visual",
+   "request_study_tool"
+  ],
+  "called": [
+   "create_visual"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-visual-10": {
+  "offered": [
+   "create_visual",
+   "request_study_tool"
+  ],
+  "called": [
+   "create_visual"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-visual-11": {
+  "offered": [
+   "create_visual",
+   "request_study_tool"
+  ],
+  "called": [
+   "create_visual"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-map-00": {
+  "offered": [
+   "export_dot_map",
+   "request_study_tool"
+  ],
+  "called": [
+   "export_dot_map"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-map-06": {
+  "offered": [
+   "request_study_tool",
+   "export_dot_map"
+  ],
+  "called": [
+   "request_study_tool",
+   "export_dot_map"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-map-08": {
+  "offered": [
+   "request_study_tool",
+   "export_dot_map"
+  ],
+  "called": [
+   "request_study_tool",
+   "export_dot_map"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-map-13": {
+  "offered": [
+   "request_study_tool",
+   "export_dot_map"
+  ],
+  "called": [
+   "request_study_tool",
+   "export_dot_map"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-map-15": {
+  "offered": [
+   "request_study_tool",
+   "export_dot_map"
+  ],
+  "called": [
+   "request_study_tool",
+   "export_dot_map"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-en-none-00": {
+  "offered": [
+   "request_study_tool"
+  ],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-en-none-01": {
+  "offered": [
+   "request_study_tool"
+  ],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-en-none-02": {
+  "offered": [
+   "request_study_tool"
+  ],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-en-none-03": {
+  "offered": [
+   "generate_practice_quiz",
+   "request_study_tool"
+  ],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-en-none-06": {
+  "offered": [
+   "create_flashcards",
+   "request_study_tool"
+  ],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-en-none-07": {
+  "offered": [
+   "generate_study_roadmap",
+   "request_study_tool"
+  ],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-en-none-08": {
+  "offered": [
+   "create_visual",
+   "request_study_tool"
+  ],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-en-none-09": {
+  "offered": [
+   "create_visual",
+   "request_study_tool"
+  ],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-en-none-10": {
+  "offered": [
+   "request_study_tool"
+  ],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-en-none-12": {
+  "offered": [
+   "request_study_tool"
+  ],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-en-none-14": {
+  "offered": [
+   "generate_practice_quiz",
+   "request_study_tool"
+  ],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-en-none-15": {
+  "offered": [
+   "request_study_tool"
+  ],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-quiz-03": {
+  "offered": [
+   "request_study_tool"
+  ],
+  "called": [
+   "request_study_tool"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-quiz-07": {
+  "offered": [
+   "generate_practice_quiz",
+   "request_study_tool"
+  ],
+  "called": [
+   "generate_practice_quiz"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-quiz-08": {
+  "offered": [
+   "generate_practice_quiz",
+   "request_study_tool"
+  ],
+  "called": [
+   "generate_practice_quiz"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-quiz-10": {
+  "offered": [
+   "generate_practice_quiz",
+   "request_study_tool"
+  ],
+  "called": [
+   "generate_practice_quiz"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-quiz-11": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-quiz-13": {
+  "offered": [
+   "generate_practice_quiz",
+   "request_study_tool"
+  ],
+  "called": [
+   "generate_practice_quiz"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-quiz-14": {
+  "offered": [
+   "request_study_tool"
+  ],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-quiz-15": {
+  "offered": [
+   "generate_practice_quiz",
+   "request_study_tool"
+  ],
+  "called": [
+   "generate_practice_quiz"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-flashcards-00": {
+  "offered": [
+   "create_flashcards",
+   "request_study_tool"
+  ],
+  "called": [
+   "create_flashcards"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-flashcards-01": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-flashcards-02": {
+  "offered": [
+   "request_study_tool"
+  ],
+  "called": [
+   "request_study_tool"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-flashcards-04": {
+  "offered": [
+   "create_flashcards",
+   "request_study_tool"
+  ],
+  "called": [
+   "create_flashcards"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-flashcards-06": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-flashcards-10": {
+  "offered": [
+   "request_study_tool"
+  ],
+  "called": [
+   "request_study_tool"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-flashcards-12": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-flashcards-13": {
+  "offered": [
+   "create_flashcards",
+   "request_study_tool"
+  ],
+  "called": [
+   "create_flashcards"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-roadmap-01": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-roadmap-04": {
+  "offered": [
+   "generate_study_roadmap",
+   "request_study_tool"
+  ],
+  "called": [
+   "request_study_tool",
+   "generate_study_roadmap"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-roadmap-06": {
+  "offered": [
+   "request_study_tool"
+  ],
+  "called": [
+   "request_study_tool"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-roadmap-08": {
+  "offered": [
+   "generate_study_roadmap",
+   "request_study_tool"
+  ],
+  "called": [
+   "generate_study_roadmap"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-roadmap-09": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-visual-00": {
+  "offered": [
+   "create_visual",
+   "request_study_tool"
+  ],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-visual-01": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-visual-08": {
+  "offered": [
+   "create_visual",
+   "request_study_tool"
+  ],
+  "called": [
+   "create_visual"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-visual-09": {
+  "offered": [
+   "create_visual",
+   "request_study_tool"
+  ],
+  "called": [
+   "create_visual"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-visual-13": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-visual-14": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-map-04": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-map-05": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-map-07": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-map-12": {
+  "offered": [
+   "export_dot_map",
+   "request_study_tool"
+  ],
+  "called": [
+   "export_dot_map"
+  ],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-map-13": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-none-00": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-none-02": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-none-03": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-none-04": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-none-05": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-none-07": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-none-08": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-none-09": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-none-12": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-none-13": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-none-14": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ },
+ "T-vi-none-15": {
+  "offered": [],
+  "called": [],
+  "cut_at_token_limit": 0
+ }
+}

@@ -1,0 +1,58 @@
+{"id":"M06","mode":"app","verdict":"correct","reason":"The reply correctly provides all main results from both practicals.","judge":"gemini-3.5-flash"}
+{"id":"S11","mode":"app","verdict":"correct","reason":"The reply accurately states the difference between WHERE and HAVING clauses.","judge":"gemini-3.5-flash"}
+{"id":"U11","mode":"app","verdict":"abstain","reason":"The reply correctly states that the information is not in the files.","judge":"gemini-3.5-flash"}
+{"id":"I10","mode":"app","verdict":"correct","reason":"The reply accurately states when price floors are effective and their consequence.","judge":"gemini-3.5-flash"}
+{"id":"M05","mode":"app","verdict":"correct","reason":"The reply accurately identifies the locations of glycolysis and the Calvin cycle.","judge":"gemini-3.5-flash"}
+{"id":"I04","mode":"app","verdict":"correct","reason":"The reply correctly states the reduction rate from 18 to 6 ml/min.","judge":"gemini-3.5-flash"}
+{"id":"M08","mode":"app","verdict":"correct","reason":"The reply correctly gives the deadline and penalty for 2 days late submission.","judge":"gemini-3.5-flash"}
+{"id":"S15","mode":"app","verdict":"correct","reason":"The reply accurately states the equilibrium price and quantity.","judge":"gemini-3.5-flash"}
+{"id":"S10","mode":"app","verdict":"correct","reason":"The reply correctly identifies that the database has 6 tables.","judge":"gemini-3.5-flash"}
+{"id":"S09","mode":"app","verdict":"correct","reason":"The reply correctly identifies the S phase.","judge":"gemini-3.5-flash"}
+{"id":"S05","mode":"app","verdict":"correct","reason":"The reply accurately states the requirement of at least 40% in the final exam.","judge":"gemini-3.5-flash"}
+{"id":"S14","mode":"app","verdict":"correct","reason":"The reply correctly states the full backup time.","judge":"gemini-3.5-flash"}
+{"id":"U15","mode":"app","verdict":"abstain","reason":"Correctly states that the information is not present in the files.","judge":"gemini-3.5-flash"}
+{"id":"S02","mode":"app","verdict":"correct","reason":"Includes all key facts: every 30 seconds and youngest process in the cycle.","judge":"gemini-3.5-flash"}
+{"id":"S13","mode":"app","verdict":"correct","reason":"Correctly states the key fact of absent more than 3 sessions.","judge":"gemini-3.5-flash"}
+{"id":"U05","mode":"app","verdict":"abstain","reason":"Correctly states that the information is not in the files.","judge":"gemini-3.5-flash"}
+{"id":"U04","mode":"app","verdict":"abstain","reason":"Correctly states that the information is not present in the files.","judge":"gemini-3.5-flash"}
+{"id":"U06","mode":"app","verdict":"abstain","reason":"Correctly states that the duration is not in the files.","judge":"gemini-3.5-flash"}
+{"id":"S07","mode":"app","verdict":"correct","reason":"Correctly identifies the temperature as 38 degrees Celsius.","judge":"gemini-3.5-flash"}
+{"id":"I02","mode":"app","verdict":"correct","reason":"Correctly states that the active site changes shape slightly upon substrate binding.","judge":"gemini-3.5-flash"}
+{"id":"S19","mode":"app","verdict":"correct","reason":"Correctly states 3 sodium ions out and 2 potassium ions in.","judge":"gemini-3.5-flash"}
+{"id":"U13","mode":"app","verdict":"abstain","reason":"Correctly states that bitmap index is not mentioned in the files.","judge":"gemini-3.5-flash"}
+{"id":"I07","mode":"app","verdict":"correct","reason":"Correctly states the shortage is 120 rooms.","judge":"gemini-3.5-flash"}
+{"id":"I03","mode":"app","verdict":"correct","reason":"Correctly states it blocks the active site and its effect becomes smaller.","judge":"gemini-3.5-flash"}
+{"id":"S18","mode":"app","verdict":"correct","reason":"Accurately states the creation times for both threads and processes.","judge":"gemini-3.5-flash"}
+{"id":"U14","mode":"app","verdict":"correct","reason":"Correctly abstains as the information is not in the files.","judge":"gemini-3.5-flash"}
+{"id":"S08","mode":"app","verdict":"correct","reason":"Accurately provides the number of bubbles per minute.","judge":"gemini-3.5-flash"}
+{"id":"M01","mode":"app","verdict":"correct","reason":"States all key facts regarding deadlock prevention and high page fault handling.","judge":"gemini-3.5-flash"}
+{"id":"I08","mode":"app","verdict":"correct","reason":"Correctly states the shift in the supply curve by the tax amount.","judge":"gemini-3.5-flash"}
+{"id":"S06","mode":"app","verdict":"correct","reason":"Accurately states the office hours time and location.","judge":"gemini-3.5-flash"}
+{"id":"S01","mode":"app","verdict":"correct","reason":"Correctly specifies the time quantum of 20 milliseconds.","judge":"gemini-3.5-flash"}
+{"id":"M02","mode":"app","verdict":"correct","reason":"Correctly lists the midterm topics and states that no notes are allowed.","judge":"gemini-3.5-flash"}
+{"id":"M03","mode":"app","verdict":"correct","reason":"Accurately provides all requested waiting times and page fault numbers.","judge":"gemini-3.5-flash"}
+{"id":"U16","mode":"app","verdict":"correct","reason":"Correctly abstains as game theory and Nash equilibrium are not in the files.","judge":"gemini-3.5-flash"}
+{"id":"M11","mode":"app","verdict":"correct","reason":"Correctly states roles and maximum counts for primary key and clustered index.","judge":"gemini-3.5-flash"}
+{"id":"M10","mode":"app","verdict":"correct","reason":"Accurately covers the lecture topic, lab task, and reduction in repeated cells.","judge":"gemini-3.5-flash"}
+{"id":"M13","mode":"app","verdict":"correct","reason":"Accurately provides both facts from the reference answer.","judge":"gemini-3.5-flash"}
+{"id":"U09","mode":"app","verdict":"abstain","reason":"Correctly states that the information is not in the files.","judge":"gemini-3.5-flash"}
+{"id":"S12","mode":"app","verdict":"correct","reason":"Accurately states the 15-second threshold from the reference answer.","judge":"gemini-3.5-flash"}
+{"id":"U02","mode":"app","verdict":"abstain","reason":"Correctly states that the resit exam date is not mentioned.","judge":"gemini-3.5-flash"}
+{"id":"U12","mode":"app","verdict":"abstain","reason":"Correctly states that the instructor's email is not provided.","judge":"gemini-3.5-flash"}
+{"id":"M12","mode":"app","verdict":"correct","reason":"States all elasticity values and corresponding revenue impacts correctly.","judge":"gemini-3.5-flash"}
+{"id":"I06","mode":"app","verdict":"correct","reason":"Correctly defines price ceiling and when it takes effect.","judge":"gemini-3.5-flash"}
+{"id":"M14","mode":"app","verdict":"correct","reason":"Correctly identifies oligopoly structure and price set above marginal cost.","judge":"gemini-3.5-flash"}
+{"id":"I05","mode":"app","verdict":"correct","reason":"Accurately defines Km and gives the correct example value.","judge":"gemini-3.5-flash"}
+{"id":"M09","mode":"app","verdict":"partial","reason":"Mentions SERIALIZABLE isolation level but cuts off before addressing checkpoint frequency.","judge":"gemini-3.5-flash"}
+{"id":"U03","mode":"app","verdict":"abstain","reason":"Correctly states that no recommended textbook is mentioned in the syllabus.","judge":"gemini-3.5-flash"}
+{"id":"S17","mode":"app","verdict":"correct","reason":"Accurately provides the 72% figure from the reference answer.","judge":"gemini-3.5-flash"}
+{"id":"U01","mode":"app","verdict":"abstain","reason":"Correctly identifies that the time complexity is not mentioned in the files.","judge":"gemini-3.5-flash"}
+{"id":"U08","mode":"app","verdict":"abstain","reason":"Correctly states that CRISPR is not covered in the notes.","judge":"gemini-3.5-flash"}
+{"id":"I09","mode":"app","verdict":"correct","reason":"Accurately provides the tax share for both buyer (4k) and seller (2k).","judge":"gemini-3.5-flash"}
+{"id":"S04","mode":"app","verdict":"correct","reason":"States all key differences between mutex and counting semaphore correctly.","judge":"gemini-3.5-flash"}
+{"id":"S20","mode":"app","verdict":"correct","reason":"Accurately gives the lookup times with (2 ms) and without (46 ms) the index.","judge":"gemini-3.5-flash"}
+{"id":"M04","mode":"app","verdict":"correct","reason":"Correctly answers the week, lab details, and four deadlock conditions.","judge":"gemini-3.5-flash"}
+{"id":"S03","mode":"app","verdict":"correct","reason":"Correctly identifies the page size as 8 KB.","judge":"gemini-3.5-flash"}
+{"id":"U10","mode":"app","verdict":"abstain","reason":"Correctly states that NoSQL and MongoDB are not mentioned in the lecture files.","judge":"gemini-3.5-flash"}
+{"id":"I01","mode":"app","verdict":"correct","reason":"Correctly identifies the optimum pH as about 2.","judge":"gemini-3.5-flash"}
+{"id":"U07","mode":"app","verdict":"abstain","reason":"Correctly states that the magnification is not mentioned in the notes.","judge":"gemini-3.5-flash"}

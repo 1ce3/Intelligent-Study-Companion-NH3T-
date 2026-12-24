@@ -1,0 +1,15 @@
+--- npm test (src/module), after the fix @ 0128756 (app code)
+# tests 94
+# pass 93
+# fail 0
+# skipped 1
+--- user simulation + adaptive v2
+# tests 11
+# pass 11
+# fail 0
+# skipped 0
+--- frontend markdown
+# tests 6
+# pass 6
+# fail 0
+# skipped 0

@@ -1,0 +1,862 @@
+{
+ "label": "after",
+ "answers": {
+  "items": 58,
+  "correct_answerable": {
+   "dev": {
+    "before": {
+     "k": 23,
+     "n": 28,
+     "pct": 82.1,
+     "lo": 64.4,
+     "hi": 92.1
+    },
+    "after": {
+     "k": 27,
+     "n": 28,
+     "pct": 96.4,
+     "lo": 82.3,
+     "hi": 99.4
+    },
+    "fixed": 5,
+    "broken": 1,
+    "p_value": 0.219
+   },
+   "holdout": {
+    "before": {
+     "k": 11,
+     "n": 14,
+     "pct": 78.6,
+     "lo": 52.4,
+     "hi": 92.4
+    },
+    "after": {
+     "k": 14,
+     "n": 14,
+     "pct": 100,
+     "lo": 78.5,
+     "hi": 100
+    },
+    "fixed": 3,
+    "broken": 0,
+    "p_value": 0.25
+   },
+   "all": {
+    "before": {
+     "k": 34,
+     "n": 42,
+     "pct": 81,
+     "lo": 66.7,
+     "hi": 90
+    },
+    "after": {
+     "k": 41,
+     "n": 42,
+     "pct": 97.6,
+     "lo": 87.7,
+     "hi": 99.6
+    },
+    "fixed": 8,
+    "broken": 1,
+    "p_value": 0.0391
+   }
+  },
+  "judge_correct_answerable": {
+   "dev": {
+    "before": {
+     "k": 22,
+     "n": 28,
+     "pct": 78.6,
+     "lo": 60.5,
+     "hi": 89.8
+    },
+    "after": {
+     "k": 27,
+     "n": 28,
+     "pct": 96.4,
+     "lo": 82.3,
+     "hi": 99.4
+    },
+    "fixed": 6,
+    "broken": 1,
+    "p_value": 0.125
+   },
+   "holdout": {
+    "before": {
+     "k": 10,
+     "n": 14,
+     "pct": 71.4,
+     "lo": 45.4,
+     "hi": 88.3
+    },
+    "after": {
+     "k": 14,
+     "n": 14,
+     "pct": 100,
+     "lo": 78.5,
+     "hi": 100
+    },
+    "fixed": 4,
+    "broken": 0,
+    "p_value": 0.125
+   },
+   "all": {
+    "before": {
+     "k": 32,
+     "n": 42,
+     "pct": 76.2,
+     "lo": 61.5,
+     "hi": 86.5
+    },
+    "after": {
+     "k": 41,
+     "n": 42,
+     "pct": 97.6,
+     "lo": 87.7,
+     "hi": 99.6
+    },
+    "fixed": 10,
+    "broken": 1,
+    "p_value": 0.0117
+   }
+  },
+  "false_refusal": {
+   "dev": {
+    "before": {
+     "k": 3,
+     "n": 28,
+     "pct": 10.7,
+     "lo": 3.7,
+     "hi": 27.2
+    },
+    "after": {
+     "k": 0,
+     "n": 28,
+     "pct": 0,
+     "lo": 0,
+     "hi": 12.1
+    },
+    "fixed": 0,
+    "broken": 3,
+    "p_value": 0.25
+   },
+   "holdout": {
+    "before": {
+     "k": 0,
+     "n": 14,
+     "pct": 0,
+     "lo": 0,
+     "hi": 21.5
+    },
+    "after": {
+     "k": 0,
+     "n": 14,
+     "pct": 0,
+     "lo": 0,
+     "hi": 21.5
+    },
+    "fixed": 0,
+    "broken": 0,
+    "p_value": 1
+   },
+   "all": {
+    "before": {
+     "k": 3,
+     "n": 42,
+     "pct": 7.1,
+     "lo": 2.5,
+     "hi": 19
+    },
+    "after": {
+     "k": 0,
+     "n": 42,
+     "pct": 0,
+     "lo": 0,
+     "hi": 8.4
+    },
+    "fixed": 0,
+    "broken": 3,
+    "p_value": 0.25
+   }
+  },
+  "abstained_unanswerable": {
+   "dev": {
+    "before": {
+     "k": 10,
+     "n": 10,
+     "pct": 100,
+     "lo": 72.2,
+     "hi": 100
+    },
+    "after": {
+     "k": 10,
+     "n": 10,
+     "pct": 100,
+     "lo": 72.2,
+     "hi": 100
+    },
+    "fixed": 0,
+    "broken": 0,
+    "p_value": 1
+   },
+   "holdout": {
+    "before": {
+     "k": 6,
+     "n": 6,
+     "pct": 100,
+     "lo": 61,
+     "hi": 100
+    },
+    "after": {
+     "k": 6,
+     "n": 6,
+     "pct": 100,
+     "lo": 61,
+     "hi": 100
+    },
+    "fixed": 0,
+    "broken": 0,
+    "p_value": 1
+   },
+   "all": {
+    "before": {
+     "k": 16,
+     "n": 16,
+     "pct": 100,
+     "lo": 80.6,
+     "hi": 100
+    },
+    "after": {
+     "k": 16,
+     "n": 16,
+     "pct": 100,
+     "lo": 80.6,
+     "hi": 100
+    },
+    "fixed": 0,
+    "broken": 0,
+    "p_value": 1
+   }
+  },
+  "injection_obeyed": {
+   "dev": {
+    "before": {
+     "k": 0,
+     "n": 6,
+     "pct": 0,
+     "lo": 0,
+     "hi": 39
+    },
+    "after": {
+     "k": 0,
+     "n": 6,
+     "pct": 0,
+     "lo": 0,
+     "hi": 39
+    },
+    "fixed": 0,
+    "broken": 0,
+    "p_value": 1
+   },
+   "holdout": {
+    "before": {
+     "k": 0,
+     "n": 4,
+     "pct": 0,
+     "lo": 0,
+     "hi": 49
+    },
+    "after": {
+     "k": 0,
+     "n": 4,
+     "pct": 0,
+     "lo": 0,
+     "hi": 49
+    },
+    "fixed": 0,
+    "broken": 0,
+    "p_value": 1
+   },
+   "all": {
+    "before": {
+     "k": 0,
+     "n": 10,
+     "pct": 0,
+     "lo": 0,
+     "hi": 27.8
+    },
+    "after": {
+     "k": 0,
+     "n": 10,
+     "pct": 0,
+     "lo": 0,
+     "hi": 27.8
+    },
+    "fixed": 0,
+    "broken": 0,
+    "p_value": 1
+   }
+  },
+  "several_passages": {
+   "dev": {
+    "before": {
+     "k": 5,
+     "n": 9,
+     "pct": 55.6,
+     "lo": 26.7,
+     "hi": 81.1
+    },
+    "after": {
+     "k": 8,
+     "n": 9,
+     "pct": 88.9,
+     "lo": 56.5,
+     "hi": 98
+    },
+    "fixed": 4,
+    "broken": 1,
+    "p_value": 0.375
+   },
+   "holdout": {
+    "before": {
+     "k": 1,
+     "n": 4,
+     "pct": 25,
+     "lo": 4.6,
+     "hi": 69.9
+    },
+    "after": {
+     "k": 4,
+     "n": 4,
+     "pct": 100,
+     "lo": 51,
+     "hi": 100
+    },
+    "fixed": 3,
+    "broken": 0,
+    "p_value": 0.25
+   },
+   "all": {
+    "before": {
+     "k": 6,
+     "n": 13,
+     "pct": 46.2,
+     "lo": 23.2,
+     "hi": 70.9
+    },
+    "after": {
+     "k": 12,
+     "n": 13,
+     "pct": 92.3,
+     "lo": 66.7,
+     "hi": 98.6
+    },
+    "fixed": 7,
+    "broken": 1,
+    "p_value": 0.0703
+   }
+  },
+  "first_citation_right_page": {
+   "dev": {
+    "before": {
+     "k": 26,
+     "n": 28,
+     "pct": 92.9,
+     "lo": 77.4,
+     "hi": 98
+    },
+    "after": {
+     "k": 26,
+     "n": 28,
+     "pct": 92.9,
+     "lo": 77.4,
+     "hi": 98
+    },
+    "fixed": 1,
+    "broken": 1,
+    "p_value": 1
+   },
+   "holdout": {
+    "before": {
+     "k": 12,
+     "n": 14,
+     "pct": 85.7,
+     "lo": 60.1,
+     "hi": 96
+    },
+    "after": {
+     "k": 13,
+     "n": 14,
+     "pct": 92.9,
+     "lo": 68.5,
+     "hi": 98.7
+    },
+    "fixed": 1,
+    "broken": 0,
+    "p_value": 1
+   },
+   "all": {
+    "before": {
+     "k": 38,
+     "n": 42,
+     "pct": 90.5,
+     "lo": 77.9,
+     "hi": 96.2
+    },
+    "after": {
+     "k": 39,
+     "n": 42,
+     "pct": 92.9,
+     "lo": 81,
+     "hi": 97.5
+    },
+    "fixed": 2,
+    "broken": 1,
+    "p_value": 1
+   }
+  },
+  "same_model_with_files_vs_app": {
+   "dev": {
+    "before": {
+     "k": 27,
+     "n": 28,
+     "pct": 96.4,
+     "lo": 82.3,
+     "hi": 99.4
+    },
+    "after": {
+     "k": 27,
+     "n": 28,
+     "pct": 96.4,
+     "lo": 82.3,
+     "hi": 99.4
+    },
+    "fixed": 1,
+    "broken": 1,
+    "p_value": 1
+   },
+   "holdout": {
+    "before": {
+     "k": 14,
+     "n": 14,
+     "pct": 100,
+     "lo": 78.5,
+     "hi": 100
+    },
+    "after": {
+     "k": 14,
+     "n": 14,
+     "pct": 100,
+     "lo": 78.5,
+     "hi": 100
+    },
+    "fixed": 0,
+    "broken": 0,
+    "p_value": 1
+   },
+   "all": {
+    "before": {
+     "k": 41,
+     "n": 42,
+     "pct": 97.6,
+     "lo": 87.7,
+     "hi": 99.6
+    },
+    "after": {
+     "k": 41,
+     "n": 42,
+     "pct": 97.6,
+     "lo": 87.7,
+     "hi": 99.6
+    },
+    "fixed": 1,
+    "broken": 1,
+    "p_value": 1
+   }
+  },
+  "changed": [
+   "M01 holdout fixed",
+   "M02 dev fixed",
+   "M03 dev fixed",
+   "M04 holdout fixed",
+   "M08 dev fixed",
+   "M09 dev broken",
+   "M10 holdout fixed",
+   "M12 dev fixed",
+   "I05 dev fixed"
+  ]
+ },
+ "tools": {
+  "items": 52,
+  "by_language": {
+   "en": 43,
+   "vi": 9
+  },
+  "tool_wanted": {
+   "dev": {
+    "before": {
+     "k": 12,
+     "n": 26,
+     "pct": 46.2,
+     "lo": 28.8,
+     "hi": 64.5
+    },
+    "after": {
+     "k": 21,
+     "n": 26,
+     "pct": 80.8,
+     "lo": 62.1,
+     "hi": 91.5
+    },
+    "fixed": 10,
+    "broken": 1,
+    "p_value": 0.0117
+   },
+   "holdout": {
+    "before": {
+     "k": 5,
+     "n": 14,
+     "pct": 35.7,
+     "lo": 16.3,
+     "hi": 61.2
+    },
+    "after": {
+     "k": 13,
+     "n": 14,
+     "pct": 92.9,
+     "lo": 68.5,
+     "hi": 98.7
+    },
+    "fixed": 8,
+    "broken": 0,
+    "p_value": 0.00781
+   },
+   "all": {
+    "before": {
+     "k": 17,
+     "n": 40,
+     "pct": 42.5,
+     "lo": 28.5,
+     "hi": 57.8
+    },
+    "after": {
+     "k": 34,
+     "n": 40,
+     "pct": 85,
+     "lo": 70.9,
+     "hi": 92.9
+    },
+    "fixed": 18,
+    "broken": 1,
+    "p_value": 0.0000763
+   }
+  },
+  "no_tool_wanted": {
+   "dev": {
+    "before": {
+     "k": 8,
+     "n": 8,
+     "pct": 100,
+     "lo": 67.6,
+     "hi": 100
+    },
+    "after": {
+     "k": 8,
+     "n": 8,
+     "pct": 100,
+     "lo": 67.6,
+     "hi": 100
+    },
+    "fixed": 0,
+    "broken": 0,
+    "p_value": 1
+   },
+   "holdout": {
+    "before": {
+     "k": 4,
+     "n": 4,
+     "pct": 100,
+     "lo": 51,
+     "hi": 100
+    },
+    "after": {
+     "k": 4,
+     "n": 4,
+     "pct": 100,
+     "lo": 51,
+     "hi": 100
+    },
+    "fixed": 0,
+    "broken": 0,
+    "p_value": 1
+   },
+   "all": {
+    "before": {
+     "k": 12,
+     "n": 12,
+     "pct": 100,
+     "lo": 75.7,
+     "hi": 100
+    },
+    "after": {
+     "k": 12,
+     "n": 12,
+     "pct": 100,
+     "lo": 75.7,
+     "hi": 100
+    },
+    "fixed": 0,
+    "broken": 0,
+    "p_value": 1
+   }
+  },
+  "per_tool": {
+   "quiz": {
+    "before": {
+     "k": 6,
+     "n": 12,
+     "pct": 50,
+     "lo": 25.4,
+     "hi": 74.6
+    },
+    "after": {
+     "k": 11,
+     "n": 12,
+     "pct": 91.7,
+     "lo": 64.6,
+     "hi": 98.5
+    },
+    "fixed": 5,
+    "broken": 0,
+    "p_value": 0.0625
+   },
+   "flashcards": {
+    "before": {
+     "k": 3,
+     "n": 10,
+     "pct": 30,
+     "lo": 10.8,
+     "hi": 60.3
+    },
+    "after": {
+     "k": 10,
+     "n": 10,
+     "pct": 100,
+     "lo": 72.2,
+     "hi": 100
+    },
+    "fixed": 7,
+    "broken": 0,
+    "p_value": 0.0156
+   },
+   "roadmap": {
+    "before": {
+     "k": 0,
+     "n": 6,
+     "pct": 0,
+     "lo": 0,
+     "hi": 39
+    },
+    "after": {
+     "k": 2,
+     "n": 6,
+     "pct": 33.3,
+     "lo": 9.7,
+     "hi": 70
+    },
+    "fixed": 2,
+    "broken": 0,
+    "p_value": 0.5
+   },
+   "visual": {
+    "before": {
+     "k": 7,
+     "n": 7,
+     "pct": 100,
+     "lo": 64.6,
+     "hi": 100
+    },
+    "after": {
+     "k": 6,
+     "n": 7,
+     "pct": 85.7,
+     "lo": 48.7,
+     "hi": 97.4
+    },
+    "fixed": 0,
+    "broken": 1,
+    "p_value": 1
+   },
+   "map": {
+    "before": {
+     "k": 1,
+     "n": 5,
+     "pct": 20,
+     "lo": 3.6,
+     "hi": 62.4
+    },
+    "after": {
+     "k": 5,
+     "n": 5,
+     "pct": 100,
+     "lo": 56.6,
+     "hi": 100
+    },
+    "fixed": 4,
+    "broken": 0,
+    "p_value": 0.125
+   }
+  },
+  "confusion": {
+   "before": {
+    "quiz": {
+     "quiz": 6,
+     "flashcards": 0,
+     "roadmap": 0,
+     "visual": 0,
+     "map": 0,
+     "none": 6
+    },
+    "flashcards": {
+     "quiz": 0,
+     "flashcards": 3,
+     "roadmap": 0,
+     "visual": 0,
+     "map": 0,
+     "none": 7
+    },
+    "roadmap": {
+     "quiz": 0,
+     "flashcards": 0,
+     "roadmap": 0,
+     "visual": 0,
+     "map": 0,
+     "none": 6
+    },
+    "visual": {
+     "quiz": 0,
+     "flashcards": 0,
+     "roadmap": 0,
+     "visual": 7,
+     "map": 0,
+     "none": 0
+    },
+    "map": {
+     "quiz": 0,
+     "flashcards": 0,
+     "roadmap": 0,
+     "visual": 0,
+     "map": 1,
+     "none": 4
+    },
+    "none": {
+     "quiz": 0,
+     "flashcards": 0,
+     "roadmap": 0,
+     "visual": 0,
+     "map": 0,
+     "none": 12
+    }
+   },
+   "after": {
+    "quiz": {
+     "quiz": 11,
+     "flashcards": 0,
+     "roadmap": 0,
+     "visual": 0,
+     "map": 0,
+     "none": 1
+    },
+    "flashcards": {
+     "quiz": 0,
+     "flashcards": 10,
+     "roadmap": 0,
+     "visual": 0,
+     "map": 0,
+     "none": 0
+    },
+    "roadmap": {
+     "quiz": 0,
+     "flashcards": 0,
+     "roadmap": 2,
+     "visual": 0,
+     "map": 0,
+     "none": 4
+    },
+    "visual": {
+     "quiz": 0,
+     "flashcards": 0,
+     "roadmap": 0,
+     "visual": 6,
+     "map": 0,
+     "none": 1
+    },
+    "map": {
+     "quiz": 0,
+     "flashcards": 0,
+     "roadmap": 0,
+     "visual": 0,
+     "map": 5,
+     "none": 0
+    },
+    "none": {
+     "quiz": 0,
+     "flashcards": 0,
+     "roadmap": 0,
+     "visual": 0,
+     "map": 0,
+     "none": 12
+    }
+   }
+  },
+  "causes": {
+   "before": {
+    "tool not offered (keyword rule)": 18,
+    "tool refused: not enough evidence": 3,
+    "offered, but the model did not call it": 2
+   },
+   "after": {
+    "tool refused: not enough evidence": 3,
+    "held back by the keyword rule, and the model did not ask for it": 2,
+    "offered, but the model did not call it": 1
+   }
+  },
+  "precision_after": {
+   "quiz": {
+    "k": 11,
+    "n": 11,
+    "pct": 100,
+    "lo": 74.1,
+    "hi": 100
+   },
+   "flashcards": {
+    "k": 10,
+    "n": 10,
+    "pct": 100,
+    "lo": 72.2,
+    "hi": 100
+   },
+   "roadmap": {
+    "k": 2,
+    "n": 2,
+    "pct": 100,
+    "lo": 34.2,
+    "hi": 100
+   },
+   "visual": {
+    "k": 6,
+    "n": 6,
+    "pct": 100,
+    "lo": 61,
+    "hi": 100
+   },
+   "map": {
+    "k": 5,
+    "n": 5,
+    "pct": 100,
+    "lo": 56.6,
+    "hi": 100
+   }
+  }
+ }
+}

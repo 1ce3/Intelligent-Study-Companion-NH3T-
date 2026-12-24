@@ -1,0 +1,268 @@
+{
+ "machine": "4 cores, Node v22.24.0, local container, in-memory storage",
+ "load": [
+  {
+   "name": "GET /api/v1/health",
+   "connections": 1,
+   "requests": 121897,
+   "req_per_s": 15239,
+   "p50_ms": 0,
+   "p97_5_ms": 0,
+   "p99_ms": 0,
+   "non_2xx": 0,
+   "errors": 0
+  },
+  {
+   "name": "GET /api/v1/health",
+   "connections": 10,
+   "requests": 313778,
+   "req_per_s": 39224,
+   "p50_ms": 0,
+   "p97_5_ms": 0,
+   "p99_ms": 0,
+   "non_2xx": 0,
+   "errors": 0
+  },
+  {
+   "name": "GET /api/v1/health",
+   "connections": 50,
+   "requests": 288213,
+   "req_per_s": 36029,
+   "p50_ms": 1,
+   "p97_5_ms": 2,
+   "p99_ms": 2,
+   "non_2xx": 0,
+   "errors": 0
+  },
+  {
+   "name": "GET /api/courses",
+   "connections": 1,
+   "requests": 87535,
+   "req_per_s": 10942,
+   "p50_ms": 0,
+   "p97_5_ms": 0,
+   "p99_ms": 0,
+   "non_2xx": 0,
+   "errors": 0
+  },
+  {
+   "name": "GET /api/courses",
+   "connections": 10,
+   "requests": 155370,
+   "req_per_s": 19422,
+   "p50_ms": 0,
+   "p97_5_ms": 1,
+   "p99_ms": 1,
+   "non_2xx": 0,
+   "errors": 0
+  },
+  {
+   "name": "GET /api/courses",
+   "connections": 50,
+   "requests": 162764,
+   "req_per_s": 20342,
+   "p50_ms": 2,
+   "p97_5_ms": 4,
+   "p99_ms": 4,
+   "non_2xx": 0,
+   "errors": 0
+  },
+  {
+   "name": "GET /api/sources",
+   "connections": 1,
+   "requests": 94861,
+   "req_per_s": 11859,
+   "p50_ms": 0,
+   "p97_5_ms": 0,
+   "p99_ms": 0,
+   "non_2xx": 0,
+   "errors": 0
+  },
+  {
+   "name": "GET /api/sources",
+   "connections": 10,
+   "requests": 193357,
+   "req_per_s": 24170,
+   "p50_ms": 0,
+   "p97_5_ms": 0,
+   "p99_ms": 1,
+   "non_2xx": 0,
+   "errors": 0
+  },
+  {
+   "name": "GET /api/sources",
+   "connections": 50,
+   "requests": 208285,
+   "req_per_s": 26038,
+   "p50_ms": 1,
+   "p97_5_ms": 3,
+   "p99_ms": 3,
+   "non_2xx": 0,
+   "errors": 0
+  },
+  {
+   "name": "GET / (web page)",
+   "connections": 1,
+   "requests": 29740,
+   "req_per_s": 3718,
+   "p50_ms": 0,
+   "p97_5_ms": 0,
+   "p99_ms": 0,
+   "non_2xx": 0,
+   "errors": 0
+  },
+  {
+   "name": "GET / (web page)",
+   "connections": 10,
+   "requests": 70976,
+   "req_per_s": 8872,
+   "p50_ms": 1,
+   "p97_5_ms": 2,
+   "p99_ms": 3,
+   "non_2xx": 0,
+   "errors": 0
+  },
+  {
+   "name": "GET / (web page)",
+   "connections": 50,
+   "requests": 67108,
+   "req_per_s": 8389,
+   "p50_ms": 5,
+   "p97_5_ms": 9,
+   "p99_ms": 10,
+   "non_2xx": 0,
+   "errors": 0
+  },
+  {
+   "name": "POST /api/review/generate (no LLM)",
+   "connections": 1,
+   "requests": 4335,
+   "req_per_s": 542,
+   "p50_ms": 1,
+   "p97_5_ms": 3,
+   "p99_ms": 3,
+   "non_2xx": 0,
+   "errors": 0
+  },
+  {
+   "name": "POST /api/review/generate (no LLM)",
+   "connections": 10,
+   "requests": 7674,
+   "req_per_s": 959,
+   "p50_ms": 7,
+   "p97_5_ms": 25,
+   "p99_ms": 26,
+   "non_2xx": 0,
+   "errors": 0
+  },
+  {
+   "name": "POST /api/review/generate (no LLM)",
+   "connections": 50,
+   "requests": 8466,
+   "req_per_s": 1058,
+   "p50_ms": 44,
+   "p97_5_ms": 96,
+   "p99_ms": 139,
+   "non_2xx": 0,
+   "errors": 0
+  }
+ ],
+ "lighthouse": [
+  {
+   "preset": "mobile",
+   "run": 1,
+   "scores": {
+    "performance": 68,
+    "accessibility": 100,
+    "best-practices": 96,
+    "seo": 90,
+    "agentic-browsing": 100
+   },
+   "fcp_ms": 1658,
+   "lcp_ms": 9228,
+   "tbt_ms": 221,
+   "cls": 0,
+   "transfer_kb": 1382
+  },
+  {
+   "preset": "mobile",
+   "run": 2,
+   "scores": {
+    "performance": 72,
+    "accessibility": 100,
+    "best-practices": 96,
+    "seo": 90,
+    "agentic-browsing": 100
+   },
+   "fcp_ms": 1657,
+   "lcp_ms": 9092,
+   "tbt_ms": 118,
+   "cls": 0,
+   "transfer_kb": 1382
+  },
+  {
+   "preset": "mobile",
+   "run": 3,
+   "scores": {
+    "performance": 71,
+    "accessibility": 100,
+    "best-practices": 96,
+    "seo": 90,
+    "agentic-browsing": 100
+   },
+   "fcp_ms": 1658,
+   "lcp_ms": 9069,
+   "tbt_ms": 132,
+   "cls": 0,
+   "transfer_kb": 1382
+  },
+  {
+   "preset": "desktop",
+   "run": 1,
+   "scores": {
+    "performance": 94,
+    "accessibility": 100,
+    "best-practices": 96,
+    "seo": 90,
+    "agentic-browsing": 100
+   },
+   "fcp_ms": 482,
+   "lcp_ms": 1653,
+   "tbt_ms": 0,
+   "cls": 0.009,
+   "transfer_kb": 1382
+  },
+  {
+   "preset": "desktop",
+   "run": 2,
+   "scores": {
+    "performance": 93,
+    "accessibility": 100,
+    "best-practices": 96,
+    "seo": 90,
+    "agentic-browsing": 100
+   },
+   "fcp_ms": 489,
+   "lcp_ms": 1681,
+   "tbt_ms": 0,
+   "cls": 0.009,
+   "transfer_kb": 1382
+  },
+  {
+   "preset": "desktop",
+   "run": 3,
+   "scores": {
+    "performance": 94,
+    "accessibility": 100,
+    "best-practices": 96,
+    "seo": 90,
+    "agentic-browsing": 100
+   },
+   "fcp_ms": 463,
+   "lcp_ms": 1570,
+   "tbt_ms": 0,
+   "cls": 0.009,
+   "transfer_kb": 1382
+  }
+ ]
+}

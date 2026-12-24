@@ -185,6 +185,19 @@ export function compressChunkForQuery(chunkText = '', queryText = '', { maxChars
   }
   if (!chosenIdx.size) return clean.slice(0, maxChars).trimEnd();
 
+  // Spend the rest of the budget on the sentences next to the matches: the number, unit or condition the student asks
+  // about often stands in the following sentence, which need not share a word with the question.
+  for (let distance = 1; distance <= 2; distance += 1) {
+    for (const i of ranked.filter((r) => chosenIdx.has(r.idx)).map((r) => r.idx)) {
+      for (const near of [i + distance, i - distance]) {
+        const s = sentences[near];
+        if (!s || chosenIdx.has(near) || total + 4 + s.length > maxChars) continue;
+        chosenIdx.add(near);
+        total += 4 + s.length;
+      }
+    }
+  }
+
   const ordered = [...chosenIdx].sort((a, b) => a - b).map((i) => sentences[i]);
   const joined = ordered.join(' … ');
   return joined.length > maxChars ? `${joined.slice(0, maxChars - 1).trimEnd()}…` : joined;
