@@ -1349,14 +1349,20 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       try {
         be = await Api.addCourse(clean, goal.trim());
       } catch (err) {
-        showError(err);
-        return { status: 'duplicate' as const };
-      } finally {
         creatingRef.current = false;
+        // 409: the server already has it but our list is stale (e.g. tutorial Skip pressed mid-create) — resync instead of erroring
+        if (err instanceof ApiError && err.status === 409) await loadAll();
+        else showError(err);
+        return { status: 'duplicate' as const };
       }
       playClick('success');
-      const created = await loadCourse(be, [], conceptTerms(), new Set());
-      setCourses((prev) => [created, ...prev]);
+      let created: CourseData;
+      try {
+        created = await loadCourse(be, [], conceptTerms(), new Set());
+      } finally {
+        creatingRef.current = false; // release only once the new notebook is about to be in state, so a second click can't re-create it
+      }
+      setCourses((prev) => (prev.some((c) => c.id === created.id) ? prev : [created, ...prev]));
       setActiveCourseId(created.id);
       setPreferences((prev) => ({ ...prev, confidence: { ...prev.confidence, [created.title]: 3 } }));
       setNewNotebookOpenState(false);
@@ -1368,7 +1374,7 @@ export const StudyProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       advanceTutorialIfStep('add-notebook-submit');
       return { status: 'created' as const };
     },
-    [advanceTutorialIfStep, conceptTerms, courses, theme, playClick]
+    [advanceTutorialIfStep, conceptTerms, courses, loadAll, theme, playClick]
   );
   createNotebookRef.current = createNotebook;
 
