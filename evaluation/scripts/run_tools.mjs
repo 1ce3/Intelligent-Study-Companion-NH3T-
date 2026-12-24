@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { startApp, newUser, setupNotebook, chat, EVAL, SCRATCH } from './app.mjs';
 const label = process.argv[2], dir = join(EVAL, 'results', label); mkdirSync(dir, { recursive: true });
 const file = join(dir, 'tools.jsonl');
-const prompts = JSON.parse(readFileSync(join(EVAL, 'datasets/tool_prompts.json')));
+// EVAL_SPLIT=dev runs the development prompts once only (used while fixing)
+const DEV = process.env.EVAL_SPLIT === 'dev', prompts = JSON.parse(readFileSync(join(EVAL, 'datasets/tool_prompts.json'))).filter((p) => !DEV || p.split === 'dev');
 const done = new Set((existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []).filter((r) => !r.errors?.length).map((r) => `${r.id}#${r.run}`));
-const jobs = [...prompts.map((p) => [p, 1]), ...[2, 3].flatMap((run) => prompts.filter((p) => p.repeat).map((p) => [p, run]))].filter(([p, run]) => !done.has(`${p.id}#${run}`));
+const jobs = [...prompts.map((p) => [p, 1]), ...(DEV ? [] : [2, 3]).flatMap((run) => prompts.filter((p) => p.repeat).map((p) => [p, run]))].filter(([p, run]) => !done.has(`${p.id}#${run}`));
 const app = await startApp({ port: 8132, llmLog: join(SCRATCH, `llm_tools_${label}.jsonl`) });
 let n = 0;
 await Promise.all([0, 1].map(async () => {

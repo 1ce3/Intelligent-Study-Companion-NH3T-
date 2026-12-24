@@ -1,0 +1,583 @@
+{
+ "journey": [
+  {
+   "run": 1,
+   "step": "sign up",
+   "pass": true,
+   "ms": 1078
+  },
+  {
+   "run": 1,
+   "step": "create notebook",
+   "pass": true,
+   "ms": 501
+  },
+  {
+   "run": 1,
+   "step": "upload a PDF",
+   "pass": true,
+   "ms": 959
+  },
+  {
+   "run": 1,
+   "step": "ask in chat, reply shows",
+   "pass": true,
+   "ms": 272
+  },
+  {
+   "run": 1,
+   "step": "ask for a quiz in chat, quiz card shows",
+   "pass": true,
+   "ms": 298
+  },
+  {
+   "run": 1,
+   "step": "flashcards from files",
+   "pass": true,
+   "ms": 577
+  },
+  {
+   "run": 1,
+   "step": "flip and rate a flashcard",
+   "pass": true,
+   "ms": 292
+  },
+  {
+   "run": 1,
+   "step": "quiz tab: build a set and answer",
+   "pass": true,
+   "ms": 696
+  },
+  {
+   "run": 1,
+   "step": "weekly plan: draft and approve",
+   "pass": true,
+   "ms": 840
+  },
+  {
+   "run": 1,
+   "step": "reload keeps the notebook",
+   "pass": true,
+   "ms": 309
+  },
+  {
+   "run": 1,
+   "step": "sign in again after the session is gone",
+   "pass": true,
+   "ms": 910
+  },
+  {
+   "run": 1,
+   "step": "no uncaught page errors",
+   "pass": true
+  },
+  {
+   "run": 2,
+   "step": "sign up",
+   "pass": true,
+   "ms": 800
+  },
+  {
+   "run": 2,
+   "step": "create notebook",
+   "pass": true,
+   "ms": 382
+  },
+  {
+   "run": 2,
+   "step": "upload a PDF",
+   "pass": true,
+   "ms": 282
+  },
+  {
+   "run": 2,
+   "step": "ask in chat, reply shows",
+   "pass": true,
+   "ms": 487
+  },
+  {
+   "run": 2,
+   "step": "ask for a quiz in chat, quiz card shows",
+   "pass": true,
+   "ms": 190
+  },
+  {
+   "run": 2,
+   "step": "flashcards from files",
+   "pass": true,
+   "ms": 683
+  },
+  {
+   "run": 2,
+   "step": "flip and rate a flashcard",
+   "pass": true,
+   "ms": 397
+  },
+  {
+   "run": 2,
+   "step": "quiz tab: build a set and answer",
+   "pass": true,
+   "ms": 764
+  },
+  {
+   "run": 2,
+   "step": "weekly plan: draft and approve",
+   "pass": true,
+   "ms": 724
+  },
+  {
+   "run": 2,
+   "step": "reload keeps the notebook",
+   "pass": true,
+   "ms": 518
+  },
+  {
+   "run": 2,
+   "step": "sign in again after the session is gone",
+   "pass": true,
+   "ms": 988
+  },
+  {
+   "run": 2,
+   "step": "no uncaught page errors",
+   "pass": true
+  },
+  {
+   "run": 3,
+   "step": "sign up",
+   "pass": true,
+   "ms": 900
+  },
+  {
+   "run": 3,
+   "step": "create notebook",
+   "pass": true,
+   "ms": 531
+  },
+  {
+   "run": 3,
+   "step": "upload a PDF",
+   "pass": true,
+   "ms": 327
+  },
+  {
+   "run": 3,
+   "step": "ask in chat, reply shows",
+   "pass": true,
+   "ms": 457
+  },
+  {
+   "run": 3,
+   "step": "ask for a quiz in chat, quiz card shows",
+   "pass": true,
+   "ms": 162
+  },
+  {
+   "run": 3,
+   "step": "flashcards from files",
+   "pass": true,
+   "ms": 410
+  },
+  {
+   "run": 3,
+   "step": "flip and rate a flashcard",
+   "pass": true,
+   "ms": 215
+  },
+  {
+   "run": 3,
+   "step": "quiz tab: build a set and answer",
+   "pass": true,
+   "ms": 508
+  },
+  {
+   "run": 3,
+   "step": "weekly plan: draft and approve",
+   "pass": true,
+   "ms": 755
+  },
+  {
+   "run": 3,
+   "step": "reload keeps the notebook",
+   "pass": true,
+   "ms": 399
+  },
+  {
+   "run": 3,
+   "step": "sign in again after the session is gone",
+   "pass": true,
+   "ms": 851
+  },
+  {
+   "run": 3,
+   "step": "no uncaught page errors",
+   "pass": true
+  }
+ ],
+ "failure_modes": [
+  {
+   "mode": "provider down (connection refused)",
+   "message_shown": "fetch failed",
+   "after_ms": 88,
+   "chat_area": "Why does thrashing happen? You · 8:30 AM",
+   "question_kept": true
+  },
+  {
+   "mode": "HTTP 500",
+   "message_shown": "The AI service had a problem (error 500). Please try again.",
+   "after_ms": 101,
+   "chat_area": "Why does thrashing happen? You · 8:30 AM",
+   "question_kept": true
+  },
+  {
+   "mode": "HTTP 429 rate limit",
+   "message_shown": "The AI is busy right now (too many requests this minute). Wait a few seconds and try again.",
+   "after_ms": 6410,
+   "chat_area": "Why does thrashing happen? You · 8:30 AM",
+   "question_kept": true
+  },
+  {
+   "mode": "empty reply (stream ends without text)",
+   "message_shown": null,
+   "after_ms": 55055,
+   "chat_area": "Why does thrashing happen? You · 8:30 AM Direct Explanation 8:30 AM Retry Make 3 Flashcards Feynman Check Save note Bookmark Helpful Make simpler",
+   "question_kept": true
+  }
+ ],
+ "axe": [
+  {
+   "device": "desktop",
+   "screen": "sign in",
+   "rules_passed": 27,
+   "violations": []
+  },
+  {
+   "device": "desktop",
+   "screen": "today",
+   "rules_passed": 21,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "elements": 1,
+     "example": "<div data-title=\"\" class=\"\">Welcome, Eval Bot!</div>",
+     "detail": "Fix any of the following: Element has insufficient color contrast of 4.25 (foreground color: #008a2e, background color: #ecfdf3, font size: 9.8pt (13px), font weight: normal). Expected contrast ratio of 4.5:1"
+    },
+    {
+     "id": "label-content-name-mismatch",
+     "impact": "serious",
+     "elements": 2,
+     "example": "<button type=\"button\" data-tour=\"header-account-btn\" aria-label=\"Account: Eval Bot\" aria-expanded=\"false\" class=\"w-9 h-9 rounded-full...\" aria-haspopup=\"dialog\"",
+     "detail": "Fix any of the following: Text inside the element is not included in the accessible name"
+    }
+   ]
+  },
+  {
+   "device": "desktop",
+   "screen": "notebook board",
+   "rules_passed": 27,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "elements": 1,
+     "example": "<div data-title=\"\" class=\"\">Uploaded “os-lecture.pdf” (6 pages)</div>",
+     "detail": "Fix any of the following: Element has insufficient color contrast of 4.25 (foreground color: #008a2e, background color: #ecfdf3, font size: 9.8pt (13px), font weight: normal). Expected contrast ratio of 4.5:1"
+    },
+    {
+     "id": "label-content-name-mismatch",
+     "impact": "serious",
+     "elements": 3,
+     "example": "<button type=\"button\" data-tour=\"header-account-btn\" aria-label=\"Account: Eval Bot\" aria-expanded=\"false\" class=\"w-9 h-9 rounded-full...\" aria-haspopup=\"dialog\"",
+     "detail": "Fix any of the following: Text inside the element is not included in the accessible name"
+    },
+    {
+     "id": "label",
+     "impact": "critical",
+     "elements": 1,
+     "example": "<input accept=\".pdf,.docx,.txt,.md\" class=\"sr-only\" type=\"file\">",
+     "detail": "Fix any of the following: Element does not have an implicit (wrapped) <label> Element does not have an explicit <label> aria-label attribute does not exist or is empty aria-labelledby attribute does not exist, references"
+    }
+   ]
+  },
+  {
+   "device": "desktop",
+   "screen": "chat",
+   "rules_passed": 31,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "elements": 1,
+     "example": "<div data-title=\"\" class=\"\">Practice quiz ready right in chat!</div>",
+     "detail": "Fix any of the following: Element has insufficient color contrast of 4.25 (foreground color: #008a2e, background color: #ecfdf3, font size: 9.8pt (13px), font weight: normal). Expected contrast ratio of 4.5:1"
+    },
+    {
+     "id": "label-content-name-mismatch",
+     "impact": "serious",
+     "elements": 3,
+     "example": "<button type=\"button\" data-tour=\"header-account-btn\" aria-label=\"Account: Eval Bot\" aria-expanded=\"false\" class=\"w-9 h-9 rounded-full...\" aria-haspopup=\"dialog\"",
+     "detail": "Fix any of the following: Text inside the element is not included in the accessible name"
+    }
+   ]
+  },
+  {
+   "device": "desktop",
+   "screen": "flashcards",
+   "rules_passed": 27,
+   "violations": [
+    {
+     "id": "aria-hidden-focus",
+     "impact": "serious",
+     "elements": 1,
+     "example": "<div aria-hidden=\"true\" class=\"flip-card-face flip-card-back aero-glass p-6 sm:p-8 flex flex-col justify-between ring-2 ring-[#2cb67d]/50\">",
+     "detail": "Fix all of the following: Focusable content should be disabled, be removed from the DOM, or not be hidden with aria-hidden"
+    },
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "elements": 1,
+     "example": "<div data-title=\"\" class=\"\">Added 8 new flashcards to Operating Systems</div>",
+     "detail": "Fix any of the following: Element has insufficient color contrast of 4.25 (foreground color: #008a2e, background color: #ecfdf3, font size: 9.8pt (13px), font weight: normal). Expected contrast ratio of 4.5:1"
+    },
+    {
+     "id": "label-content-name-mismatch",
+     "impact": "serious",
+     "elements": 3,
+     "example": "<button type=\"button\" data-tour=\"header-account-btn\" aria-label=\"Account: Eval Bot\" aria-expanded=\"false\" class=\"w-9 h-9 rounded-full...\" aria-haspopup=\"dialog\"",
+     "detail": "Fix any of the following: Text inside the element is not included in the accessible name"
+    },
+    {
+     "id": "nested-interactive",
+     "impact": "serious",
+     "elements": 1,
+     "example": "<div role=\"button\" tabindex=\"0\" aria-pressed=\"false\" aria-label=\"Question: Explain: Deadlock. Press Space or click to reveal answer.\" class=\"flip-card-inner cur",
+     "detail": "Fix any of the following: Element has focusable descendants. Move them outside of the element, or remove them."
+    }
+   ]
+  },
+  {
+   "device": "desktop",
+   "screen": "quiz",
+   "rules_passed": 29,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "elements": 1,
+     "example": "<div data-title=\"\" class=\"\">Added 8 new flashcards to Operating Systems</div>",
+     "detail": "Fix any of the following: Element has insufficient color contrast of 4.25 (foreground color: #008a2e, background color: #ecfdf3, font size: 9.8pt (13px), font weight: normal). Expected contrast ratio of 4.5:1"
+    },
+    {
+     "id": "label-content-name-mismatch",
+     "impact": "serious",
+     "elements": 6,
+     "example": "<button type=\"button\" data-tour=\"header-account-btn\" aria-label=\"Account: Eval Bot\" aria-expanded=\"false\" class=\"w-9 h-9 rounded-full...\" aria-haspopup=\"dialog\"",
+     "detail": "Fix any of the following: Text inside the element is not included in the accessible name"
+    }
+   ]
+  },
+  {
+   "device": "desktop",
+   "screen": "knowledge graph",
+   "rules_passed": 28,
+   "violations": [
+    {
+     "id": "label-content-name-mismatch",
+     "impact": "serious",
+     "elements": 2,
+     "example": "<button type=\"button\" data-tour=\"header-account-btn\" aria-label=\"Account: Eval Bot\" aria-expanded=\"false\" class=\"w-9 h-9 rounded-full...\" aria-haspopup=\"dialog\"",
+     "detail": "Fix any of the following: Text inside the element is not included in the accessible name"
+    },
+    {
+     "id": "nested-interactive",
+     "impact": "serious",
+     "elements": 1,
+     "example": "<svg viewBox=\"0 0 760 440\" class=\"w-full h-full touch-none cursor-grab active:cursor-grabbing\" role=\"img\" aria-label=\"Interactive knowledge graph for Operating ",
+     "detail": "Fix any of the following: Element has focusable descendants. Move them outside of the element, or remove them."
+    }
+   ]
+  },
+  {
+   "device": "desktop",
+   "screen": "weekly plan",
+   "rules_passed": 24,
+   "violations": [
+    {
+     "id": "label-content-name-mismatch",
+     "impact": "serious",
+     "elements": 1,
+     "example": "<button type=\"button\" data-tour=\"header-account-btn\" aria-label=\"Account: Eval Bot\" aria-expanded=\"false\" class=\"w-9 h-9 rounded-full...\" aria-haspopup=\"dialog\"",
+     "detail": "Fix any of the following: Text inside the element is not included in the accessible name"
+    }
+   ]
+  },
+  {
+   "device": "phone",
+   "screen": "sign in",
+   "rules_passed": 27,
+   "violations": []
+  },
+  {
+   "device": "phone",
+   "screen": "today",
+   "rules_passed": 20,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "elements": 1,
+     "example": "<div data-title=\"\" class=\"\">Welcome, Eval Bot!</div>",
+     "detail": "Fix any of the following: Element has insufficient color contrast of 4.25 (foreground color: #008a2e, background color: #ecfdf3, font size: 9.8pt (13px), font weight: normal). Expected contrast ratio of 4.5:1"
+    },
+    {
+     "id": "label-content-name-mismatch",
+     "impact": "serious",
+     "elements": 1,
+     "example": "<button type=\"button\" data-tour=\"header-account-btn\" aria-label=\"Account: Eval Bot\" aria-expanded=\"false\" class=\"w-9 h-9 rounded-full...\" aria-haspopup=\"dialog\"",
+     "detail": "Fix any of the following: Text inside the element is not included in the accessible name"
+    }
+   ]
+  },
+  {
+   "device": "phone",
+   "screen": "notebook board",
+   "rules_passed": 27,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "elements": 1,
+     "example": "<div data-title=\"\" class=\"\">Uploaded “os-lecture.pdf” (6 pages)</div>",
+     "detail": "Fix any of the following: Element has insufficient color contrast of 4.25 (foreground color: #008a2e, background color: #ecfdf3, font size: 9.8pt (13px), font weight: normal). Expected contrast ratio of 4.5:1"
+    },
+    {
+     "id": "label-content-name-mismatch",
+     "impact": "serious",
+     "elements": 2,
+     "example": "<button type=\"button\" data-tour=\"header-account-btn\" aria-label=\"Account: Eval Bot\" aria-expanded=\"false\" class=\"w-9 h-9 rounded-full...\" aria-haspopup=\"dialog\"",
+     "detail": "Fix any of the following: Text inside the element is not included in the accessible name"
+    },
+    {
+     "id": "label",
+     "impact": "critical",
+     "elements": 1,
+     "example": "<input accept=\".pdf,.docx,.txt,.md\" class=\"sr-only\" type=\"file\">",
+     "detail": "Fix any of the following: Element does not have an implicit (wrapped) <label> Element does not have an explicit <label> aria-label attribute does not exist or is empty aria-labelledby attribute does not exist, references"
+    }
+   ]
+  },
+  {
+   "device": "phone",
+   "screen": "chat",
+   "rules_passed": 31,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "elements": 1,
+     "example": "<div data-title=\"\" class=\"\">Practice quiz ready right in chat!</div>",
+     "detail": "Fix any of the following: Element has insufficient color contrast of 4.25 (foreground color: #008a2e, background color: #ecfdf3, font size: 9.8pt (13px), font weight: normal). Expected contrast ratio of 4.5:1"
+    },
+    {
+     "id": "label-content-name-mismatch",
+     "impact": "serious",
+     "elements": 3,
+     "example": "<button type=\"button\" data-tour=\"header-account-btn\" aria-label=\"Account: Eval Bot\" aria-expanded=\"false\" class=\"w-9 h-9 rounded-full...\" aria-haspopup=\"dialog\"",
+     "detail": "Fix any of the following: Text inside the element is not included in the accessible name"
+    }
+   ]
+  },
+  {
+   "device": "phone",
+   "screen": "flashcards",
+   "rules_passed": 28,
+   "violations": [
+    {
+     "id": "aria-hidden-focus",
+     "impact": "serious",
+     "elements": 1,
+     "example": "<div aria-hidden=\"true\" class=\"flip-card-face flip-card-back aero-glass p-6 sm:p-8 flex flex-col justify-between ring-2 ring-[#2cb67d]/50\">",
+     "detail": "Fix all of the following: Focusable content should be disabled, be removed from the DOM, or not be hidden with aria-hidden"
+    },
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "elements": 1,
+     "example": "<div data-title=\"\" class=\"\">Added 8 new flashcards to Operating Systems</div>",
+     "detail": "Fix any of the following: Element has insufficient color contrast of 4.25 (foreground color: #008a2e, background color: #ecfdf3, font size: 9.8pt (13px), font weight: normal). Expected contrast ratio of 4.5:1"
+    },
+    {
+     "id": "label-content-name-mismatch",
+     "impact": "serious",
+     "elements": 3,
+     "example": "<button type=\"button\" data-tour=\"header-account-btn\" aria-label=\"Account: Eval Bot\" aria-expanded=\"false\" class=\"w-9 h-9 rounded-full...\" aria-haspopup=\"dialog\"",
+     "detail": "Fix any of the following: Text inside the element is not included in the accessible name"
+    },
+    {
+     "id": "nested-interactive",
+     "impact": "serious",
+     "elements": 1,
+     "example": "<div role=\"button\" tabindex=\"0\" aria-pressed=\"false\" aria-label=\"Question: Explain: Deadlock. Press Space or click to reveal answer.\" class=\"flip-card-inner cur",
+     "detail": "Fix any of the following: Element has focusable descendants. Move them outside of the element, or remove them."
+    }
+   ]
+  },
+  {
+   "device": "phone",
+   "screen": "quiz",
+   "rules_passed": 29,
+   "violations": [
+    {
+     "id": "color-contrast",
+     "impact": "serious",
+     "elements": 1,
+     "example": "<div data-title=\"\" class=\"\">Added 8 new flashcards to Operating Systems</div>",
+     "detail": "Fix any of the following: Element has insufficient color contrast of 4.25 (foreground color: #008a2e, background color: #ecfdf3, font size: 9.8pt (13px), font weight: normal). Expected contrast ratio of 4.5:1"
+    },
+    {
+     "id": "label-content-name-mismatch",
+     "impact": "serious",
+     "elements": 6,
+     "example": "<button type=\"button\" data-tour=\"header-account-btn\" aria-label=\"Account: Eval Bot\" aria-expanded=\"false\" class=\"w-9 h-9 rounded-full...\" aria-haspopup=\"dialog\"",
+     "detail": "Fix any of the following: Text inside the element is not included in the accessible name"
+    }
+   ]
+  },
+  {
+   "device": "phone",
+   "screen": "knowledge graph",
+   "rules_passed": 29,
+   "violations": [
+    {
+     "id": "label-content-name-mismatch",
+     "impact": "serious",
+     "elements": 2,
+     "example": "<button type=\"button\" data-tour=\"header-account-btn\" aria-label=\"Account: Eval Bot\" aria-expanded=\"false\" class=\"w-9 h-9 rounded-full...\" aria-haspopup=\"dialog\"",
+     "detail": "Fix any of the following: Text inside the element is not included in the accessible name"
+    },
+    {
+     "id": "nested-interactive",
+     "impact": "serious",
+     "elements": 1,
+     "example": "<svg viewBox=\"0 0 760 440\" class=\"w-full h-full touch-none cursor-grab active:cursor-grabbing\" role=\"img\" aria-label=\"Interactive knowledge graph for Operating ",
+     "detail": "Fix any of the following: Element has focusable descendants. Move them outside of the element, or remove them."
+    }
+   ]
+  },
+  {
+   "device": "phone",
+   "screen": "weekly plan",
+   "rules_passed": 27,
+   "violations": [
+    {
+     "id": "label-content-name-mismatch",
+     "impact": "serious",
+     "elements": 8,
+     "example": "<button type=\"button\" data-tour=\"header-account-btn\" aria-label=\"Account: Eval Bot\" aria-expanded=\"false\" class=\"w-9 h-9 rounded-full...\" aria-haspopup=\"dialog\"",
+     "detail": "Fix any of the following: Text inside the element is not included in the accessible name"
+    }
+   ]
+  }
+ ]
+}

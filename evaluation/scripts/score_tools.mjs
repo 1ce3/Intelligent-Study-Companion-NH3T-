@@ -15,7 +15,7 @@ const rows = [...best.values()].map((r) => {
   const p = P.find((x) => x.id === r.id), got = [...new Set(r.widgets?.map((w) => W[w.type]).filter(Boolean) || [])], want = p.need, c = calls[p.id] || { offered: [], called: [] };
   const right = want === 'none' ? got.length === 0 : got.includes(want);
   const t = (r.tools || []).find((x) => x.name === p.expected_tool);
-  const cause = right ? null : r.errors?.length ? 'provider error' : want === 'none' ? 'made a widget nobody asked for' : !c.offered.includes(p.expected_tool) ? 'tool not offered (keyword rule)' : t?.result_status === 'declined' ? 'tool refused: not enough evidence' : t ? 'tool ran but failed' : got.length ? 'made a different widget' : 'offered, but the model did not call it';
+  const cause = right ? null : r.errors?.length ? 'provider error' : want === 'none' ? 'made a widget nobody asked for' : !c.offered.includes(p.expected_tool) ? (c.offered.includes('request_study_tool') ? 'held back by the keyword rule, and the model did not ask for it' : 'tool not offered (keyword rule)') : t?.result_status === 'declined' ? 'tool refused: not enough evidence' : t ? 'tool ran but failed' : got.length ? 'made a different widget' : 'offered, but the model did not call it';
   return { id: r.id, run: r.run, need: want, lang: p.lang, split: p.split, got: got.length ? got : ['none'], right, cause, detail: t?.message || r.errors?.[0] || null };
 });
 writeFileSync(join(dir, 'tools_scored.json'), JSON.stringify(rows, null, 1));
