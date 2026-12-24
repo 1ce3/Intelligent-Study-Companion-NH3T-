@@ -18,7 +18,8 @@ export const MAX_INSTRUCTIONS_CHARS = 2000;
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
 
 const CONTROL_CHAR_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g;
-const BOUNDARY_TAG_RE = /<\/?\s*untrusted_document_content\s*>/gi;
+// No `g` flag: with it, .test() remembers lastIndex between calls and lets every second attempt through.
+const BOUNDARY_TAG_RE = /<\/?\s*untrusted_document_content\s*>/i;
 
 const ALLOWED_UPLOAD_EXTENSIONS = new Set([
   'pdf', 'txt', 'md', 'markdown', 'csv', 'json', 'tex',

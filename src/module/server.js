@@ -600,7 +600,8 @@ export function createAppServer({
           source_id: c.source_id || null,
           file: c.file || c.file_name || 'LectureNotes.pdf',
           page: Number(c.page ?? c.page_number ?? 1),
-          excerpt: compressChunkForQuery(rawText, matchQuery, { maxChars: 360 }),
+          // A normal chunk (≤ 650 characters plus overlap) goes to the model whole; only longer ones are shortened.
+          excerpt: compressChunkForQuery(rawText, matchQuery, { maxChars: 760 }),
           raw_excerpt: rawText.slice(0, 1500),
         });
         if (rawCollected.length >= 4) break;
