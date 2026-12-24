@@ -340,6 +340,10 @@ test('app_settings.admin_emails makes a listed email admin at signup; others are
     const pleb = await signUp(appUrl, 'pleb@example.com');
     assert.equal((await call(appUrl, 'GET', '/api/auth/me', { cookie: boss.cookie })).json.user.is_admin, true);
     assert.equal((await call(appUrl, 'GET', '/api/auth/me', { cookie: pleb.cookie })).json.user.is_admin, false);
+    // Login itself reports is_admin, so the admin panel shows without a page reload
+    const login = (email) => call(appUrl, 'POST', '/api/auth/login', { body: { email, password: 'correct horse battery' } });
+    assert.equal((await login('boss@example.com')).json.user.is_admin, true);
+    assert.equal((await login('pleb@example.com')).json.user.is_admin, false);
     assert.equal((await call(appUrl, 'GET', '/api/admin/settings', { cookie: boss.cookie })).status, 200);
     assert.equal((await call(appUrl, 'GET', '/api/admin/settings', { cookie: pleb.cookie })).status, 403);
   } finally { close(); }

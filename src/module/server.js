@@ -428,7 +428,7 @@ export function createAppServer({
     if (action === 'me') {
       const id = sessionUserId(req);
       const user = id ? await storage.getUserById(id) : null;
-      // is_admin only here: the frontend shows the admin Settings panel from /me
+      // The frontend shows the admin Settings panel from is_admin, so /me, login and signup all return it.
       return user ? sendJson(res, 200, { user: { ...publicUser(user), is_admin: Boolean(user.is_admin) } }) : fail(res, 401, 'NOT_SIGNED_IN', 'Not signed in');
     }
     if (action === 'logout') {
@@ -443,7 +443,7 @@ export function createAppServer({
     const password = typeof body.password === 'string' ? body.password : '';
     const signIn = (user, status = 200) => {
       res.setHeader('Set-Cookie', sessionCookie(createSessionToken(user.user_id, secret)));
-      return sendJson(res, status, { user: publicUser(user) });
+      return sendJson(res, status, { user: { ...publicUser(user), is_admin: Boolean(user.is_admin) } });
     };
 
     if (action === 'signup') {
