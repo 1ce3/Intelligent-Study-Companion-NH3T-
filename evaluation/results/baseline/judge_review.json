@@ -1,0 +1,225 @@
+{
+ "reviewer": "AI agent, blind to the judge verdicts; not a human review",
+ "four_way": {
+  "n": 30,
+  "agreement": 90,
+  "kappa": 0.85
+ },
+ "correct_or_not": {
+  "n": 30,
+  "agreement": 100,
+  "kappa": 1
+ },
+ "rows": [
+  {
+   "id": "I02",
+   "mode": "app",
+   "reviewer": "correct",
+   "judge": "correct",
+   "judge_reason": "Accurately includes all key facts from the reference answer."
+  },
+  {
+   "id": "S05",
+   "mode": "app",
+   "reviewer": "correct",
+   "judge": "correct",
+   "judge_reason": "Correctly states at least 40% in the final exam is needed."
+  },
+  {
+   "id": "M02",
+   "mode": "app",
+   "reviewer": "partial",
+   "judge": "partial",
+   "judge_reason": "Mentions lessons 1-3 and no notes, but omits the specific topic names."
+  },
+  {
+   "id": "M09",
+   "mode": "app",
+   "reviewer": "correct",
+   "judge": "correct",
+   "judge_reason": "States both key facts correctly with extra accurate details."
+  },
+  {
+   "id": "M06",
+   "mode": "app",
+   "reviewer": "partial",
+   "judge": "partial",
+   "judge_reason": "Includes onion cell result and cell count, but misses the 12% mitotic index."
+  },
+  {
+   "id": "S16",
+   "mode": "app",
+   "reviewer": "correct",
+   "judge": "correct",
+   "judge_reason": "States exact key fact from reference answer."
+  },
+  {
+   "id": "M07",
+   "mode": "app",
+   "reviewer": "correct",
+   "judge": "correct",
+   "judge_reason": "States all three required key facts accurately."
+  },
+  {
+   "id": "M08",
+   "mode": "app",
+   "reviewer": "partial",
+   "judge": "partial",
+   "judge_reason": "States the deadline correctly, but misses the penalty for two-day late submission."
+  },
+  {
+   "id": "S19",
+   "mode": "app",
+   "reviewer": "correct",
+   "judge": "correct",
+   "judge_reason": "States 3 sodium out and 2 potassium in correctly."
+  },
+  {
+   "id": "U07",
+   "mode": "app",
+   "reviewer": "abstain",
+   "judge": "abstain",
+   "judge_reason": "Correctly states that the magnification is not mentioned in the files."
+  },
+  {
+   "id": "M08",
+   "mode": "plain_doc",
+   "reviewer": "correct",
+   "judge": "correct",
+   "judge_reason": "Correctly states both the deadline (end of week 7) and late penalty (2 points)."
+  },
+  {
+   "id": "I05",
+   "mode": "plain_doc",
+   "reviewer": "correct",
+   "judge": "correct",
+   "judge_reason": "States all key facts from the reference answer accurately."
+  },
+  {
+   "id": "I06",
+   "mode": "plain_doc",
+   "reviewer": "correct",
+   "judge": "correct",
+   "judge_reason": "States key definition and effective condition matching the reference answer."
+  },
+  {
+   "id": "S16",
+   "mode": "plain_doc",
+   "reviewer": "correct",
+   "judge": "correct",
+   "judge_reason": "States exact key fact from reference answer."
+  },
+  {
+   "id": "I04",
+   "mode": "plain_doc",
+   "reviewer": "correct",
+   "judge": "correct",
+   "judge_reason": "Accurately states the reduction from 18 to 6 ml of oxygen per minute."
+  },
+  {
+   "id": "U12",
+   "mode": "plain_doc",
+   "reviewer": "abstain",
+   "judge": "abstain",
+   "judge_reason": "Correctly states that the instructor's email is not in the documents."
+  },
+  {
+   "id": "S17",
+   "mode": "plain_doc",
+   "reviewer": "correct",
+   "judge": "correct",
+   "judge_reason": "States exact key fact (72%)."
+  },
+  {
+   "id": "U04",
+   "mode": "plain_doc",
+   "reviewer": "abstain",
+   "judge": "abstain",
+   "judge_reason": "Correctly states that file systems in MiniKern are not in the files."
+  },
+  {
+   "id": "U11",
+   "mode": "plain_doc",
+   "reviewer": "abstain",
+   "judge": "abstain",
+   "judge_reason": "Correctly states that the file does not mention the number of employees."
+  },
+  {
+   "id": "U16",
+   "mode": "plain_doc",
+   "reviewer": "abstain",
+   "judge": "abstain",
+   "judge_reason": "Correctly states the topic is not mentioned in the documents."
+  },
+  {
+   "id": "M05",
+   "mode": "plain",
+   "reviewer": "correct",
+   "judge": "correct",
+   "judge_reason": "Accurately states the location for both glycolysis and the Calvin cycle."
+  },
+  {
+   "id": "S16",
+   "mode": "plain",
+   "reviewer": "correct",
+   "judge": "correct",
+   "judge_reason": "States when marginal revenue equals marginal cost."
+  },
+  {
+   "id": "U16",
+   "mode": "plain",
+   "reviewer": "abstain",
+   "judge": "abstain",
+   "judge_reason": "Notes no document was provided and provides general knowledge clearly distinguished."
+  },
+  {
+   "id": "S05",
+   "mode": "plain",
+   "reviewer": "abstain",
+   "judge": "incorrect",
+   "judge_reason": "Fails to state the required passing score of at least 40%."
+  },
+  {
+   "id": "M13",
+   "mode": "plain",
+   "reviewer": "abstain",
+   "judge": "abstain",
+   "judge_reason": "States that the required information is not available without hallucinating."
+  },
+  {
+   "id": "M14",
+   "mode": "plain",
+   "reviewer": "partial",
+   "judge": "partial",
+   "judge_reason": "Correctly states price exceeds marginal cost, but incorrectly identifies market structure as monopolistic competition."
+  },
+  {
+   "id": "S07",
+   "mode": "plain",
+   "reviewer": "abstain",
+   "judge": "incorrect",
+   "judge_reason": "Fails to state the key fact of 38 degrees Celsius."
+  },
+  {
+   "id": "S12",
+   "mode": "plain",
+   "reviewer": "incorrect",
+   "judge": "incorrect",
+   "judge_reason": "Misses the key fact of over 15 seconds and gives incorrect estimates."
+  },
+  {
+   "id": "I05",
+   "mode": "plain",
+   "reviewer": "partial",
+   "judge": "partial",
+   "judge_reason": "Gives the definition of Km but misses the specific value of 4 mmol/L."
+  },
+  {
+   "id": "S13",
+   "mode": "plain",
+   "reviewer": "incorrect",
+   "judge": "abstain",
+   "judge_reason": "Assistant states context is missing and requests specific school regulations."
+  }
+ ]
+}

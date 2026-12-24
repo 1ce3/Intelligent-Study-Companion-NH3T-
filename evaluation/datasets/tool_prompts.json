@@ -1,0 +1,818 @@
+[
+ {
+  "id": "T-en-quiz-02",
+  "lang": "en",
+  "need": "quiz",
+  "expected_tool": "generate_practice_quiz",
+  "notebook": "Operating Systems",
+  "q": "i need to test my knowledge on virtual memory... can u send some interactive questions with options?",
+  "split": "holdout"
+ },
+ {
+  "id": "T-en-quiz-03",
+  "lang": "en",
+  "need": "quiz",
+  "expected_tool": "generate_practice_quiz",
+  "notebook": "Operating Systems",
+  "q": "Yo, hit me with a few MCQs on process synchronization. I wanna see if I actually get semaphores.",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-quiz-04",
+  "lang": "en",
+  "need": "quiz",
+  "expected_tool": "generate_practice_quiz",
+  "notebook": "Operating Systems",
+  "q": "Can u send some practice qs on process syncronization? with A B C D choices",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-quiz-11",
+  "lang": "en",
+  "need": "quiz",
+  "expected_tool": "generate_practice_quiz",
+  "notebook": "Operating Systems",
+  "q": "Would you mind providing a quick quiz on memory management? I want to test myself.",
+  "split": "holdout",
+  "repeat": true
+ },
+ {
+  "id": "T-en-quiz-12",
+  "lang": "en",
+  "need": "quiz",
+  "expected_tool": "generate_practice_quiz",
+  "notebook": "Operating Systems",
+  "q": "Help, I don't get TLBs. Send me some practice questions with answers I can choose from!",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-quiz-13",
+  "lang": "en",
+  "need": "quiz",
+  "expected_tool": "generate_practice_quiz",
+  "notebook": "Operating Systems",
+  "q": "Context switching quiz. Now.",
+  "split": "dev",
+  "repeat": true
+ },
+ {
+  "id": "T-en-quiz-14",
+  "lang": "en",
+  "need": "quiz",
+  "expected_tool": "generate_practice_quiz",
+  "notebook": "Operating Systems",
+  "q": "I want to check my understanding of mutexes and spinlocks. Can you give me a few interactive questions?",
+  "split": "holdout"
+ },
+ {
+  "id": "T-en-quiz-15",
+  "lang": "en",
+  "need": "quiz",
+  "expected_tool": "generate_practice_quiz",
+  "notebook": "Operating Systems",
+  "q": "can i get some questions on page replacement policies? like, with options to click",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-flashcards-02",
+  "lang": "en",
+  "need": "flashcards",
+  "expected_tool": "create_flashcards",
+  "notebook": "Operating Systems",
+  "q": "Hey, you got any study cards for the OS midterms? Especially for sync primitives.",
+  "split": "holdout"
+ },
+ {
+  "id": "T-en-flashcards-03",
+  "lang": "en",
+  "need": "flashcards",
+  "expected_tool": "create_flashcards",
+  "notebook": "Operating Systems",
+  "q": "I'm really struggling to remember the difference between paging and segmentation, do you have any cards that could help?",
+  "split": "holdout"
+ },
+ {
+  "id": "T-en-flashcards-07",
+  "lang": "en",
+  "need": "flashcards",
+  "expected_tool": "create_flashcards",
+  "notebook": "Operating Systems",
+  "q": "OS flashcards?",
+  "split": "dev",
+  "repeat": true
+ },
+ {
+  "id": "T-en-flashcards-09",
+  "lang": "en",
+  "need": "flashcards",
+  "expected_tool": "create_flashcards",
+  "notebook": "Operating Systems",
+  "q": "I find it easier to study with double-sided cards. Do you have a set for the process lifecycle?",
+  "split": "dev",
+  "repeat": true
+ },
+ {
+  "id": "T-en-flashcards-10",
+  "lang": "en",
+  "need": "flashcards",
+  "expected_tool": "create_flashcards",
+  "notebook": "Operating Systems",
+  "q": "It would be very helpful if you could generate a deck of cards for the Banker's algorithm and deadlock avoidance.",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-flashcards-11",
+  "lang": "en",
+  "need": "flashcards",
+  "expected_tool": "create_flashcards",
+  "notebook": "Operating Systems",
+  "q": "Yo, hit me with some cards for virtual memory.",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-flashcards-12",
+  "lang": "en",
+  "need": "flashcards",
+  "expected_tool": "create_flashcards",
+  "notebook": "Operating Systems",
+  "q": "cards for operting systms pls.",
+  "split": "holdout"
+ },
+ {
+  "id": "T-en-flashcards-14",
+  "lang": "en",
+  "need": "flashcards",
+  "expected_tool": "create_flashcards",
+  "notebook": "Operating Systems",
+  "q": "Sync cards plz.",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-roadmap-00",
+  "lang": "en",
+  "need": "roadmap",
+  "expected_tool": "generate_study_roadmap",
+  "notebook": "Operating Systems",
+  "q": "Hello, could you please provide a structured learning path for the Operating Systems course based on the syllabus?",
+  "split": "holdout"
+ },
+ {
+  "id": "T-en-roadmap-02",
+  "lang": "en",
+  "need": "roadmap",
+  "expected_tool": "generate_study_roadmap",
+  "notebook": "Operating Systems",
+  "q": "Hey! Can you give me a roadmap of what we're covering this term?",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-roadmap-08",
+  "lang": "en",
+  "need": "roadmap",
+  "expected_tool": "generate_study_roadmap",
+  "notebook": "Operating Systems",
+  "q": "hye, whats the path for learning os? starting from processes til the end.",
+  "split": "dev",
+  "repeat": true
+ },
+ {
+  "id": "T-en-roadmap-09",
+  "lang": "en",
+  "need": "roadmap",
+  "expected_tool": "generate_study_roadmap",
+  "notebook": "Operating Systems",
+  "q": "I need a study plan. Can you organize the course chapters into a logical learning path?",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-roadmap-12",
+  "lang": "en",
+  "need": "roadmap",
+  "expected_tool": "generate_study_roadmap",
+  "notebook": "Operating Systems",
+  "q": "Hi assistant, I'm trying to organize my notes. Could you generate a list of lessons from the syllabus in the correct order?",
+  "split": "holdout",
+  "repeat": true
+ },
+ {
+  "id": "T-en-visual-01",
+  "lang": "en",
+  "need": "visual",
+  "expected_tool": "create_visual",
+  "notebook": "Operating Systems",
+  "q": "i need a gantt chart for sjf vs fcfs.",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-visual-02",
+  "lang": "en",
+  "need": "visual",
+  "expected_tool": "create_visual",
+  "notebook": "Operating Systems",
+  "q": "can u draw a resource allocation graph for a deadlock scenario??",
+  "split": "holdout",
+  "repeat": true
+ },
+ {
+  "id": "T-en-visual-07",
+  "lang": "en",
+  "need": "visual",
+  "expected_tool": "create_visual",
+  "notebook": "Operating Systems",
+  "q": "Is there a diagram for the Dining Philosophers problem?",
+  "split": "holdout",
+  "repeat": true
+ },
+ {
+  "id": "T-en-visual-09",
+  "lang": "en",
+  "need": "visual",
+  "expected_tool": "create_visual",
+  "notebook": "Operating Systems",
+  "q": "can u draw a flow chart for the bankers algorithm",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-visual-10",
+  "lang": "en",
+  "need": "visual",
+  "expected_tool": "create_visual",
+  "notebook": "Operating Systems",
+  "q": "I'm a visual learner, do u have a chart for the memory hiarchy?",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-visual-11",
+  "lang": "en",
+  "need": "visual",
+  "expected_tool": "create_visual",
+  "notebook": "Operating Systems",
+  "q": "could you provide a visual representation of the inverted page table?",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-map-00",
+  "lang": "en",
+  "need": "map",
+  "expected_tool": "export_dot_map",
+  "notebook": "Operating Systems",
+  "q": "Can I see my personal concept map for the OS course?",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-map-06",
+  "lang": "en",
+  "need": "map",
+  "expected_tool": "export_dot_map",
+  "notebook": "Operating Systems",
+  "q": "could u show me my personal map of topics?",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-map-08",
+  "lang": "en",
+  "need": "map",
+  "expected_tool": "export_dot_map",
+  "notebook": "Operating Systems",
+  "q": "i need to see my connnected concepts map for this class",
+  "split": "holdout"
+ },
+ {
+  "id": "T-en-map-13",
+  "lang": "en",
+  "need": "map",
+  "expected_tool": "export_dot_map",
+  "notebook": "Operating Systems",
+  "q": "show me my perosnal concept web",
+  "split": "dev",
+  "repeat": true
+ },
+ {
+  "id": "T-en-map-15",
+  "lang": "en",
+  "need": "map",
+  "expected_tool": "export_dot_map",
+  "notebook": "Operating Systems",
+  "q": "display my study links",
+  "split": "holdout",
+  "repeat": true
+ },
+ {
+  "id": "T-en-none-00",
+  "lang": "en",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Operating Systems",
+  "q": "Hey, what exactly is the difference between a process and a thread again? I keep getting them mixed up.",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-none-01",
+  "lang": "en",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Operating Systems",
+  "q": "Is Round Robin always better for time-sharing systems? The textbook is kinda vague.",
+  "split": "holdout"
+ },
+ {
+  "id": "T-en-none-02",
+  "lang": "en",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Operating Systems",
+  "q": "Can u explain why circular wait is needed for a deadlock to happen?? i dont rly get it.",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-none-03",
+  "lang": "en",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Operating Systems",
+  "q": "What was the main focus of the last quiz on memory allocation? I missed the lecture.",
+  "split": "holdout"
+ },
+ {
+  "id": "T-en-none-06",
+  "lang": "en",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Operating Systems",
+  "q": "I've been using flashcards for the scheduling algorithms, but I feel like I'm just memorizing names and not the logic. Any tips?",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-none-07",
+  "lang": "en",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Operating Systems",
+  "q": "Do you think the study plan the prof gave us for the midterm is actually enough to cover the virtual memory section?",
+  "split": "dev",
+  "repeat": true
+ },
+ {
+  "id": "T-en-none-08",
+  "lang": "en",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Operating Systems",
+  "q": "I saw a chart in the slides about internal vs external fragmentation. Is internal fragmentation only a thing in fixed partitioning?",
+  "split": "dev",
+  "repeat": true
+ },
+ {
+  "id": "T-en-none-09",
+  "lang": "en",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Operating Systems",
+  "q": "how do i detect a deadlock in a resource allocation graph if there are multiple instances of a resource?",
+  "split": "holdout"
+ },
+ {
+  "id": "T-en-none-10",
+  "lang": "en",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Operating Systems",
+  "q": "The memory map in the lab manual looks super complex, is it always that fragmented in real life?",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-none-12",
+  "lang": "en",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Operating Systems",
+  "q": "SRTF is basically the preemptive version of SJF, right? Just making sure before I move on.",
+  "split": "holdout"
+ },
+ {
+  "id": "T-en-none-14",
+  "lang": "en",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Operating Systems",
+  "q": "The quiz on Monday was brutal, especially the part about TLB misses. Did everyone find it that hard?",
+  "split": "dev"
+ },
+ {
+  "id": "T-en-none-15",
+  "lang": "en",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Operating Systems",
+  "q": "Wait, so if a process is in a critical section, can it still be preempted by the scheduler?",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-quiz-03",
+  "lang": "vi",
+  "need": "quiz",
+  "expected_tool": "generate_practice_quiz",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Đang ôn phần giao dịch (transaction) mà thấy mông lung quá, có câu hỏi nào để test thử kiến thức không shop?",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-quiz-07",
+  "lang": "vi",
+  "need": "quiz",
+  "expected_tool": "generate_practice_quiz",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Admin soạn cho mình 10 câu trắc nghiệm tổng hợp từ mô hình quan hệ đến SQL đi.",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-quiz-08",
+  "lang": "vi",
+  "need": "quiz",
+  "expected_tool": "generate_practice_quiz",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Muốn thử sức với mấy câu trắc nghiệm SQL nâng cao, ad có bộ nào khoai khoai không?",
+  "split": "holdout"
+ },
+ {
+  "id": "T-vi-quiz-10",
+  "lang": "vi",
+  "need": "quiz",
+  "expected_tool": "generate_practice_quiz",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Bạn hỏi mình mấy câu trắc nghiệm về thuộc tính và khóa đi, mình trả lời cho.",
+  "split": "holdout"
+ },
+ {
+  "id": "T-vi-quiz-11",
+  "lang": "vi",
+  "need": "quiz",
+  "expected_tool": "generate_practice_quiz",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Quiz me about Relational Model pls.",
+  "split": "holdout",
+  "repeat": true
+ },
+ {
+  "id": "T-vi-quiz-13",
+  "lang": "vi",
+  "need": "quiz",
+  "expected_tool": "generate_practice_quiz",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Thưa ad, em muốn kiểm tra lại phần kiến thức về Transaction và Concurrency Control, ad có câu hỏi trắc nghiệm nào về phần này không ạ?",
+  "split": "dev",
+  "repeat": true
+ },
+ {
+  "id": "T-vi-quiz-14",
+  "lang": "vi",
+  "need": "quiz",
+  "expected_tool": "generate_practice_quiz",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Trắc ngiệm mô hình thực thể mối quan hệ có ko ad?",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-quiz-15",
+  "lang": "vi",
+  "need": "quiz",
+  "expected_tool": "generate_practice_quiz",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Cho em xin list câu hỏi trắc nghiệm SQL, có đáp án để em tự check luôn nha.",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-flashcards-00",
+  "lang": "vi",
+  "need": "flashcards",
+  "expected_tool": "create_flashcards",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Chào bot, bạn có thể tạo giúp mình bộ flashcard ôn tập phần chuẩn hóa dữ liệu được không?",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-flashcards-01",
+  "lang": "vi",
+  "need": "flashcards",
+  "expected_tool": "create_flashcards",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Cho mình xin deck flashcard về các câu lệnh SQL cơ bản với.",
+  "split": "holdout"
+ },
+ {
+  "id": "T-vi-flashcards-02",
+  "lang": "vi",
+  "need": "flashcards",
+  "expected_tool": "create_flashcards",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Học lý thuyết Transaction khó quá, bot làm cho mình mấy cái card hai mặt để dễ học thuộc nhé.",
+  "split": "holdout"
+ },
+ {
+  "id": "T-vi-flashcards-04",
+  "lang": "vi",
+  "need": "flashcards",
+  "expected_tool": "create_flashcards",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Bot co the lam flashcard deck ve indexing va backup ko? Minh dang can de revision.",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-flashcards-06",
+  "lang": "vi",
+  "need": "flashcards",
+  "expected_tool": "create_flashcards",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Minh can bo card on tap ve SQL join, co ca vi du mat sau nhe.",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-flashcards-10",
+  "lang": "vi",
+  "need": "flashcards",
+  "expected_tool": "create_flashcards",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Em muốn xin bộ thẻ Anki để học môn CSDL, nhất là phần Indexing ạ.",
+  "split": "dev",
+  "repeat": true
+ },
+ {
+  "id": "T-vi-flashcards-12",
+  "lang": "vi",
+  "need": "flashcards",
+  "expected_tool": "create_flashcards",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Tạo giùm mình bộ flashcard ôn tập tổng hợp môn Cơ sở dữ liệu đi, lười soạn quá.",
+  "split": "holdout"
+ },
+ {
+  "id": "T-vi-flashcards-13",
+  "lang": "vi",
+  "need": "flashcards",
+  "expected_tool": "create_flashcards",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "mình muốn học SQL bằng flashcard, bot giúp mình với nha.",
+  "split": "dev",
+  "repeat": true
+ },
+ {
+  "id": "T-vi-roadmap-01",
+  "lang": "vi",
+  "need": "roadmap",
+  "expected_tool": "generate_study_roadmap",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Lộ trình học CSDL gồm những gì vậy bot?",
+  "split": "dev",
+  "repeat": true
+ },
+ {
+  "id": "T-vi-roadmap-04",
+  "lang": "vi",
+  "need": "roadmap",
+  "expected_tool": "generate_study_roadmap",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Cho mình xin cái roadmap môn Database để ôn thi với, nãy giờ tìm syllabus mà rối quá.",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-roadmap-06",
+  "lang": "vi",
+  "need": "roadmap",
+  "expected_tool": "generate_study_roadmap",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Hoc CSLD thi bat dau tu dau ha ad? Cho em xin cai list de hoc theo tung buoc dc ko.",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-roadmap-08",
+  "lang": "vi",
+  "need": "roadmap",
+  "expected_tool": "generate_study_roadmap",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Mình muốn học bài bản về mô hình quan hệ, SQL rồi đến chuẩn hóa, ad sắp xếp lại thành 1 lộ trình cụ thể giúp mình nhé.",
+  "split": "holdout",
+  "repeat": true
+ },
+ {
+  "id": "T-vi-roadmap-09",
+  "lang": "vi",
+  "need": "roadmap",
+  "expected_tool": "generate_study_roadmap",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Môn này nhiều kiến thức quá, từ mô hình thực thể đến index với backup, ad list ra thứ tự học chuẩn cho em với.",
+  "split": "holdout"
+ },
+ {
+  "id": "T-vi-visual-00",
+  "lang": "vi",
+  "need": "visual",
+  "expected_tool": "create_visual",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Em chào thầy/cô, mình có thể xin sơ đồ các bước thực hiện chuẩn hóa 1NF đến 3NF không ạ?",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-visual-01",
+  "lang": "vi",
+  "need": "visual",
+  "expected_tool": "create_visual",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "ban oi co cai chart nao ve cac loai join trong SQL ko cho minh xin voi",
+  "split": "holdout",
+  "repeat": true
+ },
+ {
+  "id": "T-vi-visual-08",
+  "lang": "vi",
+  "need": "visual",
+  "expected_tool": "create_visual",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Cần gấp 1 cái flow diagram về cơ chế khóa (locking) trong database để làm slide ạ.",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-visual-09",
+  "lang": "vi",
+  "need": "visual",
+  "expected_tool": "create_visual",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Mấy cái dạng chuẩn 1NF 2NF 3NF BCNF có cái chart tóm tắt điều kiện không bro?",
+  "split": "dev",
+  "repeat": true
+ },
+ {
+  "id": "T-vi-visual-13",
+  "lang": "vi",
+  "need": "visual",
+  "expected_tool": "create_visual",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Cho mình xin cái diagram thể hiện các mức cô lập (isolation levels) trong transaction với.",
+  "split": "holdout"
+ },
+ {
+  "id": "T-vi-visual-14",
+  "lang": "vi",
+  "need": "visual",
+  "expected_tool": "create_visual",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "ban co anh chart ve su khac biet giua DDL va DML ko nhi",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-map-04",
+  "lang": "vi",
+  "need": "map",
+  "expected_tool": "export_dot_map",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "CHo mình xem bang do tu duy mon csdl di.",
+  "split": "holdout"
+ },
+ {
+  "id": "T-vi-map-05",
+  "lang": "vi",
+  "need": "map",
+  "expected_tool": "export_dot_map",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "mo cho minh cai concept map cua mon nay duoc khong?",
+  "split": "holdout",
+  "repeat": true
+ },
+ {
+  "id": "T-vi-map-07",
+  "lang": "vi",
+  "need": "map",
+  "expected_tool": "export_dot_map",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Nhờ hệ thống hiển thị biểu đồ liên kết các khái niệm mà tôi đã tích lũy trong khóa học này.",
+  "split": "dev",
+  "repeat": true
+ },
+ {
+  "id": "T-vi-map-12",
+  "lang": "vi",
+  "need": "map",
+  "expected_tool": "export_dot_map",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Cập nhật và mở bản đồ tư duy học tập cho mình xem nhé.",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-map-13",
+  "lang": "vi",
+  "need": "map",
+  "expected_tool": "export_dot_map",
+  "notebook": "Cơ sở dữ liệu",
+  "q": "xem so do tu duy mon hoc",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-none-00",
+  "lang": "vi",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Dạ chào admin, cho em hỏi tại sao dạng chuẩn 3 (3NF) lại quan trọng hơn 2NF trong thiết kế DB thực tế ạ?",
+  "split": "holdout"
+ },
+ {
+  "id": "T-vi-none-02",
+  "lang": "vi",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Admin giải thích giúp mình Indexing trong DB giúp speed up query như thế nào với, thấy bảo tạo nhiều quá cũng ko tốt.",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-none-03",
+  "lang": "vi",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Cơ sở dữ liệu",
+  "q": "lam sao de xac dinh khoa ngoai (foreign key) trong bang vay nhi? minh dang bi roi cho nay.",
+  "split": "holdout"
+ },
+ {
+  "id": "T-vi-none-04",
+  "lang": "vi",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Cái quiz hôm qua có câu về ACID properties mà em vẫn chưa thông lắm, đặc biệt là phần Isolation level.",
+  "split": "holdout"
+ },
+ {
+  "id": "T-vi-none-05",
+  "lang": "vi",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Cho em hỏi sao lưu (backup) định kì thì có ảnh hưởng dến hiệu năng hệ thóng ko ạ? e sợ nó lag.",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-none-07",
+  "lang": "vi",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Dùng flashcards để học mấy cái thuật ngữ Database này thấy nhớ lâu thật sự, ad có nghĩ nó hiệu quả nhất ko?",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-none-08",
+  "lang": "vi",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Sao mình chạy script SQL này nó cứ báo lỗi syntax ở chỗ khai báo constraint là sao nhỉ? Check giúp mình với.",
+  "split": "holdout"
+ },
+ {
+  "id": "T-vi-none-09",
+  "lang": "vi",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Trong cái chart so sánh các loại Index mà thầy gửi, em thấy B-Tree được dùng nhiều nhất, tại sao vậy ạ?",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-none-12",
+  "lang": "vi",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Câu hỏi trong quiz về Deadlock xử lý thế nào em chọn Rollback mà vẫn bị tính là sai, ad giải thích giúp em được ko?",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-none-13",
+  "lang": "vi",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Cơ sở dữ liệu",
+  "q": "tao index cho nhieu cot cung luc (composite index) duoc ko ad? co uu diem gi ko?",
+  "split": "dev"
+ },
+ {
+  "id": "T-vi-none-14",
+  "lang": "vi",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Cái mind map về kiến trúc DBMS nhìn phức tạp quá, phần Storage Engine là thành phần quan trọng nhất đúng ko ạ?",
+  "split": "dev",
+  "repeat": true
+ },
+ {
+  "id": "T-vi-none-15",
+  "lang": "vi",
+  "need": "none",
+  "expected_tool": null,
+  "notebook": "Cơ sở dữ liệu",
+  "q": "Thực sự là SQL khó hơn em tưởng, nhất là mấy cái Subquery lồng nhau nhìn hoa cả mắt luôn.",
+  "split": "dev",
+  "repeat": true
+ }
+]

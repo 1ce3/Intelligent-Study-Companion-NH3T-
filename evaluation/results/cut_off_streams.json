@@ -1,0 +1,52 @@
+{
+ "note": "Model streams that ended without a finish reason, i.e. were cut off by the provider or network. The app treats them as complete answers.",
+ "runs": {
+  "answers_after": {
+   "streams": 59,
+   "ended_without_finish_reason": 1,
+   "questions": [
+    "ThuVienSo dùng mức cô lập nào khi lập phiếu mượn, và tạo điểm kiểm tra bao lâu m"
+   ]
+  },
+  "answers_after_first_try": {
+   "streams": 60,
+   "ended_without_finish_reason": 2,
+   "questions": [
+    "According to my files, what is the time complexity of the Banker's algorithm?",
+    "What is the Michaelis constant Km, and what is its value for the enzyme in our e"
+   ]
+  },
+  "answers_baseline": {
+   "streams": 60,
+   "ended_without_finish_reason": 1,
+   "questions": [
+    "Tuần 3 học gì, thực hành gì, và sau khi tách bảng số ô dữ liệu lặp giảm từ bao n"
+   ]
+  },
+  "quiz_baseline_real": {
+   "streams": 16,
+   "ended_without_finish_reason": 1,
+   "questions": []
+  },
+  "tools_after": {
+   "streams": 120,
+   "ended_without_finish_reason": 0,
+   "questions": []
+  },
+  "tools_after_first_try": {
+   "streams": 214,
+   "ended_without_finish_reason": 2,
+   "questions": [
+    "Cho em xin list câu hỏi trắc nghiệm SQL, có đáp án để em tự check luôn nha.",
+    "Chào bot, bạn có thể tạo giúp mình bộ flashcard ôn tập phần chuẩn hóa dữ liệu đư"
+   ]
+  },
+  "tools_baseline": {
+   "streams": 202,
+   "ended_without_finish_reason": 1,
+   "questions": [
+    "Cho em hỏi sao lưu (backup) định kì thì có ảnh hưởng dến hiệu năng hệ thóng ko ạ"
+   ]
+  }
+ }
+}

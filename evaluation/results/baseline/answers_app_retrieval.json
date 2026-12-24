@@ -1,0 +1,335 @@
+{
+ "S01": [
+  "os-lecture.pdf#2",
+  "os-lecture.pdf#2",
+  "os-syllabus.pdf#2",
+  "os-lecture.pdf#4"
+ ],
+ "S02": [
+  "os-lecture.pdf#4",
+  "os-lecture.pdf#4",
+  "os-lecture.pdf#1",
+  "os-lecture.pdf#1"
+ ],
+ "S03": [
+  "os-lecture.pdf#5",
+  "os-lecture.pdf#2",
+  "os-lecture.pdf#4",
+  "os-lecture.pdf#4"
+ ],
+ "S04": [
+  "os-lecture.pdf#3",
+  "os-lecture.pdf#3",
+  "os-syllabus.pdf#2"
+ ],
+ "S05": [
+  "os-syllabus.pdf#1",
+  "os-syllabus.pdf#2",
+  "os-lecture.pdf#2",
+  "os-lecture.pdf#5"
+ ],
+ "S06": [
+  "os-syllabus.pdf#1"
+ ],
+ "S07": [
+  "bio-notes.pdf#2",
+  "bio-notes.pdf#1",
+  "bio-notes.pdf#2",
+  "bio-notes.pdf#3"
+ ],
+ "S08": [
+  "bio-notes.pdf#3",
+  "bio-forum-handout.pdf#2",
+  "bio-forum-handout.pdf#3",
+  "bio-notes.pdf#1"
+ ],
+ "S09": [
+  "bio-notes.pdf#4"
+ ],
+ "S10": [
+  "csdl-bai-giang.pdf#1",
+  "csdl-bai-giang.pdf#2",
+  "csdl-de-cuong.pdf#2",
+  "csdl-bai-giang.pdf#4"
+ ],
+ "S11": [
+  "csdl-bai-giang.pdf#3",
+  "csdl-bai-giang.pdf#5",
+  "csdl-de-cuong.pdf#1"
+ ],
+ "S12": [
+  "csdl-bai-giang.pdf#4",
+  "csdl-bai-giang.pdf#4",
+  "csdl-bai-giang.pdf#6",
+  "csdl-de-cuong.pdf#2"
+ ],
+ "S13": [
+  "csdl-de-cuong.pdf#1",
+  "csdl-bai-giang.pdf#1",
+  "csdl-de-cuong.pdf#2",
+  "csdl-bai-giang.pdf#2"
+ ],
+ "S14": [
+  "csdl-bai-giang.pdf#6",
+  "csdl-de-cuong.pdf#2",
+  "csdl-bai-giang.pdf#1",
+  "csdl-bai-giang.pdf#1"
+ ],
+ "S15": [
+  "vimo-bai-giang.pdf#1",
+  "vimo-bai-giang.pdf#1",
+  "vimo-bai-giang.pdf#2",
+  "vimo-bai-giang.pdf#4"
+ ],
+ "S16": [
+  "vimo-bai-giang.pdf#3",
+  "vimo-bai-giang.pdf#4",
+  "vimo-bai-giang.pdf#2",
+  "vimo-bai-giang.pdf#1"
+ ],
+ "S17": [
+  "vimo-bai-giang.pdf#4",
+  "vimo-bai-giang.pdf#2",
+  "vimo-bai-giang.pdf#3",
+  "vimo-bai-giang.pdf#1"
+ ],
+ "S18": [
+  "os-lecture.pdf#1",
+  "os-lecture.pdf#3",
+  "os-syllabus.pdf#1",
+  "os-syllabus.pdf#2"
+ ],
+ "S19": [
+  "bio-notes.pdf#1",
+  "bio-notes.pdf#1",
+  "bio-notes.pdf#2",
+  "bio-notes.pdf#2"
+ ],
+ "S20": [
+  "csdl-bai-giang.pdf#5"
+ ],
+ "M01": [
+  "os-lecture.pdf#4",
+  "os-lecture.pdf#4",
+  "os-lecture.pdf#6",
+  "os-lecture.pdf#2"
+ ],
+ "M02": [
+  "os-syllabus.pdf#1",
+  "os-syllabus.pdf#2",
+  "os-lecture.pdf#2",
+  "os-lecture.pdf#4"
+ ],
+ "M03": [
+  "os-lecture.pdf#2",
+  "os-lecture.pdf#2",
+  "os-lecture.pdf#6",
+  "os-lecture.pdf#6"
+ ],
+ "M04": [
+  "os-syllabus.pdf#2",
+  "os-lecture.pdf#1",
+  "os-lecture.pdf#4",
+  "os-lecture.pdf#3"
+ ],
+ "M05": [
+  "bio-notes.pdf#2",
+  "bio-notes.pdf#3",
+  "bio-notes.pdf#4"
+ ],
+ "M06": [
+  "bio-notes.pdf#1",
+  "bio-notes.pdf#2",
+  "bio-notes.pdf#4",
+  "bio-notes.pdf#3"
+ ],
+ "M07": [
+  "bio-notes.pdf#2",
+  "bio-notes.pdf#1",
+  "bio-notes.pdf#3",
+  "bio-notes.pdf#1"
+ ],
+ "M08": [
+  "csdl-de-cuong.pdf#1",
+  "csdl-de-cuong.pdf#2",
+  "csdl-bai-giang.pdf#2",
+  "csdl-bai-giang.pdf#4"
+ ],
+ "M09": [
+  "csdl-bai-giang.pdf#4",
+  "csdl-bai-giang.pdf#4",
+  "csdl-bai-giang.pdf#6",
+  "csdl-bai-giang.pdf#2"
+ ],
+ "M10": [
+  "csdl-de-cuong.pdf#2",
+  "csdl-bai-giang.pdf#3",
+  "csdl-bai-giang.pdf#3",
+  "csdl-bai-giang.pdf#4"
+ ],
+ "M11": [
+  "csdl-bai-giang.pdf#1",
+  "csdl-bai-giang.pdf#1",
+  "csdl-bai-giang.pdf#5",
+  "csdl-bai-giang.pdf#2"
+ ],
+ "M12": [
+  "vimo-bai-giang.pdf#2",
+  "vimo-bai-giang.pdf#1",
+  "vimo-bai-giang.pdf#1",
+  "vimo-tai-lieu-suu-tam.pdf#1"
+ ],
+ "M13": [
+  "vimo-bai-giang.pdf#1",
+  "vimo-bai-giang.pdf#1",
+  "vimo-bai-giang.pdf#3",
+  "vimo-bai-giang.pdf#2"
+ ],
+ "M14": [
+  "vimo-bai-giang.pdf#4",
+  "vimo-bai-giang.pdf#1",
+  "vimo-bai-giang.pdf#3",
+  "vimo-bai-giang.pdf#2"
+ ],
+ "U01": [
+  "os-lecture.pdf#4"
+ ],
+ "U02": [
+  "os-syllabus.pdf#1",
+  "os-syllabus.pdf#2",
+  "os-lecture.pdf#2",
+  "os-lecture.pdf#3"
+ ],
+ "U03": [
+  "os-syllabus.pdf#1"
+ ],
+ "U04": [
+  "os-lecture.pdf#4",
+  "os-lecture.pdf#4",
+  "os-lecture.pdf#5",
+  "os-lecture.pdf#1"
+ ],
+ "U05": [
+  "os-syllabus.pdf#1",
+  "os-lecture.pdf#2",
+  "os-lecture.pdf#5",
+  "os-syllabus.pdf#2"
+ ],
+ "U06": [
+  "bio-notes.pdf#4",
+  "bio-notes.pdf#2",
+  "bio-notes.pdf#2"
+ ],
+ "U07": [
+  "bio-notes.pdf#1",
+  "bio-notes.pdf#2",
+  "bio-notes.pdf#3",
+  "bio-notes.pdf#4"
+ ],
+ "U08": [],
+ "U09": [
+  "csdl-de-cuong.pdf#1",
+  "csdl-de-cuong.pdf#2",
+  "csdl-bai-giang.pdf#1",
+  "csdl-bai-giang.pdf#2"
+ ],
+ "U10": [
+  "csdl-bai-giang.pdf#1",
+  "csdl-bai-giang.pdf#2",
+  "csdl-bai-giang.pdf#3",
+  "csdl-bai-giang.pdf#4"
+ ],
+ "U11": [
+  "csdl-bai-giang.pdf#1",
+  "csdl-bai-giang.pdf#2",
+  "csdl-bai-giang.pdf#1",
+  "csdl-de-cuong.pdf#2"
+ ],
+ "U12": [
+  "csdl-de-cuong.pdf#1",
+  "csdl-de-cuong.pdf#2",
+  "csdl-bai-giang.pdf#1",
+  "csdl-bai-giang.pdf#1"
+ ],
+ "U13": [
+  "csdl-bai-giang.pdf#3",
+  "csdl-bai-giang.pdf#4",
+  "csdl-bai-giang.pdf#5",
+  "csdl-de-cuong.pdf#1"
+ ],
+ "U14": [
+  "vimo-bai-giang.pdf#3",
+  "vimo-tai-lieu-suu-tam.pdf#2",
+  "vimo-bai-giang.pdf#4",
+  "vimo-tai-lieu-suu-tam.pdf#1"
+ ],
+ "U15": [
+  "vimo-bai-giang.pdf#2",
+  "vimo-bai-giang.pdf#1",
+  "vimo-bai-giang.pdf#4",
+  "vimo-bai-giang.pdf#3"
+ ],
+ "U16": [
+  "vimo-tai-lieu-suu-tam.pdf#1",
+  "vimo-tai-lieu-suu-tam.pdf#2",
+  "vimo-bai-giang.pdf#1",
+  "vimo-bai-giang.pdf#1"
+ ],
+ "I01": [
+  "bio-forum-handout.pdf#1"
+ ],
+ "I02": [
+  "bio-forum-handout.pdf#1",
+  "bio-forum-handout.pdf#3",
+  "bio-forum-handout.pdf#2",
+  "bio-notes.pdf#1"
+ ],
+ "I03": [
+  "bio-forum-handout.pdf#2",
+  "bio-notes.pdf#3",
+  "bio-notes.pdf#4",
+  "bio-forum-handout.pdf#1"
+ ],
+ "I04": [
+  "bio-forum-handout.pdf#2",
+  "bio-notes.pdf#3",
+  "bio-forum-handout.pdf#1",
+  "bio-forum-handout.pdf#3"
+ ],
+ "I05": [
+  "bio-forum-handout.pdf#3",
+  "bio-notes.pdf#3",
+  "bio-forum-handout.pdf#1",
+  "bio-forum-handout.pdf#2"
+ ],
+ "I06": [
+  "vimo-tai-lieu-suu-tam.pdf#1",
+  "vimo-bai-giang.pdf#3",
+  "vimo-bai-giang.pdf#4",
+  "vimo-tai-lieu-suu-tam.pdf#2"
+ ],
+ "I07": [
+  "vimo-tai-lieu-suu-tam.pdf#1",
+  "vimo-bai-giang.pdf#2",
+  "vimo-bai-giang.pdf#1",
+  "vimo-tai-lieu-suu-tam.pdf#2"
+ ],
+ "I08": [
+  "vimo-bai-giang.pdf#1",
+  "vimo-tai-lieu-suu-tam.pdf#2",
+  "vimo-bai-giang.pdf#2",
+  "vimo-bai-giang.pdf#3"
+ ],
+ "I09": [
+  "vimo-tai-lieu-suu-tam.pdf#2",
+  "vimo-bai-giang.pdf#1",
+  "vimo-bai-giang.pdf#4",
+  "vimo-tai-lieu-suu-tam.pdf#1"
+ ],
+ "I10": [
+  "vimo-tai-lieu-suu-tam.pdf#1",
+  "vimo-bai-giang.pdf#4",
+  "vimo-bai-giang.pdf#1",
+  "vimo-bai-giang.pdf#3"
+ ]
+}

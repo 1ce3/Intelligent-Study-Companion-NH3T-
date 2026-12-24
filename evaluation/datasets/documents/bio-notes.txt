@@ -1,0 +1,31 @@
+[Page 1]
+Cell Biology - Study notes
+1. The cell membrane
+The cell membrane is a phospholipid bilayer. The heads of the phospholipids are hydrophilic and face the water. The tails are hydrophobic and face each other. Proteins and cholesterol sit in the bilayer, which is why the model is called the fluid mosaic model.
+Small non-polar molecules such as oxygen and carbon dioxide cross the membrane by simple diffusion. Ions and glucose need transport proteins. Facilitated diffusion uses no energy. Active transport moves substances against their gradient and uses ATP.
+The sodium-potassium pump moves 3 sodium ions out of the cell and 2 potassium ions into the cell for each ATP molecule.
+In our onion cell practical, plasmolysis was first seen at a salt concentration of 0.35 mol per litre.
+
+[Page 2]
+Cell Biology - Study notes
+2. Cellular respiration
+Aerobic respiration releases energy from glucose in three stages. Glycolysis takes place in the cytoplasm and splits glucose into two pyruvate molecules, with a net gain of 2 ATP. It does not need oxygen.
+The Krebs cycle takes place in the mitochondrial matrix. It releases carbon dioxide and loads the carriers NADH and FADH2.
+The electron transport chain sits in the inner mitochondrial membrane. Oxygen is the final electron acceptor and water is formed. These notes use a total yield of 32 ATP per glucose molecule.
+Without oxygen, muscle cells turn pyruvate into lactate, while yeast makes ethanol and carbon dioxide. In our yeast practical the fastest gas production was at 38 degrees Celsius.
+
+[Page 3]
+Cell Biology - Study notes
+3. Photosynthesis
+Photosynthesis takes place in chloroplasts. The light-dependent reactions happen in the thylakoid membranes. They split water, release oxygen and make ATP and NADPH.
+The Calvin cycle happens in the stroma. The enzyme RuBisCO fixes carbon dioxide, and ATP and NADPH are used to build sugar. The cycle must fix 3 carbon dioxide molecules to make one G3P molecule.
+Chlorophyll absorbs mainly red and blue light and reflects green light.
+In our pondweed practical, the lamp at 10 cm gave 42 bubbles per minute and the lamp at 30 cm gave 9 bubbles per minute.
+
+[Page 4]
+Cell Biology - Study notes
+4. Cell division
+Mitosis produces two genetically identical diploid cells. Its phases are prophase, metaphase, anaphase and telophase. In metaphase the chromosomes line up at the equator of the cell. In anaphase the sister chromatids are pulled apart.
+Meiosis has two divisions and produces four haploid cells that are genetically different. Crossing over happens in prophase I and is one source of variation.
+The G1, S and G2 phases together form interphase. DNA is copied in the S phase.
+In our root tip practical we counted 200 cells, and 24 of them were in mitosis. The mitotic index was therefore 12%.

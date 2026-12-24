@@ -1,0 +1,19 @@
+[Page 1]
+Course syllabus - CS-2140 Operating Systems
+Course information and assessment
+Course code: CS-2140. Credits: 4. Lecturer: Dr. Imogen Vask. Office hours: Wednesday 14:00 to 16:00, room B-317.
+Assessment: lab reports 30%, midterm test 20%, final exam 50%. A student needs at least 40% in the final exam to pass the course, whatever the total mark is.
+Late lab reports lose 10% of the mark for each day. Reports more than 3 days late are not accepted.
+The midterm test is in week 5 and covers lessons 1 to 3. The final exam lasts 120 minutes. One handwritten A4 sheet of notes is allowed in the final exam. No notes are allowed in the midterm test.
+
+[Page 2]
+Course syllabus - CS-2140 Operating Systems
+Lesson list
+Week 1: Processes and threads. Read lecture section 1.
+Week 2: CPU scheduling. Lab 1: write a round robin scheduler.
+Week 3: Synchronisation. Lab 2: the printer queue with semaphores.
+Week 4: Deadlock. Lab 3: detect a cycle in a wait-for graph.
+Week 5: Midterm test and review.
+Week 6: Memory management. Lab 4: a page table simulator.
+Week 7: Virtual memory. Lab 5: compare FIFO and LRU.
+Week 8: Revision and final exam preparation.
